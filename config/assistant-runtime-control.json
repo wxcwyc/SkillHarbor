@@ -1,0 +1,8 @@
+{
+  "id": "skillharbor-runtime-control-v1",
+  "confirmationPattern": "^(确认|继续|继续执行|下一步|可以|好|好的|ok|yes|proceed|continue|go ahead)$",
+  "cancellationPattern": "^(取消|停止|先停|不用了|算了|cancel|stop|abort)$",
+  "openedPageSummaryPattern": "总结一下重点|总结重点|提取关键信息|提炼重点|关键信息|重点是什么",
+  "recommendationSelectionActionPattern": "继续|就这个|按|方向",
+  "listItemOpenActionPattern": "打开|看|查看|点开"
+}

@@ -1,0 +1,544 @@
+import { createMemoryDatabase, type MemoryDatabase } from "../db/client";
+import {
+  resolveConnection,
+  resolveConnectionWithRefresh,
+  type ResolveConnectionOptions
+} from "./auth/resolve-connection";
+import { forceRefreshPreferredCodexOAuthConnection } from "./auth/refresh-preferred-connection";
+import type { LlmAuthType, LlmConnectionState, ResolvedLlmConnection } from "./auth/types";
+import type { ItemDetailInput, ItemDetailOutput, SummaryInput, SummaryOutput } from "./summarize";
+import { buildChineseItemDetail, buildChineseSummary } from "./summarize";
+import { extractTokenUsage, type LlmTokenUsage } from "./token-usage";
+import {
+  assertLlmDailyTokenBudgetAvailable,
+  recordLlmTokenUsage
+} from "./token-budget";
+
+export type ProviderSummaryResult = {
+  ok: boolean;
+  connectionState: LlmConnectionState;
+  authType?: LlmAuthType;
+  summary?: SummaryOutput;
+  error?: string;
+};
+
+export type ProviderItemDetailResult = {
+  ok: boolean;
+  connectionState: LlmConnectionState;
+  authType?: LlmAuthType;
+  detail?: ItemDetailOutput;
+  error?: string;
+};
+
+export type GenerateChineseSummaryOptions = ResolveConnectionOptions & {
+  db?: MemoryDatabase;
+  connection?: ResolvedLlmConnection | null;
+};
+
+function normalizeRequestedConnection(connection: ResolvedLlmConnection | null | undefined) {
+  if (connection?.authType === "codex-session") {
+    return {
+      ...connection,
+      state: "missing" as const,
+      lastError: "Codex session is not supported as a model connection in SkillHarbor"
+    };
+  }
+
+  return connection;
+}
+
+function usesResponsesApi(baseUrl: string) {
+  return /\/responses$/.test(baseUrl);
+}
+
+function usesCodexResponsesApi(baseUrl: string) {
+  return /chatgpt\.com\/backend-api\/codex\/responses$/.test(baseUrl);
+}
+
+function buildSystemContent(prompt: string) {
+  return [
+    {
+      role: "system",
+      content: prompt
+    }
+  ];
+}
+
+function buildChatCompletionsBody(model: string, systemPrompt: string, userInput: unknown) {
+  return {
+    model,
+    messages: [
+      ...buildSystemContent(systemPrompt),
+      {
+        role: "user",
+        content: JSON.stringify(userInput)
+      }
+    ]
+  };
+}
+
+function buildResponsesBody(model: string, systemPrompt: string, userInput: unknown) {
+  return {
+    model,
+    input: [
+      {
+        role: "system",
+        content: [
+          {
+            type: "input_text",
+            text: systemPrompt
+          }
+        ]
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "input_text",
+            text: JSON.stringify(userInput)
+          }
+        ]
+      }
+    ]
+  };
+}
+
+function buildCodexResponsesBody(model: string, systemPrompt: string, userInput: unknown) {
+  return {
+    model,
+    stream: true,
+    store: false,
+    instructions: systemPrompt,
+    input: [
+      {
+        role: "user",
+        content: [
+          {
+            type: "input_text",
+            text: JSON.stringify(userInput)
+          }
+        ]
+      }
+    ],
+    text: {
+      verbosity: "medium"
+    },
+    include: ["reasoning.encrypted_content"]
+  };
+}
+
+function parseSseData(raw: string) {
+  const events: unknown[] = [];
+  for (const chunk of raw.split("\n\n")) {
+    const dataLines = chunk
+      .split("\n")
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trim());
+
+    if (dataLines.length === 0) {
+      continue;
+    }
+
+    const joined = dataLines.join("\n").trim();
+    if (!joined || joined === "[DONE]") {
+      continue;
+    }
+
+    try {
+      events.push(JSON.parse(joined));
+    } catch {
+      // Ignore malformed chunks.
+    }
+  }
+
+  return events;
+}
+
+function extractCodexSseContent(raw: string) {
+  const events = parseSseData(raw) as Array<{
+    type?: string;
+    delta?: string;
+    response?: {
+      output_text?: string;
+      output?: Array<{
+        content?: Array<{
+          type?: string;
+          text?: string;
+        }>;
+      }>;
+      error?: {
+        message?: string;
+      };
+      usage?: unknown;
+    };
+  }>;
+
+  let outputText = "";
+  let usage: LlmTokenUsage | null = null;
+
+  for (const event of events) {
+    if (event.type === "error") {
+      throw new Error("Codex stream returned an error event");
+    }
+
+    if (event.type === "response.output_text.delta" && event.delta) {
+      outputText += event.delta;
+    }
+
+    if ((event.type === "response.completed" || event.type === "response.done") && event.response) {
+      usage = extractTokenUsage(event.response);
+      return {
+        content:
+          extractProviderContent(event.response, "https://chatgpt.com/backend-api/codex/responses") ??
+          outputText,
+        usage
+      };
+    }
+  }
+
+  return {
+    content: outputText || undefined,
+    usage
+  };
+}
+
+async function readProviderError(response: Response) {
+  const text = await response.text();
+  if (!text) {
+    return `LLM provider failed with ${response.status}`;
+  }
+
+  try {
+    const payload = JSON.parse(text) as {
+      error?: {
+        message?: string;
+        type?: string;
+        code?: string;
+      };
+    };
+    const message = payload.error?.message ?? text;
+    return `LLM provider failed with ${response.status}: ${message}`;
+  } catch {
+    return `LLM provider failed with ${response.status}: ${text}`;
+  }
+}
+
+function extractProviderContent(payload: unknown, baseUrl: string) {
+  if (usesResponsesApi(baseUrl) || usesCodexResponsesApi(baseUrl)) {
+    const typed = payload as {
+      output_text?: string;
+      output?: Array<{
+        content?: Array<{
+          type?: string;
+          text?: string;
+        }>;
+      }>;
+    };
+
+    if (typed.output_text) {
+      return typed.output_text;
+    }
+
+    const text = typed.output
+      ?.flatMap((entry) => entry.content ?? [])
+      .find((entry) => (entry.type === "output_text" || entry.type === "text") && entry.text)?.text;
+
+    return text;
+  }
+
+  const typed = payload as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+
+  return typed.choices?.[0]?.message?.content;
+}
+
+async function resolveSummaryConnection(options: GenerateChineseSummaryOptions) {
+  if (options.connection !== undefined) {
+    return normalizeRequestedConnection(options.connection);
+  }
+
+  return resolveConnectionWithRefresh(options.db ?? createMemoryDatabase(), {
+    codexAuthFilePath: options.codexAuthFilePath,
+    baseUrl: options.baseUrl,
+    model: options.model,
+    apiKeyConfig: options.apiKeyConfig,
+    enableApiKeyFallback: options.enableApiKeyFallback
+  });
+}
+
+function shouldRetryCodexOauthAfterAuthFailure(params: {
+  status: number;
+  errorMessage: string;
+  connection: ResolvedLlmConnection | null;
+  options: GenerateChineseSummaryOptions;
+}) {
+  return (
+    params.status === 401 &&
+    params.connection?.authType === "codex-oauth" &&
+    params.options.connection === undefined &&
+    /expired|sign in again|signing in again/i.test(params.errorMessage)
+  );
+}
+
+async function requestProviderContent(
+  connection: ResolvedLlmConnection,
+  systemPrompt: string,
+  input: unknown,
+  usageSource: string
+) {
+  const response = await fetch(connection.baseUrl, {
+    method: "POST",
+    headers: connection.headers,
+    body: JSON.stringify(
+      usesCodexResponsesApi(connection.baseUrl)
+        ? buildCodexResponsesBody(connection.model, systemPrompt, input)
+        : usesResponsesApi(connection.baseUrl)
+          ? buildResponsesBody(connection.model, systemPrompt, input)
+          : buildChatCompletionsBody(connection.model, systemPrompt, input)
+    )
+  });
+
+  if (!response.ok) {
+    return {
+      ok: false as const,
+      status: response.status,
+      errorMessage: await readProviderError(response)
+    };
+  }
+
+  if (usesCodexResponsesApi(connection.baseUrl)) {
+    const extracted = extractCodexSseContent(await response.text());
+    if (!extracted.content) {
+      throw new Error("LLM provider returned empty content");
+    }
+    if (extracted.usage) {
+      recordLlmTokenUsage({
+        source: usageSource,
+        model: connection.model,
+        usage: extracted.usage
+      });
+    }
+
+    return {
+      ok: true as const,
+      content: extracted.content
+    };
+  }
+
+  const payload = await response.json();
+  const content = extractProviderContent(payload, connection.baseUrl);
+  if (!content) {
+    throw new Error("LLM provider returned empty content");
+  }
+  const usage = extractTokenUsage(payload);
+  if (usage) {
+    recordLlmTokenUsage({
+      source: usageSource,
+      model: connection.model,
+      usage
+    });
+  }
+
+  return {
+    ok: true as const,
+    content
+  };
+}
+
+export async function requestChineseSummary(
+  input: SummaryInput,
+  options: GenerateChineseSummaryOptions = {}
+): Promise<ProviderSummaryResult> {
+  let connection = await resolveSummaryConnection(options);
+
+  if (!connection || connection.state === "missing") {
+    return {
+      ok: false,
+      authType: connection?.authType,
+      connectionState: "missing",
+      error: connection?.lastError ?? "No LLM connection is available"
+    };
+  }
+
+  if (connection.state !== "connected") {
+    return {
+      ok: false,
+      authType: connection.authType,
+      connectionState: connection.state,
+      error: `LLM connection is ${connection.state}`
+    };
+  }
+
+  try {
+    assertLlmDailyTokenBudgetAvailable("llm.summary");
+  } catch (error) {
+    return {
+      ok: false,
+      authType: connection.authType,
+      connectionState: connection.state,
+      error: error instanceof Error ? error.message : "LLM daily token limit reached"
+    };
+  }
+
+  try {
+    const systemPrompt = "Return compact JSON with summary, useCases, recommendationReason in Chinese.";
+    let providerResult = await requestProviderContent(
+      connection,
+      systemPrompt,
+      input,
+      "llm.summary"
+    );
+
+    if (
+      !providerResult.ok &&
+      shouldRetryCodexOauthAfterAuthFailure({
+        status: providerResult.status,
+        errorMessage: providerResult.errorMessage,
+        connection,
+        options
+      })
+    ) {
+      await forceRefreshPreferredCodexOAuthConnection(options.db ?? createMemoryDatabase());
+      const refreshedConnection = await resolveSummaryConnection(options);
+      if (refreshedConnection?.state === "connected") {
+        providerResult = await requestProviderContent(
+          refreshedConnection,
+          systemPrompt,
+          input,
+          "llm.summary"
+        );
+        connection = refreshedConnection;
+      }
+    }
+
+    if (!providerResult.ok) {
+      throw new Error(providerResult.errorMessage);
+    }
+
+    const parsed = JSON.parse(providerResult.content) as Omit<SummaryOutput, "prompt">;
+    return {
+      ok: true,
+      authType: connection.authType,
+      connectionState: connection.state,
+      summary: {
+        ...parsed,
+        prompt: `provider:${connection.model}`
+      }
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      authType: connection.authType,
+      connectionState: connection.state,
+      error: error instanceof Error ? error.message : "Unknown LLM provider failure"
+    };
+  }
+}
+
+export async function requestChineseItemDetail(
+  input: ItemDetailInput,
+  options: GenerateChineseSummaryOptions = {}
+): Promise<ProviderItemDetailResult> {
+  let connection = await resolveSummaryConnection(options);
+
+  if (!connection || connection.state === "missing") {
+    return {
+      ok: false,
+      authType: connection?.authType,
+      connectionState: "missing",
+      error: connection?.lastError ?? "No LLM connection is available"
+    };
+  }
+
+  if (connection.state !== "connected") {
+    return {
+      ok: false,
+      authType: connection.authType,
+      connectionState: connection.state,
+      error: `LLM connection is ${connection.state}`
+    };
+  }
+
+  try {
+    assertLlmDailyTokenBudgetAvailable("llm.item_detail");
+  } catch (error) {
+    return {
+      ok: false,
+      authType: connection.authType,
+      connectionState: connection.state,
+      error: error instanceof Error ? error.message : "LLM daily token limit reached"
+    };
+  }
+
+  try {
+    const systemPrompt =
+      "Return compact JSON with valueProposition, projectIdeas, reasonsToWatch, bestFor, quickStart in Chinese.";
+    let providerResult = await requestProviderContent(
+      connection,
+      systemPrompt,
+      input,
+      "llm.item_detail"
+    );
+
+    if (
+      !providerResult.ok &&
+      shouldRetryCodexOauthAfterAuthFailure({
+        status: providerResult.status,
+        errorMessage: providerResult.errorMessage,
+        connection,
+        options
+      })
+    ) {
+      await forceRefreshPreferredCodexOAuthConnection(options.db ?? createMemoryDatabase());
+      const refreshedConnection = await resolveSummaryConnection(options);
+      if (refreshedConnection?.state === "connected") {
+        providerResult = await requestProviderContent(
+          refreshedConnection,
+          systemPrompt,
+          input,
+          "llm.item_detail"
+        );
+        connection = refreshedConnection;
+      }
+    }
+
+    if (!providerResult.ok) {
+      throw new Error(providerResult.errorMessage);
+    }
+
+    const parsed = JSON.parse(providerResult.content) as Omit<ItemDetailOutput, "prompt">;
+    return {
+      ok: true,
+      authType: connection.authType,
+      connectionState: connection.state,
+      detail: {
+        ...parsed,
+        prompt: `provider:${connection.model}`
+      }
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      authType: connection.authType,
+      connectionState: connection.state,
+      error: error instanceof Error ? error.message : "Unknown LLM provider failure"
+    };
+  }
+}
+
+export async function generateChineseSummary(
+  input: SummaryInput,
+  options: GenerateChineseSummaryOptions = {}
+): Promise<SummaryOutput> {
+  const result = await requestChineseSummary(input, options);
+  return result.ok && result.summary ? result.summary : buildChineseSummary(input);
+}
+
+export async function generateChineseItemDetail(
+  input: ItemDetailInput,
+  options: GenerateChineseSummaryOptions = {}
+): Promise<ItemDetailOutput> {
+  const result = await requestChineseItemDetail(input, options);
+  return result.ok && result.detail ? result.detail : buildChineseItemDetail(input);
+}

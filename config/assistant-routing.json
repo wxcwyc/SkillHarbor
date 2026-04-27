@@ -1,0 +1,31 @@
+{
+  "id": "skillharbor-routing-v1",
+  "notes": [
+    "优先继承会话上下文，不重复索要已给实体。",
+    "输入不足时先做最小化追问，不要直接失败。",
+    "保持 agent 与 skill 边界清晰，避免写死单一路由。"
+  ],
+  "rules": [
+    {
+      "target": "browser_crawl",
+      "when": "用户要多页面、列表页或批量结构化抓取。"
+    },
+    {
+      "target": "browser_extract",
+      "when": "用户要单页面提取、摘要或打开某个候选链接。"
+    },
+    {
+      "target": "report",
+      "when": "用户要求分析报告/研究报告/长文输出。"
+    },
+    {
+      "target": "skill_task",
+      "when": "请求与已有 skill 能力明显匹配。"
+    },
+    {
+      "target": "chat",
+      "when": "用户主要在讨论方案、比较取舍、解释原因。",
+      "avoid": "非明确执行意图时不要强制执行。"
+    }
+  ]
+}

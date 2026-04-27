@@ -1,0 +1,443 @@
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
+
+import { generateChineseSummary } from "../llm/provider";
+import { extractYoutubeVideoId } from "./ingest";
+import { recordYoutubeMetric } from "./metrics";
+import { getYoutubeTranscript as getStoredYoutubeTranscript, getYoutubeVideoRecord } from "./store";
+import type { YoutubeTranscriptRecord } from "./types";
+
+type SpawnResult = {
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+  timedOut: boolean;
+  spawnError?: string;
+};
+
+const ANSI_ESCAPE_PATTERN = /\u001B\[[0-9;]*m/g;
+const BINARY_CHECK_TTL_MS = 30_000;
+const FAILURE_COOLDOWN_MS = 60_000;
+
+type CachedSummaryEntry = {
+  text: string;
+  mode: "external" | "transcript";
+  transcriptVersion?: string;
+};
+
+const summaryCache = new Map<string, CachedSummaryEntry>();
+const inFlight = new Map<string, Promise<string | null>>();
+let binaryCheckCache:
+  | {
+      checkedAt: number;
+      available: boolean;
+    }
+  | undefined;
+let nextAllowedRunAt = 0;
+
+function getSummarizeCommand() {
+  const configured = (process.env.SKILLHARBOR_SUMMARIZE_BIN ?? "").trim();
+  if (configured) {
+    return configured;
+  }
+
+  const localCandidates =
+    process.platform === "win32"
+      ? [
+          path.join(process.cwd(), "node_modules", ".bin", "summarize.cmd"),
+          path.join(process.cwd(), "node_modules", ".bin", "summarize")
+        ]
+      : [path.join(process.cwd(), "node_modules", ".bin", "summarize")];
+
+  const localCommand = localCandidates.find((candidate) => existsSync(candidate));
+  return localCommand ?? "summarize";
+}
+
+function parsePositiveIntEnv(name: string, fallback: number, min: number, max: number) {
+  const raw = process.env[name];
+  const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
+  if (Number.isNaN(parsed)) {
+    return fallback;
+  }
+
+  return Math.min(max, Math.max(min, parsed));
+}
+
+function isSummarizeFeatureEnabled() {
+  const raw = (process.env.SKILLHARBOR_YOUTUBE_SUMMARIZE ?? "auto").trim().toLowerCase();
+
+  if (["0", "false", "off", "disabled", "no"].includes(raw)) {
+    return false;
+  }
+
+  if (
+    process.env.NODE_ENV === "test" &&
+    process.env.SKILLHARBOR_TEST_ENABLE_YOUTUBE_SUMMARIZE !== "1"
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+function getSummaryTimeoutMs() {
+  return parsePositiveIntEnv("SKILLHARBOR_YOUTUBE_SUMMARIZE_TIMEOUT_MS", 12_000, 1000, 60_000);
+}
+
+function getSummaryMaxOutputTokens() {
+  return parsePositiveIntEnv("SKILLHARBOR_YOUTUBE_SUMMARIZE_MAX_OUTPUT_TOKENS", 280, 64, 1200);
+}
+
+function getSummaryMaxChars() {
+  return parsePositiveIntEnv("SKILLHARBOR_YOUTUBE_SUMMARY_MAX_CHARS", 480, 120, 2400);
+}
+
+function getSummaryLength() {
+  const raw = (process.env.SKILLHARBOR_YOUTUBE_SUMMARIZE_LENGTH ?? "short").trim();
+  return raw || "short";
+}
+
+function buildSummaryCacheKey(url: string) {
+  const videoId = extractYoutubeVideoId(url);
+  if (videoId) {
+    return `youtube:${videoId}`;
+  }
+
+  return url.trim();
+}
+
+async function runSpawn(params: {
+  command: string;
+  args: string[];
+  timeoutMs: number;
+}): Promise<SpawnResult> {
+  return new Promise((resolve) => {
+    const child = spawn(params.command, params.args, {
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    let timedOut = false;
+
+    const finalize = (result: SpawnResult) => {
+      if (settled) {
+        return;
+      }
+
+      settled = true;
+      clearTimeout(timeoutHandle);
+      resolve(result);
+    };
+
+    const timeoutHandle = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, params.timeoutMs);
+
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+
+    child.once("error", (error) => {
+      finalize({
+        stdout,
+        stderr,
+        exitCode: null,
+        timedOut,
+        spawnError: error.message
+      });
+    });
+
+    child.once("close", (exitCode) => {
+      finalize({
+        stdout,
+        stderr,
+        exitCode,
+        timedOut
+      });
+    });
+  });
+}
+
+async function hasSummarizeBinary() {
+  const now = Date.now();
+  if (binaryCheckCache && now - binaryCheckCache.checkedAt < BINARY_CHECK_TTL_MS) {
+    return binaryCheckCache.available;
+  }
+
+  const result = await runSpawn({
+    command: getSummarizeCommand(),
+    args: ["--help"],
+    timeoutMs: 2500
+  });
+  const available =
+    !result.timedOut && !result.spawnError && typeof result.exitCode === "number" && result.exitCode === 0;
+  binaryCheckCache = {
+    checkedAt: now,
+    available
+  };
+  return available;
+}
+
+function normalizeCliSummary(raw: string, sourceUrl: string) {
+  const compact = raw
+    .replace(ANSI_ESCAPE_PATTERN, "")
+    .replace(/\r/g, "\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!compact) {
+    return null;
+  }
+
+  const maxChars = getSummaryMaxChars();
+  const clipped =
+    compact.length <= maxChars ? compact : `${compact.slice(0, maxChars).trimEnd()}...`;
+
+  return /来源[:：]/.test(clipped) ? clipped : `${clipped} 来源：${sourceUrl}`;
+}
+
+async function summarizeSingleUrl(url: string): Promise<string | null> {
+  const now = Date.now();
+  if (now < nextAllowedRunAt) {
+    return null;
+  }
+
+  const args = [
+    url,
+    "--youtube",
+    "auto",
+    "--length",
+    getSummaryLength(),
+    "--max-output-tokens",
+    String(getSummaryMaxOutputTokens())
+  ];
+
+  const configuredModel = (process.env.SKILLHARBOR_YOUTUBE_SUMMARIZE_MODEL ?? "").trim();
+  if (configuredModel) {
+    args.push("--model", configuredModel);
+  }
+
+  const result = await runSpawn({
+    command: getSummarizeCommand(),
+    args,
+    timeoutMs: getSummaryTimeoutMs()
+  });
+  if (
+    result.timedOut ||
+    result.spawnError ||
+    typeof result.exitCode !== "number" ||
+    result.exitCode !== 0
+  ) {
+    nextAllowedRunAt = Date.now() + FAILURE_COOLDOWN_MS;
+    return null;
+  }
+
+  const normalized = normalizeCliSummary(result.stdout, url);
+  if (!normalized) {
+    nextAllowedRunAt = Date.now() + FAILURE_COOLDOWN_MS;
+    return null;
+  }
+
+  nextAllowedRunAt = 0;
+  recordYoutubeMetric("summary_generation", {
+    videoId: extractYoutubeVideoId(url) ?? undefined
+  });
+  return normalized;
+}
+
+function normalizeTranscriptText(raw: string) {
+  return raw.replace(/\s+/g, " ").trim();
+}
+
+function selectTranscriptHighlights(transcript: YoutubeTranscriptRecord) {
+  const uniqueSegments: string[] = [];
+  const seen = new Set<string>();
+
+  for (const segment of transcript.segments) {
+    const cleaned = normalizeTranscriptText(segment.text);
+    if (!cleaned) {
+      continue;
+    }
+
+    const dedupeKey = cleaned.toLowerCase();
+    if (seen.has(dedupeKey)) {
+      continue;
+    }
+
+    seen.add(dedupeKey);
+    uniqueSegments.push(cleaned);
+  }
+
+  const longEnough = uniqueSegments.filter((segment) => segment.length >= 24);
+  return (longEnough.length > 0 ? longEnough : uniqueSegments).slice(0, 3);
+}
+
+function buildTranscriptSummary(input: {
+  url: string;
+  transcript: YoutubeTranscriptRecord;
+}) {
+  const highlights = selectTranscriptHighlights(input.transcript);
+  if (highlights.length === 0) {
+    return null;
+  }
+
+  const body = [
+    '结论：这条视频已有可用字幕，可先看这些代表片段再决定是否继续。',
+    `关键信息：字幕语言：${input.transcript.lang}；字幕段数：${input.transcript.segmentCount}。`,
+    `字幕要点：${highlights.map((segment, index) => `${index + 1}. ${segment}`).join(' / ')}`
+  ].join(' ');
+
+  const maxChars = getSummaryMaxChars();
+  const clipped = body.length <= maxChars ? body : `${body.slice(0, maxChars).trimEnd()}...`;
+  return `${clipped} 来源：${input.url}`;
+}
+
+async function buildLocalTranscriptSummary(url: string) {
+  const videoId = extractYoutubeVideoId(url);
+  if (!videoId) {
+    return null;
+  }
+
+  const record = await getYoutubeVideoRecord(videoId);
+  if (record?.transcriptStatus !== 'ready' || !record.sourceLang || !record.transcriptVersion) {
+    return null;
+  }
+
+  const transcript = await getStoredYoutubeTranscript(videoId, record.sourceLang, record.transcriptVersion);
+  if (!transcript) {
+    return null;
+  }
+
+  const summary = buildTranscriptSummary({
+    url,
+    transcript
+  });
+
+  if (!summary) {
+    return null;
+  }
+
+  recordYoutubeMetric('summary_generation', {
+    videoId
+  });
+
+  return {
+    text: summary,
+    mode: 'transcript' as const,
+    transcriptVersion: record.transcriptVersion
+  };
+}
+
+function normalizeFallbackSummary(raw: string, sourceUrl: string) {
+  const compact = raw.replace(/\s+/g, " ").trim();
+  if (!compact) {
+    return null;
+  }
+
+  const maxChars = getSummaryMaxChars();
+  const clipped = compact.length <= maxChars ? compact : `${compact.slice(0, maxChars).trimEnd()}...`;
+  return /来源[:：]/.test(clipped) ? clipped : `${clipped} 来源：${sourceUrl}`;
+}
+
+async function buildProviderFallbackSummary(input: {
+  url: string;
+  title?: string;
+  description?: string;
+}) {
+  if (!input.title || !input.description) {
+    return null;
+  }
+
+  const generated = await generateChineseSummary({
+    title: input.title,
+    source: "youtube",
+    description: input.description
+  });
+
+  return normalizeFallbackSummary(
+    [
+      generated.summary,
+      generated.useCases[0] ? `适合场景：${generated.useCases[0]}` : null,
+      generated.recommendationReason ? `推荐理由：${generated.recommendationReason}` : null
+    ].filter(Boolean).join(" "),
+    input.url
+  );
+}
+
+export async function getYoutubeSummary(input: { url: string; title?: string; description?: string }) {
+  const url = input.url.trim();
+  if (!url) {
+    return null;
+  }
+
+  if (!isSummarizeFeatureEnabled()) {
+    return null;
+  }
+
+  const cacheKey = buildSummaryCacheKey(url);
+  const cached = summaryCache.get(cacheKey);
+
+  const localTranscriptSummary = await buildLocalTranscriptSummary(url);
+  if (localTranscriptSummary) {
+    if (
+      cached?.mode === "transcript" &&
+      cached.transcriptVersion === localTranscriptSummary.transcriptVersion
+    ) {
+      return cached.text;
+    }
+
+    summaryCache.set(cacheKey, localTranscriptSummary);
+    return localTranscriptSummary.text;
+  }
+
+  if (cached) {
+    return cached.text;
+  }
+
+  const running = inFlight.get(cacheKey);
+  if (running) {
+    return running;
+  }
+
+  const hasBinary = await hasSummarizeBinary();
+
+  const task = (hasBinary ? summarizeSingleUrl(url) : buildProviderFallbackSummary(input))
+    .then((summary) => {
+      if (summary) {
+        summaryCache.set(cacheKey, {
+          text: summary,
+          mode: "external"
+        });
+      }
+
+      return summary;
+    })
+    .finally(() => {
+      inFlight.delete(cacheKey);
+    });
+
+  inFlight.set(cacheKey, task);
+  return task;
+}
+
+export function __resetYoutubeSummaryServiceStateForTests() {
+  summaryCache.clear();
+  inFlight.clear();
+  binaryCheckCache = undefined;
+  nextAllowedRunAt = 0;
+}

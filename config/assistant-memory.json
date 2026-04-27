@@ -1,0 +1,17 @@
+{
+  "id": "skillharbor-memory-v1",
+  "explicitRememberPattern": "^(?:请)?记住[:：]?\\s*(.+)$",
+  "clearMemoryPattern": "^(?:请)?(?:清空|重置|删除)(?:我的)?(?:全部|所有)?记忆(?:库)?[。!！]?$",
+  "forgetPattern": "^(?:请)?(?:忘记|删除记忆|删除)\\s*[:：]?\\s*(.+)$",
+  "forgetAllPattern": "^(?:全部|所有|all)$",
+  "namePattern": "(?:我叫|我的名字是)\\s*([\\u4e00-\\u9fa5A-Za-z0-9_-]{2,40})",
+  "preferredNamePattern": "(?:叫我|称呼我)\\s*([\\u4e00-\\u9fa5A-Za-z0-9_-]{2,40})",
+  "recallDefaultLimit": 8,
+  "recallScanMultiplier": 4,
+  "recallMinScan": 40,
+  "forgetScanLimit": 200,
+  "explicitAllowedSkillIds": [],
+  "explicitAllowedAgentTypes": [],
+  "profileAllowedSkillIds": [],
+  "profileAllowedAgentTypes": []
+}

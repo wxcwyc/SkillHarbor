@@ -1,0 +1,42 @@
+{
+  "highRiskEntityPattern": "登录|验证码|账号|账户|密码|cookie|私密|隐私|billing|付费|订阅|信用卡|payment|purchase",
+  "highRiskActionPattern": "登录|读取|访问|抓取|爬取|提取|导出|查看|使用|支付|扣费|purchase|buy",
+  "conversationPattern": "解释|聊聊|讨论|怎么看|合理吗|为什么|取舍|区别|对比|比较|评估|建议|方案|怎么选|是否|适合什么场景",
+  "discussionFirstPattern": "适合什么场景|什么时候用|哪个更适合|怎么选|取舍|区别|对比|比较|合理吗|为什么|评估一下|分析一下.*取舍",
+  "executionPattern": "抓取|爬取|提取|抽取|读取网页|读取页面|导出|整理成|收集|生成|写一篇|写一份|写个|写报告|执行|运行|查最近|帮我查|帮我抓|帮我提取",
+  "explicitExecutionRequestPattern": "^(请|帮我|帮忙)?\\s*(抓取|爬取|提取|抽取|导出|整理成|收集|生成|写一篇|写一份|写个|执行|运行)|帮我抓|帮我提取",
+  "autoSourceSelectionPattern": "你自己获取|你自己找|你自己选|你来选|你决定|任选一个公开|先任选一个公开|允许你先任选|没有固定站点|没有固定网址|你自己获取聚合.*网站",
+  "knownSiteSeedUrls": [
+    {
+      "keywords": ["淘宝"],
+      "url": "https://www.taobao.com"
+    },
+    {
+      "keywords": ["天猫"],
+      "url": "https://www.tmall.com"
+    },
+    {
+      "keywords": ["京东"],
+      "url": "https://www.jd.com"
+    },
+    {
+      "keywords": ["拼多多"],
+      "url": "https://www.pinduoduo.com"
+    }
+  ],
+  "defaultTopicSeedUrls": [
+    {
+      "topic": "ai_news",
+      "keywords": [
+        "ai新闻",
+        "ai 资讯",
+        "ai资讯",
+        "人工智能新闻",
+        "人工智能资讯",
+        "最新ai新闻",
+        "latest ai news"
+      ],
+      "url": "https://www.artificialintelligence-news.com/"
+    }
+  ]
+}

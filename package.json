@@ -1,0 +1,33 @@
+{
+  "name": "skillharbor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "scheduler": "node ./scripts/leaderboard-scheduler-runner.js",
+    "scheduler:once": "node ./scripts/leaderboard-scheduler-runner.js --once",
+    "test": "vitest run",
+    "test:llm-auth": "vitest run test/llm/auth"
+  },
+  "dependencies": {
+    "@steipete/summarize": "^0.13.1",
+    "mongodb": "^7.1.0",
+    "next": "^15.2.0",
+    "puppeteer-core": "^24.39.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.2.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "jsdom": "^26.0.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.0.0"
+  }
+}
