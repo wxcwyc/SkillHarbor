@@ -2,3 +2,11 @@
 .data/
 node_modules/
 .worktrees/
+.codex
+.env.local
+findings.md
+lightpanda
+progress.md
+skills/system/superpowers/
+task_plan.md
+tsconfig.tsbuildinfo
