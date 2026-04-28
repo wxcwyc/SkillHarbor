@@ -1,5 +1,17 @@
 import { describe, expect, test, vi } from "vitest";
 
+const { translateWithInferenceMock } = vi.hoisted(() => ({
+  translateWithInferenceMock: vi.fn(async () => null)
+}));
+
+vi.mock("../../src/youtube/inference", () => ({
+  createYoutubeInferenceRuntime: () => ({
+    summarize: vi.fn(async () => null),
+    translate: translateWithInferenceMock,
+    generateHighlights: vi.fn(async () => null)
+  })
+}));
+
 import {
   createYoutubeTranslationService,
   type YoutubeTranslationStore
@@ -52,6 +64,36 @@ function createStoreDouble(params?: {
 }
 
 describe("youtube translation service", () => {
+  test("prefers the unified inference runtime before the local batch fallback", async () => {
+    const { store } = createStoreDouble();
+    translateWithInferenceMock.mockResolvedValueOnce({
+      segments: [{ index: 1, text: "统一推理翻译" }],
+      backend: "vllm",
+      model: "qwen2.5"
+    });
+    const translateBatch = vi.fn(async (segments: Array<{ index: number; text: string }>) =>
+      segments.map((segment) => ({
+        index: segment.index,
+        text: `ZH:${segment.text}`
+      }))
+    );
+    const service = createYoutubeTranslationService({
+      store,
+      translateBatch
+    });
+
+    const result = await service.translateSegments({
+      videoId: "dQw4w9WgXcQ",
+      sourceLang: "en",
+      targetLang: "zh-CN",
+      transcriptVersion: "v1-demo",
+      segmentIndexes: [1]
+    });
+
+    expect(result.segments).toEqual([{ index: 1, text: "统一推理翻译" }]);
+    expect(translateBatch).not.toHaveBeenCalled();
+  });
+
   test("translates only the requested segment indexes", async () => {
     const { store } = createStoreDouble();
     const translateBatch = vi.fn(async (segments: Array<{ index: number; text: string }>) =>

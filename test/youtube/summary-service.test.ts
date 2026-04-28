@@ -7,8 +7,10 @@ import type { YoutubeTranscriptRecord, YoutubeVideoRecord } from "../../src/yout
 const {
   spawnMock,
   generateChineseSummaryMock,
+  requestProviderStructuredJsonMock,
   getYoutubeVideoRecordMock,
-  getStoredYoutubeTranscriptMock
+  getStoredYoutubeTranscriptMock,
+  summarizeWithInferenceMock
 } = vi.hoisted(() => ({
   spawnMock: vi.fn(),
   generateChineseSummaryMock: vi.fn(async () => ({
@@ -17,8 +19,14 @@ const {
     recommendationReason: "标题和描述显示它值得先看。",
     prompt: "provider:test"
   })),
+  requestProviderStructuredJsonMock: vi.fn(async () => ({
+    ok: false,
+    connectionState: "missing" as const,
+    error: "No LLM connection is available"
+  })),
   getYoutubeVideoRecordMock: vi.fn<() => Promise<YoutubeVideoRecord | null>>(async () => null),
-  getStoredYoutubeTranscriptMock: vi.fn<() => Promise<YoutubeTranscriptRecord | null>>(async () => null)
+  getStoredYoutubeTranscriptMock: vi.fn<() => Promise<YoutubeTranscriptRecord | null>>(async () => null),
+  summarizeWithInferenceMock: vi.fn(async () => null)
 }));
 
 vi.mock("node:child_process", () => ({
@@ -29,7 +37,16 @@ vi.mock("node:child_process", () => ({
 }));
 
 vi.mock("../../src/llm/provider", () => ({
-  generateChineseSummary: generateChineseSummaryMock
+  generateChineseSummary: generateChineseSummaryMock,
+  requestProviderStructuredJson: requestProviderStructuredJsonMock
+}));
+
+vi.mock("../../src/youtube/inference", () => ({
+  createYoutubeInferenceRuntime: () => ({
+    summarize: summarizeWithInferenceMock,
+    translate: vi.fn(async () => null),
+    generateHighlights: vi.fn(async () => null)
+  })
 }));
 
 vi.mock("../../src/youtube/store", () => ({
@@ -78,8 +95,10 @@ afterEach(() => {
   delete process.env.SKILLHARBOR_TEST_ENABLE_YOUTUBE_SUMMARIZE;
   spawnMock.mockReset();
   generateChineseSummaryMock.mockClear();
+  requestProviderStructuredJsonMock.mockClear();
   getYoutubeVideoRecordMock.mockReset();
   getStoredYoutubeTranscriptMock.mockReset();
+  summarizeWithInferenceMock.mockReset();
   vi.restoreAllMocks();
 });
 
@@ -93,6 +112,7 @@ beforeEach(() => {
   });
   getYoutubeVideoRecordMock.mockResolvedValue(null);
   getStoredYoutubeTranscriptMock.mockResolvedValue(null);
+  summarizeWithInferenceMock.mockResolvedValue(null);
 });
 
 describe("youtube summary service", () => {
@@ -207,6 +227,30 @@ describe("youtube summary service", () => {
       description: "Enjoy the videos and music you love..."
     });
   });
+
+  test("prefers the unified inference runtime summary before summarize-cli fallback", async () => {
+    summarizeWithInferenceMock.mockResolvedValueOnce({
+      text: "统一 runtime 摘要。",
+      backend: "vllm",
+      model: "qwen2.5"
+    });
+
+    const { getYoutubeSummary, __resetYoutubeSummaryServiceStateForTests } = await import(
+      "../../src/youtube/summary-service"
+    );
+
+    __resetYoutubeSummaryServiceStateForTests();
+
+    const summary = await getYoutubeSummary({
+      url: "https://www.youtube.com/watch?v=inference123",
+      title: "Inference first"
+    });
+
+    expect(summary).toContain("统一 runtime 摘要。");
+    expect(spawnMock).not.toHaveBeenCalled();
+    expect(generateChineseSummaryMock).not.toHaveBeenCalled();
+  });
+
   test("reuses discovery summary cache for detail-page requests", async () => {
     const card: DiscoveryCard = {
       id: "youtube:abc123",

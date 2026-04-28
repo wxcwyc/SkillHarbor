@@ -30,6 +30,15 @@ export type ProviderItemDetailResult = {
   error?: string;
 };
 
+export type ProviderStructuredJsonResult<T> = {
+  ok: boolean;
+  connectionState: LlmConnectionState;
+  authType?: LlmAuthType;
+  data?: T;
+  error?: string;
+  model?: string;
+};
+
 export type GenerateChineseSummaryOptions = ResolveConnectionOptions & {
   db?: MemoryDatabase;
   connection?: ResolvedLlmConnection | null;
@@ -344,6 +353,95 @@ async function requestProviderContent(
     ok: true as const,
     content
   };
+}
+
+export async function requestProviderStructuredJson<T>(
+  input: unknown,
+  options: GenerateChineseSummaryOptions & {
+    systemPrompt: string;
+    usageSource: string;
+  }
+): Promise<ProviderStructuredJsonResult<T>> {
+  let connection = await resolveSummaryConnection(options);
+
+  if (!connection || connection.state === "missing") {
+    return {
+      ok: false,
+      authType: connection?.authType,
+      connectionState: "missing",
+      error: connection?.lastError ?? "No LLM connection is available"
+    };
+  }
+
+  if (connection.state !== "connected") {
+    return {
+      ok: false,
+      authType: connection.authType,
+      connectionState: connection.state,
+      error: `LLM connection is ${connection.state}`
+    };
+  }
+
+  try {
+    assertLlmDailyTokenBudgetAvailable(options.usageSource);
+  } catch (error) {
+    return {
+      ok: false,
+      authType: connection.authType,
+      connectionState: connection.state,
+      error: error instanceof Error ? error.message : "LLM daily token limit reached"
+    };
+  }
+
+  try {
+    let providerResult = await requestProviderContent(
+      connection,
+      options.systemPrompt,
+      input,
+      options.usageSource
+    );
+
+    if (
+      !providerResult.ok &&
+      shouldRetryCodexOauthAfterAuthFailure({
+        status: providerResult.status,
+        errorMessage: providerResult.errorMessage,
+        connection,
+        options
+      })
+    ) {
+      await forceRefreshPreferredCodexOAuthConnection(options.db ?? createMemoryDatabase());
+      const refreshedConnection = await resolveSummaryConnection(options);
+      if (refreshedConnection?.state === "connected") {
+        providerResult = await requestProviderContent(
+          refreshedConnection,
+          options.systemPrompt,
+          input,
+          options.usageSource
+        );
+        connection = refreshedConnection;
+      }
+    }
+
+    if (!providerResult.ok) {
+      throw new Error(providerResult.errorMessage);
+    }
+
+    return {
+      ok: true,
+      authType: connection.authType,
+      connectionState: connection.state,
+      data: JSON.parse(providerResult.content) as T,
+      model: connection.model
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      authType: connection.authType,
+      connectionState: connection.state,
+      error: error instanceof Error ? error.message : "Unknown LLM provider failure"
+    };
+  }
 }
 
 export async function requestChineseSummary(

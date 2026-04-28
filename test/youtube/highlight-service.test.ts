@@ -1,5 +1,17 @@
 import { describe, expect, test, vi } from "vitest";
 
+const { generateHighlightsWithInferenceMock } = vi.hoisted(() => ({
+  generateHighlightsWithInferenceMock: vi.fn(async () => null)
+}));
+
+vi.mock("../../src/youtube/inference", () => ({
+  createYoutubeInferenceRuntime: () => ({
+    summarize: vi.fn(async () => null),
+    translate: vi.fn(async () => null),
+    generateHighlights: generateHighlightsWithInferenceMock
+  })
+}));
+
 import { createYoutubeHighlightService } from "../../src/youtube/highlight-service";
 import type {
   YoutubeHighlightRecord,
@@ -61,6 +73,43 @@ function createStoreDouble(params?: {
 }
 
 describe("youtube highlight service", () => {
+  test("prefers the unified inference runtime before local chunk candidate generation", async () => {
+    const { store } = createStoreDouble();
+    generateHighlightsWithInferenceMock.mockResolvedValueOnce({
+      items: [
+        {
+          id: "runtime-1",
+          title: "Runtime highlight",
+          quote: "Problem",
+          startMs: 120_000,
+          endMs: 180_000,
+          confidence: 0.95
+        }
+      ],
+      backend: "vllm",
+      model: "qwen2.5"
+    });
+    const generateCandidates = vi.fn();
+    const service = createYoutubeHighlightService({
+      store,
+      generateCandidates
+    });
+
+    const result = await service.generateHighlights({ videoId: "demo123" });
+
+    expect(result.items).toEqual([
+      {
+        id: "runtime-1",
+        title: "Runtime highlight",
+        quote: "Problem",
+        startMs: 120_000,
+        endMs: 180_000,
+        confidence: 0.95
+      }
+    ]);
+    expect(generateCandidates).not.toHaveBeenCalled();
+  });
+
   test("chunks transcript windows, limits candidates per chunk, and rejects duplicate highlight ranges", async () => {
     const { store } = createStoreDouble();
     const generateCandidates = vi

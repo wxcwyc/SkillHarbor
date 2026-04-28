@@ -4,6 +4,7 @@ import {
   getYoutubeVideoRecord,
   upsertYoutubeHighlightRecord
 } from "./store";
+import { createYoutubeInferenceRuntime } from "./inference";
 import { recordYoutubeMetric } from "./metrics";
 import type {
   YoutubeHighlightItem,
@@ -130,6 +131,8 @@ function dedupeHighlightItems(items: YoutubeHighlightItem[], maxHighlights: numb
   return deduped.sort((left, right) => left.startMs - right.startMs || left.endMs - right.endMs);
 }
 
+const youtubeInferenceRuntime = createYoutubeInferenceRuntime();
+
 export function createYoutubeHighlightService(input: YoutubeHighlightServiceInput = {}) {
   const store = input.store ?? {
     getYoutubeVideoRecord,
@@ -199,21 +202,32 @@ export function createYoutubeHighlightService(input: YoutubeHighlightServiceInpu
         );
       }
 
-      const chunks = chunkTranscriptSegments(transcript.segments, windowMs, overlapMs);
-      const candidates = (
-        await Promise.all(
-          chunks.map(async (chunk) =>
-            (await generateCandidates({
-              videoId: params.videoId,
-              sourceLang: videoRecord.sourceLang!,
-              transcriptVersion: videoRecord.transcriptVersion!,
-              chunk,
-              maxCandidates: maxCandidatesPerChunk
-            })).slice(0, maxCandidatesPerChunk)
-          )
-        )
-      ).flat();
-      const items = dedupeHighlightItems(candidates, maxHighlights);
+      const inferred = await youtubeInferenceRuntime.generateHighlights({
+        videoId: params.videoId,
+        sourceLang: videoRecord.sourceLang,
+        transcriptVersion: videoRecord.transcriptVersion,
+        segments: transcript.segments,
+        maxHighlights
+      });
+      const items =
+        inferred?.items ??
+        dedupeHighlightItems(
+          (
+            await Promise.all(
+              chunkTranscriptSegments(transcript.segments, windowMs, overlapMs).map(async (chunk) =>
+                (await generateCandidates({
+                  videoId: params.videoId,
+                  sourceLang: videoRecord.sourceLang!,
+                  transcriptVersion: videoRecord.transcriptVersion!,
+                  chunk,
+                  maxCandidates: maxCandidatesPerChunk
+                })).slice(0, maxCandidatesPerChunk)
+              )
+            )
+          ).flat(),
+          maxHighlights
+        );
+      const recordModel = inferred?.model ?? model;
       const timestamp = now().toISOString();
       const record: YoutubeHighlightRecord = {
         id: buildHighlightRecordId(
@@ -221,13 +235,13 @@ export function createYoutubeHighlightService(input: YoutubeHighlightServiceInpu
           videoRecord.sourceLang,
           videoRecord.transcriptVersion,
           promptVersion,
-          model
+          recordModel
         ),
         videoId: params.videoId,
         sourceLang: videoRecord.sourceLang,
         transcriptVersion: videoRecord.transcriptVersion,
         promptVersion,
-        model,
+        model: recordModel,
         items,
         createdAt: timestamp,
         updatedAt: timestamp
@@ -237,7 +251,7 @@ export function createYoutubeHighlightService(input: YoutubeHighlightServiceInpu
       recordYoutubeMetric("highlight_miss", {
         videoId: params.videoId,
         lang: videoRecord.sourceLang,
-        model
+        model: recordModel
       });
       return record;
     }

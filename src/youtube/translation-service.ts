@@ -3,6 +3,7 @@ import {
   getYoutubeTranslationRecord,
   upsertYoutubeTranslationRecord
 } from "./store";
+import { createYoutubeInferenceRuntime } from "./inference";
 import { recordYoutubeMetric } from "./metrics";
 import type {
   YoutubeTranscriptRecord,
@@ -67,6 +68,8 @@ function sortSegments(segments: YoutubeTranslationSegment[]) {
   return [...segments].sort((a, b) => a.index - b.index);
 }
 
+const youtubeInferenceRuntime = createYoutubeInferenceRuntime();
+
 export function createYoutubeTranslationService(input?: {
   store?: YoutubeTranslationStore;
   translateBatch?: YoutubeTranslateBatch;
@@ -120,10 +123,28 @@ export function createYoutubeTranslationService(input?: {
           text: segment.text
         }));
 
-      const translatedSegments =
-        missingSegments.length > 0
-          ? await translateBatch(missingSegments)
-          : [];
+      let translatedSegments: YoutubeTranslationSegment[] = [];
+      if (missingSegments.length > 0) {
+        const inferred = await youtubeInferenceRuntime.translate({
+          videoId: params.videoId,
+          sourceLang: params.sourceLang,
+          targetLang: params.targetLang,
+          transcriptVersion: params.transcriptVersion,
+          segments: missingSegments
+        });
+        const inferredSegments = inferred?.segments ?? [];
+        const inferredIndexes = new Set(inferredSegments.map((segment) => segment.index));
+        const remainingSegments = missingSegments.filter(
+          (segment) => !inferredIndexes.has(segment.index)
+        );
+        const fallbackSegments =
+          remainingSegments.length > 0 ? await translateBatch(remainingSegments) : [];
+
+        translatedSegments = sortSegments([...inferredSegments, ...fallbackSegments]).filter(
+          (segment, index, all) =>
+            index === all.findIndex((candidate) => candidate.index === segment.index)
+        );
+      }
 
       recordYoutubeMetric(missingSegments.length > 0 ? "translation_miss" : "translation_hit", {
         videoId: params.videoId,

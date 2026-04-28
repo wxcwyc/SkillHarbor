@@ -4,9 +4,10 @@ import path from "node:path";
 
 import { generateChineseSummary } from "../llm/provider";
 import { extractYoutubeVideoId } from "./ingest";
+import { createYoutubeInferenceRuntime } from "./inference";
+import { buildLocalYoutubeTranscriptSummary } from "./local-summary";
 import { recordYoutubeMetric } from "./metrics";
 import { getYoutubeTranscript as getStoredYoutubeTranscript, getYoutubeVideoRecord } from "./store";
-import type { YoutubeTranscriptRecord } from "./types";
 
 type SpawnResult = {
   stdout: string;
@@ -28,6 +29,7 @@ type CachedSummaryEntry = {
 
 const summaryCache = new Map<string, CachedSummaryEntry>();
 const inFlight = new Map<string, Promise<string | null>>();
+const youtubeInferenceRuntime = createYoutubeInferenceRuntime();
 let binaryCheckCache:
   | {
       checkedAt: number;
@@ -105,6 +107,33 @@ function buildSummaryCacheKey(url: string) {
   }
 
   return url.trim();
+}
+
+async function loadSourceTranscriptForUrl(url: string) {
+  const videoId = extractYoutubeVideoId(url);
+  if (!videoId) {
+    return {
+      videoId: null,
+      transcript: null,
+      transcriptVersion: undefined
+    };
+  }
+
+  const record = await getYoutubeVideoRecord(videoId);
+  if (record?.transcriptStatus !== "ready" || !record.sourceLang || !record.transcriptVersion) {
+    return {
+      videoId,
+      transcript: null,
+      transcriptVersion: undefined
+    };
+  }
+
+  const transcript = await getStoredYoutubeTranscript(videoId, record.sourceLang, record.transcriptVersion);
+  return {
+    videoId,
+    transcript,
+    transcriptVersion: record.transcriptVersion
+  };
 }
 
 async function runSpawn(params: {
@@ -260,72 +289,23 @@ async function summarizeSingleUrl(url: string): Promise<string | null> {
   return normalized;
 }
 
-function normalizeTranscriptText(raw: string) {
-  return raw.replace(/\s+/g, " ").trim();
-}
-
-function selectTranscriptHighlights(transcript: YoutubeTranscriptRecord) {
-  const uniqueSegments: string[] = [];
-  const seen = new Set<string>();
-
-  for (const segment of transcript.segments) {
-    const cleaned = normalizeTranscriptText(segment.text);
-    if (!cleaned) {
-      continue;
-    }
-
-    const dedupeKey = cleaned.toLowerCase();
-    if (seen.has(dedupeKey)) {
-      continue;
-    }
-
-    seen.add(dedupeKey);
-    uniqueSegments.push(cleaned);
-  }
-
-  const longEnough = uniqueSegments.filter((segment) => segment.length >= 24);
-  return (longEnough.length > 0 ? longEnough : uniqueSegments).slice(0, 3);
-}
-
-function buildTranscriptSummary(input: {
-  url: string;
-  transcript: YoutubeTranscriptRecord;
-}) {
-  const highlights = selectTranscriptHighlights(input.transcript);
-  if (highlights.length === 0) {
+async function buildLocalTranscriptSummary(
+  url: string,
+  transcriptContext?: Awaited<ReturnType<typeof loadSourceTranscriptForUrl>>
+) {
+  const resolvedTranscriptContext = transcriptContext ?? (await loadSourceTranscriptForUrl(url));
+  if (
+    !resolvedTranscriptContext.videoId ||
+    !resolvedTranscriptContext.transcript ||
+    !resolvedTranscriptContext.transcriptVersion
+  ) {
     return null;
   }
 
-  const body = [
-    '结论：这条视频已有可用字幕，可先看这些代表片段再决定是否继续。',
-    `关键信息：字幕语言：${input.transcript.lang}；字幕段数：${input.transcript.segmentCount}。`,
-    `字幕要点：${highlights.map((segment, index) => `${index + 1}. ${segment}`).join(' / ')}`
-  ].join(' ');
-
-  const maxChars = getSummaryMaxChars();
-  const clipped = body.length <= maxChars ? body : `${body.slice(0, maxChars).trimEnd()}...`;
-  return `${clipped} 来源：${input.url}`;
-}
-
-async function buildLocalTranscriptSummary(url: string) {
-  const videoId = extractYoutubeVideoId(url);
-  if (!videoId) {
-    return null;
-  }
-
-  const record = await getYoutubeVideoRecord(videoId);
-  if (record?.transcriptStatus !== 'ready' || !record.sourceLang || !record.transcriptVersion) {
-    return null;
-  }
-
-  const transcript = await getStoredYoutubeTranscript(videoId, record.sourceLang, record.transcriptVersion);
-  if (!transcript) {
-    return null;
-  }
-
-  const summary = buildTranscriptSummary({
+  const summary = buildLocalYoutubeTranscriptSummary({
     url,
-    transcript
+    transcript: resolvedTranscriptContext.transcript,
+    maxChars: getSummaryMaxChars()
   });
 
   if (!summary) {
@@ -333,13 +313,13 @@ async function buildLocalTranscriptSummary(url: string) {
   }
 
   recordYoutubeMetric('summary_generation', {
-    videoId
+    videoId: resolvedTranscriptContext.videoId
   });
 
   return {
     text: summary,
     mode: 'transcript' as const,
-    transcriptVersion: record.transcriptVersion
+    transcriptVersion: resolvedTranscriptContext.transcriptVersion
   };
 }
 
@@ -385,14 +365,35 @@ export async function getYoutubeSummary(input: { url: string; title?: string; de
     return null;
   }
 
+  const cacheKey = buildSummaryCacheKey(url);
+  const cached = summaryCache.get(cacheKey);
+  if (cached?.mode === "external") {
+    return cached.text;
+  }
+
   if (!isSummarizeFeatureEnabled()) {
     return null;
   }
 
-  const cacheKey = buildSummaryCacheKey(url);
-  const cached = summaryCache.get(cacheKey);
+  const transcriptContext = await loadSourceTranscriptForUrl(url);
+  const inferredSummary = await youtubeInferenceRuntime.summarize({
+    url,
+    title: input.title,
+    description: input.description,
+    transcript: transcriptContext.transcript
+  });
+  if (inferredSummary?.text) {
+    const text = normalizeFallbackSummary(inferredSummary.text, url);
+    if (text) {
+      summaryCache.set(cacheKey, {
+        text,
+        mode: "external"
+      });
+      return text;
+    }
+  }
 
-  const localTranscriptSummary = await buildLocalTranscriptSummary(url);
+  const localTranscriptSummary = await buildLocalTranscriptSummary(url, transcriptContext);
   if (localTranscriptSummary) {
     if (
       cached?.mode === "transcript" &&
