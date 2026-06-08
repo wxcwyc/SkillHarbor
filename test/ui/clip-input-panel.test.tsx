@@ -19,6 +19,16 @@ afterEach(() => {
 });
 
 describe("ClipInputPanel", () => {
+  test("renders a generalized videoops entry surface", () => {
+    render(<ClipInputPanel />);
+
+    expect(screen.getByText("VideoOps 智能剪辑工作台")).toBeInTheDocument();
+    expect(screen.getByText("视频链接")).toBeInTheDocument();
+    expect(screen.getAllByText(/YouTube/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/B站/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/抖音/).length).toBeGreaterThan(0);
+  });
+
   test("local upload redirects to the clip editor for the local video id", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
@@ -57,7 +67,7 @@ describe("ClipInputPanel", () => {
 
     render(<ClipInputPanel />);
 
-    fireEvent.change(screen.getByPlaceholderText(/youtube/i), {
+    fireEvent.change(screen.getByPlaceholderText(/粘贴/), {
       target: { value: "https://v.douyin.com/abc123/" }
     });
     fireEvent.click(screen.getByRole("button", { name: "分析" }));
@@ -68,6 +78,31 @@ describe("ClipInputPanel", () => {
         expect.objectContaining({ method: "POST" })
       );
     });
-    expect(screen.getByText(/上传原视频/)).toBeInTheDocument();
+    expect(screen.getAllByText(/上传原视频/).length).toBeGreaterThan(0);
+  });
+
+  test("ready non-youtube assets show an ingest result and continue action", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        asset: {
+          id: "video_asset_1",
+          source: "bilibili",
+          needsUpload: false,
+          ingestStatus: "ready"
+        }
+      })
+    }) as typeof fetch;
+
+    render(<ClipInputPanel />);
+
+    fireEvent.change(screen.getByPlaceholderText(/粘贴/), {
+      target: { value: "https://www.bilibili.com/video/BV1xx411c7mD" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "分析" }));
+
+    expect(await screen.findByText(/已识别为 bilibili/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /进入剪辑/ }));
+    expect(mockPush).toHaveBeenCalledWith("/clip/video_asset_1");
   });
 });

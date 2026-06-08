@@ -7,8 +7,13 @@ import { extractYoutubeVideoId } from "../../youtube/youtube-url";
 type UploadState = "idle" | "uploading" | "done" | "error";
 type VideoIngestAsset = {
   id: string;
+  source?: string;
   needsUpload?: boolean;
   ingestStatus?: string;
+};
+type IngestResult = {
+  asset: VideoIngestAsset;
+  message: string;
 };
 
 type GameProfile = {
@@ -55,6 +60,9 @@ const GAMES: GameProfile[] = [
   }
 ];
 
+const PLATFORMS = ["YouTube", "B站", "TikTok", "抖音", "小红书", "本地上传"];
+const OBJECTIVES = ["传播增长", "引流种草", "知识转化", "品牌曝光"];
+
 export function ClipInputPanel() {
   const router = useRouter();
 
@@ -63,6 +71,9 @@ export function ClipInputPanel() {
 
   const [url, setUrl] = useState("");
   const [urlError, setUrlError] = useState<string | null>(null);
+  const [isIngesting, setIsIngesting] = useState(false);
+  const [ingestResult, setIngestResult] = useState<IngestResult | null>(null);
+  const [objective, setObjective] = useState(OBJECTIVES[0]);
 
   const [uploadState, setUploadState] = useState<UploadState>("idle");
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -96,6 +107,7 @@ export function ClipInputPanel() {
 
   async function handleUrlSubmit() {
     setUrlError(null);
+    setIngestResult(null);
     const videoId = extractYoutubeVideoId(url);
     if (videoId) {
       router.push(buildClipUrl(videoId));
@@ -103,6 +115,7 @@ export function ClipInputPanel() {
     }
 
     try {
+      setIsIngesting(true);
       const res = await fetch("/api/video/ingest", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -111,17 +124,30 @@ export function ClipInputPanel() {
       const body = (await res.json()) as { asset?: VideoIngestAsset; error?: string };
       if (!res.ok) throw new Error(body.error ?? "无法识别的视频链接，请检查后重试");
       if (body.asset?.needsUpload) {
+        setIngestResult({
+          asset: body.asset,
+          message: `已识别为 ${body.asset.source ?? "受限平台"}，该平台需要上传原视频后继续分析`
+        });
         setUrlError("该平台需要上传原视频后继续分析");
         return;
       }
       if (body.asset?.id) {
-        router.push(buildClipUrl(body.asset.id));
+        setIngestResult({
+          asset: body.asset,
+          message: `已识别为 ${body.asset.source ?? "视频平台"}，可以进入剪辑工作台`
+        });
         return;
       }
       setUrlError("无法识别的视频链接，请检查后重试");
     } catch (err) {
       setUrlError(err instanceof Error ? err.message : "无法识别的视频链接，请检查后重试");
+    } finally {
+      setIsIngesting(false);
     }
+  }
+
+  function continueWithAsset(assetId: string) {
+    router.push(buildClipUrl(assetId));
   }
 
   async function handleFile(file: File) {
@@ -161,12 +187,41 @@ export function ClipInputPanel() {
     <div style={s.root}>
       {/* Hero */}
       <div style={s.hero}>
-        <div style={s.heroLabel}>✦ AI 游戏高光工坊</div>
-        <h1 style={s.heroTitle}>选择游戏，生成高光</h1>
-        <p style={s.heroSub}>粘贴 YouTube 链接或上传本地录像，AI 按游戏类型自动识别关键时刻</p>
+        <div style={s.heroLabel}>VideoOps</div>
+        <h1 style={s.heroTitle}>VideoOps 智能剪辑工作台</h1>
+        <p style={s.heroSub}>粘贴平台链接或上传本地视频，先识别来源与内容类型，再生成面向传播、引流、种草的剪辑方案。</p>
       </div>
 
-      {/* Game cards */}
+      <div style={s.platformBand}>
+        {PLATFORMS.map((platform) => (
+          <span key={platform} style={s.platformChip}>{platform}</span>
+        ))}
+      </div>
+
+      <div style={s.objectiveRow}>
+        <span style={s.kwLabel}>运营目标</span>
+        <div style={s.kwChips}>
+          {OBJECTIVES.map((item) => {
+            const active = objective === item;
+            return (
+              <button
+                key={item}
+                style={{
+                  ...s.kwChip,
+                  background: active ? "var(--accent)" : "rgba(255,255,255,0.06)",
+                  color: active ? "#fff" : "var(--muted)",
+                  border: active ? "1px solid var(--accent)" : "1px solid var(--line)"
+                }}
+                onClick={() => setObjective(item)}
+              >
+                {item}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Content profile cards */}
       <div style={s.gameGrid}>
         {GAMES.map((game) => {
           const active = selectedGame?.id === game.id;
@@ -222,14 +277,14 @@ export function ClipInputPanel() {
 
       {/* Input card */}
       <div style={s.inputCard}>
-        {/* YouTube URL */}
+        {/* URL */}
         <section style={s.section}>
-          <label style={s.sectionLabel}>YouTube 视频链接</label>
+          <label style={s.sectionLabel}>视频链接</label>
           <div style={s.inputRow}>
             <input
               type="text"
               style={s.textInput}
-              placeholder="https://www.youtube.com/watch?v=…"
+              placeholder="粘贴 YouTube / B站 / TikTok / 抖音 / 小红书 视频链接"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && url.trim() && handleUrlSubmit()}
@@ -242,13 +297,26 @@ export function ClipInputPanel() {
                 cursor: url.trim() ? "pointer" : "not-allowed"
               }}
               onClick={handleUrlSubmit}
-              disabled={!url.trim()}
+              disabled={!url.trim() || isIngesting}
             >
-              {selectedGame ? `分析 ${selectedGame.emoji}` : "分析"}
+              {isIngesting ? "识别中..." : selectedGame ? `分析 ${selectedGame.emoji}` : "分析"}
             </button>
           </div>
           {urlError && <p style={s.errorText}>{urlError}</p>}
-          <p style={s.hint}>支持 youtube.com/watch、youtu.be、Shorts、直播回放链接</p>
+          {ingestResult && (
+            <div style={s.resultPanel}>
+              <div>
+                <strong style={s.resultTitle}>{ingestResult.message}</strong>
+                <p style={s.hint}>当前目标：{objective}。受限平台不会绕过登录或抓取保护内容，请上传源视频继续。</p>
+              </div>
+              {!ingestResult.asset.needsUpload && (
+                <button style={s.secondaryBtn} onClick={() => continueWithAsset(ingestResult.asset.id)}>
+                  进入剪辑
+                </button>
+              )}
+            </div>
+          )}
+          <p style={s.hint}>支持 YouTube、B站链接识别；抖音、TikTok、小红书等受限平台会提示上传原视频。</p>
         </section>
 
         <div style={s.divider}><span style={s.dividerText}>或上传本地视频</span></div>
@@ -374,6 +442,30 @@ const s: Record<string, React.CSSProperties> = {
     padding: "2px 8px",
     letterSpacing: "0.05em"
   },
+  platformBand: {
+    width: "100%",
+    maxWidth: 840,
+    display: "flex",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: 8
+  },
+  platformChip: {
+    fontSize: 12,
+    fontWeight: 600,
+    color: "var(--ink)",
+    background: "var(--surface-strong)",
+    border: "1px solid var(--line)",
+    borderRadius: 999,
+    padding: "6px 12px"
+  },
+  objectiveRow: {
+    width: "100%",
+    maxWidth: 840,
+    display: "flex",
+    flexDirection: "column",
+    gap: 10
+  },
   kwSection: {
     width: "100%",
     maxWidth: 840,
@@ -463,6 +555,35 @@ const s: Record<string, React.CSSProperties> = {
     margin: 0,
     fontSize: 13,
     color: "#c0392b"
+  },
+  resultPanel: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 16,
+    padding: 14,
+    borderRadius: 10,
+    border: "1px solid var(--line)",
+    background: "var(--surface)"
+  },
+  resultTitle: {
+    display: "block",
+    marginBottom: 4,
+    fontSize: 13,
+    color: "var(--ink)"
+  },
+  secondaryBtn: {
+    height: 36,
+    padding: "0 14px",
+    fontSize: 13,
+    fontWeight: 600,
+    color: "var(--ink)",
+    border: "1px solid var(--line)",
+    borderRadius: 8,
+    background: "var(--surface-strong)",
+    fontFamily: "inherit",
+    whiteSpace: "nowrap",
+    cursor: "pointer"
   },
   divider: {
     display: "flex",
