@@ -1577,9 +1577,9 @@ textarea:focus-visible {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 22px;
   align-items: end;
-  padding: 22px;
+  padding: 18px 20px;
   border: 1px solid var(--yt-line);
-  border-radius: 30px;
+  border-radius: 22px;
   background:
     radial-gradient(circle at 12% 10%, rgba(200, 144, 58, 0.22), transparent 34%),
     linear-gradient(135deg, rgba(255, 252, 245, 0.96), rgba(245, 235, 219, 0.82));
@@ -1603,12 +1603,12 @@ textarea:focus-visible {
 .youtube-video-hero h2 {
   position: relative;
   max-width: 860px;
-  margin: 7px 0 8px;
+  margin: 6px 0 7px;
   color: var(--yt-ink);
   font-family: Georgia, "Times New Roman", serif;
-  font-size: clamp(1.6rem, 3vw, 3rem);
-  line-height: 0.98;
-  letter-spacing: -0.045em;
+  font-size: clamp(1.45rem, 2.4vw, 2.45rem);
+  line-height: 1.02;
+  letter-spacing: 0;
 }
 
 .youtube-video-hero p {
@@ -1661,10 +1661,10 @@ textarea:focus-visible {
 
 .youtube-focus-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(360px, 0.95fr);
+  grid-template-columns: minmax(280px, 420px) minmax(0, 1fr);
   gap: 22px;
-  align-items: stretch;
-  --youtube-focus-height: clamp(430px, 42vw, 660px);
+  align-items: start;
+  --youtube-focus-height: clamp(380px, 34vw, 560px);
 }
 
 .youtube-player-column {
@@ -1681,22 +1681,23 @@ textarea:focus-visible {
   box-shadow: 0 18px 60px rgba(48, 36, 25, 0.07);
 }
 
-.youtube-player-column .panel,
+.youtube-player-column .panel {
+  display: grid;
+  grid-template-rows: auto auto;
+  height: fit-content;
+}
+
 .youtube-reader-shell {
   height: var(--youtube-focus-height);
 }
 
-.youtube-player-column .panel {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-}
-
 .youtube-player-shell {
   overflow: hidden;
-  border-radius: 24px;
+  aspect-ratio: 16 / 9;
+  border-radius: 16px;
   border: 1px solid rgba(36, 30, 25, 0.2);
   background: #000;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.18);
 }
 
@@ -1704,7 +1705,6 @@ textarea:focus-visible {
   display: block;
   width: 100%;
   height: 100%;
-  aspect-ratio: 16 / 9;
   border: 0;
 }
 
@@ -1796,6 +1796,7 @@ textarea:focus-visible {
 .youtube-analysis-board {
   position: relative;
   overflow: hidden;
+  padding: 16px;
 }
 
 .youtube-analysis-board::before {
@@ -1900,7 +1901,7 @@ textarea:focus-visible {
 
 .youtube-analysis-bento {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(260px, 0.8fr) minmax(280px, 0.9fr);
+  grid-template-columns: minmax(0, 1.15fr) minmax(240px, 0.75fr) minmax(280px, 0.9fr);
   gap: 14px;
   align-items: stretch;
 }

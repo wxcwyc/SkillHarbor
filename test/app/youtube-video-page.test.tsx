@@ -173,7 +173,7 @@ describe("youtube video page", () => {
       })
     );
 
-    expect(screen.getByRole("heading", { name: "视频详情" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "视频运营分析" })).toBeInTheDocument();
     expect(screen.getByTitle("YouTube player")).toHaveAttribute(
       "src",
       expect.stringContaining("/embed/demo123")

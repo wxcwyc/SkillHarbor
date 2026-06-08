@@ -18,9 +18,9 @@ export default async function YoutubeVideoPage({ params }: YoutubeVideoPageProps
 
   return (
     <SignalDeck
-      eyebrow="YouTube"
-      title="视频详情"
-      lede="先看播放器、短摘要和字幕，再决定是否继续翻译或生成高光。"
+      eyebrow="VideoOps · YouTube"
+      title="视频运营分析"
+      lede="小窗播放保留上下文，主体空间用于摘要、字幕、搜索、高光和剪辑决策。"
     >
       <VideoWorkspace model={model} />
     </SignalDeck>

@@ -327,10 +327,10 @@ export function VideoWorkspace({ model }: VideoWorkspaceProps) {
     <div className="youtube-workspace" aria-label="视频工作台">
       <section className="youtube-video-hero" aria-label="视频分析概览">
         <div>
-          <span className="youtube-kicker">Analysis Workspace</span>
+          <span className="youtube-kicker">VideoOps Workspace</span>
           <h2>{videoTitle}</h2>
           <p>
-            先确认字幕，再用概要、搜索和高光快速定位值得观看的片段。
+            先判断内容状态，再用概要、搜索、字幕和高光定位可传播片段。
           </p>
         </div>
         <div className="youtube-hero-actions">
@@ -347,57 +347,11 @@ export function VideoWorkspace({ model }: VideoWorkspaceProps) {
           </a>
         </div>
       </section>
-      <div className="youtube-focus-grid">
-        <div className="youtube-player-column">
-          <Panel title="播放器">
-            <YoutubePlayer videoId={model.videoId} startAtSec={playerStartSec} />
-            <div className="youtube-nowbar" aria-label="当前播放定位">
-              <span>当前定位</span>
-              <strong>{playerStartSec}s</strong>
-            </div>
-          </Panel>
-        </div>
-        <section className="youtube-reader-shell" aria-label="字幕阅读器">
-          <div className="youtube-reader-header">
-            <div>
-              <span className="youtube-kicker">Transcript</span>
-              <h3>字幕阅读</h3>
-            </div>
-            <span className="youtube-reader-count">
-              {transcript?.segmentCount ?? transcript?.segments.length ?? 0} 段
-            </span>
-          </div>
-          {model.languageOptions.length > 1 ? (
-            <div className="youtube-language-strip" role="group" aria-label="语言切换">
-              {model.languageOptions.map((option) => (
-                <button
-                  key={`${option.kind}:${option.lang}`}
-                  type="button"
-                  className={
-                    selectedLanguage === option.lang
-                      ? "youtube-action-button active"
-                      : "youtube-action-button"
-                  }
-                  onClick={() => {
-                    void handleLanguageSelect(option);
-                  }}
-                  disabled={feedback.kind === "loading"}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          ) : null}
-          {feedback.kind === "loading" ? <p className="youtube-inline-status" role="status">{feedback.message}</p> : null}
-          {feedback.kind === "error" ? <p className="youtube-inline-status error" role="alert">{feedback.message}</p> : null}
-          <div className="youtube-transcript-scroll">{transcriptPanel}</div>
-        </section>
-      </div>
       {analysis ? (
         <section className="youtube-analysis-board" aria-label="分析控制台">
           <div className="youtube-board-header">
             <div>
-              <span className="youtube-kicker">Control Center</span>
+              <span className="youtube-kicker">Operations Control</span>
               <h3>分析状态</h3>
             </div>
             <div className="youtube-stage-rail" aria-label="分析阶段">
@@ -553,6 +507,52 @@ export function VideoWorkspace({ model }: VideoWorkspaceProps) {
           </div>
         </section>
       ) : null}
+      <div className="youtube-focus-grid">
+        <div className="youtube-player-column">
+          <Panel title="小窗播放">
+            <YoutubePlayer videoId={model.videoId} startAtSec={playerStartSec} />
+            <div className="youtube-nowbar" aria-label="当前播放定位">
+              <span>当前定位</span>
+              <strong>{playerStartSec}s</strong>
+            </div>
+          </Panel>
+        </div>
+        <section className="youtube-reader-shell" aria-label="字幕阅读器">
+          <div className="youtube-reader-header">
+            <div>
+              <span className="youtube-kicker">Transcript</span>
+              <h3>字幕阅读</h3>
+            </div>
+            <span className="youtube-reader-count">
+              {transcript?.segmentCount ?? transcript?.segments.length ?? 0} 段
+            </span>
+          </div>
+          {model.languageOptions.length > 1 ? (
+            <div className="youtube-language-strip" role="group" aria-label="语言切换">
+              {model.languageOptions.map((option) => (
+                <button
+                  key={`${option.kind}:${option.lang}`}
+                  type="button"
+                  className={
+                    selectedLanguage === option.lang
+                      ? "youtube-action-button active"
+                      : "youtube-action-button"
+                  }
+                  onClick={() => {
+                    void handleLanguageSelect(option);
+                  }}
+                  disabled={feedback.kind === "loading"}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {feedback.kind === "loading" ? <p className="youtube-inline-status" role="status">{feedback.message}</p> : null}
+          {feedback.kind === "error" ? <p className="youtube-inline-status error" role="alert">{feedback.message}</p> : null}
+          <div className="youtube-transcript-scroll">{transcriptPanel}</div>
+        </section>
+      </div>
     </div>
   );
 }
