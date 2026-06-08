@@ -3,8 +3,10 @@
 node_modules/
 .worktrees/
 .codex
+.omc/
 .env.local
 findings.md
+graphify-out/
 lightpanda
 progress.md
 skills/system/superpowers/

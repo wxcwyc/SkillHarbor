@@ -28,43 +28,16 @@ When handling code writing, refactoring, and code review tasks, Codex must follo
 <claude-mem-context>
 # Memory Context
 
-# [SkillHarbor] recent context, 2026-04-27 7:45pm GMT+8
+# [SkillHarbor] recent context, 2026-06-08 10:35am GMT+8
 
 Legend: 🎯session 🔴bugfix 🟣feature 🔄refactor ✅change 🔵discovery ⚖️decision
 Format: ID TIME TYPE TITLE
 Fetch details: get_observations([IDs]) | Search: mem-search skill
 
-Stats: 38 obs (17,048t read) | 733,086t work | 98% savings
+Stats: 50 obs (16,482t read) | 892,768t work | 98% savings
 
 ### Apr 22, 2026
-100 7:46p 🔵 SkillHarbor has no summarize/video-overview-analysis skill — omx explore syntax confirmed
-101 " 🔵 SkillHarbor summarize skill is text-based LLM Chinese summary — no video/multimodal analysis
-103 7:47p 🔵 SkillHarbor youtube-summary-cli: external `summarize` binary spawned for YouTube video enrichment
-106 " 🔵 summarize binary not installed on host — YouTube video enrichment silently disabled at runtime
-108 7:52p 🔵 SkillHarbor summarize skill is text-only, no video/multimodal capability
-109 7:53p 🔵 SkillHarbor skill loader architecture: recursive SKILL.md discovery with deduplication
-112 7:59p 🔵 exec_command write_stdin Ctrl-C fails without tty=true flag
-113 8:00p 🔵 steipete/summarize: full-featured video+audio summarization CLI investigated as potential SkillHarbor integration
-115 8:01p 🔵 steipete/summarize token preflight and cost estimation architecture confirmed
-116 8:11p 🔵 longcut GitHub project investigation — video highlight and translation pipeline
-117 " 🔵 longcut repo structure confirmed — Next.js app with translation, transcript, and AI provider layers
-118 8:13p 🔵 longcut full architecture confirmed — Next.js 15 + Grok/Gemini + Supadata transcript pipeline
-119 " 🔵 longcut highlight generation: map-reduce pipeline with transcript chunking
-120 " 🔵 longcut transcript pipeline: Supadata API → timestamp normalization → sentence merging
-121 " 🔵 longcut sentence merger: hard limits prevent runaway sentence merging on unpunctuated auto-captions
-122 " 🔵 longcut translation system: LLM-based batch translation with indexed parsing and retry
-123 " 🔵 longcut client-side translation: TranslationBatcher with language-grouped queue and /api/translate endpoint
-124 " 🔵 longcut summary and top-quotes endpoints: structured AI generation with timestamp citation and language output
-135 8:14p 🔵 longcut quote hydration: findExactQuotes uses multi-strategy fuzzy matching to map AI-returned quotes back to transcript segments
-136 " 🔵 longcut TranscriptViewer: per-segment lazy translation with auto-scroll sync and citation highlight navigation
-145 8:20p 🔵 longcut translation wiring: selectedLanguage + onRequestTranslation prop-drilled to all UI components from analyze page
-146 " 🔵 longcut analyze page state machine: IDLE → ANALYZING_NEW / LOADING_CACHED with multi-stage loading pipeline
-147 8:38p 🔵 SkillHarbor YouTube summarization pipeline — full architecture confirmed
-148 8:58p 🔵 SkillHarbor docs/plans directory — full plan history enumerated
-149 " 🔵 SkillHarbor tech stack and app route structure confirmed
-152 8:59p ⚖️ SkillHarbor YouTube LongCut pipeline design document written
-153 9:02p ✅ SkillHarbor YouTube LongCut pipeline implementation plan written — 12 tasks
-156 " 🔵 SkillHarbor youtube-summary-cli.ts full implementation confirmed
+156 9:02p 🔵 SkillHarbor youtube-summary-cli.ts full implementation confirmed
 157 " 🔵 SkillHarbor test directory fully enumerated — 95 test files across 10 subdirectories
 ### Apr 24, 2026
 158 8:59p 🔵 superpowers:executing-plans skill full content confirmed
@@ -77,6 +50,46 @@ Stats: 38 obs (17,048t read) | 733,086t work | 98% savings
 169 " 🔵 git 2.43.0 --orphan worktree syntax confirmed: omit commit-ish, use -b flag
 170 " 🔵 YouTube Analysis Workspace plan: 9-task TDD structure with Tasks 1–3 as first batch
 174 " 🔵 Orphan worktree starts clean — untracked files from main do not bleed into child worktree
+177 7:46p 🔵 SkillHarbor package.json confirmed — @steipete/summarize is the CLI dependency Task 3 works around
+178 " 🔵 SkillHarbor .gitignore is severely under-specified — six untracked paths need ignore entries before initial commit
+181 7:47p 🔵 git index is on a read-only filesystem — git add/commit/worktree all blocked in SkillHarbor
+184 7:50p 🔵 skills/system/superpowers is an embedded git repo — added to SkillHarbor index without submodule registration
+186 7:53p 🔴 git restore --staged fails on commitless repo — "could not resolve HEAD" blocks unstaging superpowers
+188 " 🔵 git rm --cached of embedded gitlink requires -f force flag — safety check treats gitlink as "different from HEAD"
+191 " ✅ SkillHarbor initial commit index prepared — superpowers gitlink removed, ~230 files staged cleanly
+193 7:56p ✅ SkillHarbor bootstrap commit created — ac7dbf1 is first HEAD on master, worktree creation now unblocked
+194 8:04p ⚖️ SkillHarbor executing-plans preflight blocked — worktree location decision required
+196 " ✅ SkillHarbor git worktree created at .worktrees/youtube-analysis-t1-3
+197 " 🔵 pnpm install in worktree requires escalated sandbox permissions — EROFS without them
+198 8:07p 🔵 SkillHarbor baseline test run: 9 pre-existing failures across 3 files before plan work begins
+### Jun 5, 2026
+612 4:48p 🔵 MongoDB authentication error in getCachedItemDetail
+613 5:20p ✅ SkillHarbor graphify knowledge graph rebuilt — 4721 nodes, 6926 edges, 307 communities
+614 5:24p 🔵 SkillHarbor pnpm test — command/setup failure
+615 " 🔵 SkillHarbor — pnpm not in PATH, corepack available as workaround
+617 5:26p 🔵 SkillHarbor vitest run — 9 failures across 3 test files: timeouts, MongoDB EPERM, and codex session assertion
+619 5:42p 🔵 noiz-clip 视频切片迁移方案文档已存在于 SkillHarbor
+622 5:43p 🔵 noiz-clip 视频切片迁移方案全文确认 — 6阶段迁移计划
+623 " 🔵 SkillHarbor youtube 模块文件清单确认 — highlights 管线已有完整骨架
+624 " ✅ 迁移执行计划建立 — Phase 0/1 五步任务拆解
+626 5:45p 🔵 SkillHarbor signal 接口已具备 available:false 降级模式 — 适配器注入模式确认
+627 " 🟣 src/youtube/highlights/signals/ffmpeg.ts 新建 — Phase 1 ffmpeg 适配器实现完成
+628 " 🟣 audio.ts 更新 — ENOENT 错误捕获，ffmpeg 不可用时返回 available:false
+629 " 🟣 ffmpeg-signal-adapters.test.ts 新建 — Phase 1 ffmpeg 适配器的 TDD 测试套件
+631 5:48p 🟣 scene-change.ts 更新 — ENOENT 错误捕获，ffmpeg 不可用时返回 available:false
+632 " ✅ SkillHarbor Phase 1A 验证通过 — 17 个测试全绿，TypeScript 编译无报错
+633 " 🔵 SkillHarbor Phase 0 基线确认 — 9 个预存失败测试，与迁移无关
+634 5:51p ⚖️ Phase 1B 开始 — 将 ffmpeg 适配器接入本地视频分析流程
+647 6:09p 🔵 SkillHarbor YouTube highlights composition pipeline — full type system and store architecture confirmed
+648 6:10p 🟣 compose-builder TDD — test written for buildCompositionPlanFromTimeline
+651 " 🟣 SkillHarbor compose-builder.ts implemented — buildCompositionPlanFromTimeline green
+654 6:11p 🔴 compose route — 2 new tests fail: route doesn't handle videoId-only "build from timeline" POST path
+658 6:13p 🟣 SkillHarbor render-ffmpeg.ts — buildFfmpegRenderPlan implemented for clip-and-concat pipeline
+659 " 🟣 SkillHarbor story-units.ts — narrative role inference for drama timeline items
+660 " 🔴 compose route shouldBuildFromTimeline guard — refined to avoid triggering on partial explicit plans
+661 6:16p 🔵 SkillHarbor full test suite — 149/152 files pass; 3 pre-existing failures confirmed unrelated to new work
+664 6:21p 🔵 SkillHarbor .env.local — no LLM API key configured; SKILLHARBOR_LLM_API_KEY env var is the expected injection point
+666 " 🔵 SkillHarbor LLM provider.ts — three request formats: ChatCompletions, Responses API, and Codex SSE stream
 
-Access 733k tokens of past work via get_observations([IDs]) or mem-search skill.
+Access 893k tokens of past work via get_observations([IDs]) or mem-search skill.
 </claude-mem-context>
