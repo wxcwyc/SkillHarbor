@@ -40,6 +40,7 @@ const CLIP_PALETTE = [
 
 type Tab = "clips" | "keywords" | "bgm" | "export";
 type SaveState = "idle" | "saving" | "saved" | "error";
+type EditorSourceMode = "youtube" | "local" | "video-asset";
 
 type Props = {
   videoId: string;
@@ -47,7 +48,23 @@ type Props = {
   initialGame?: string;
 };
 
+function getEditorSourceMode(videoId: string): EditorSourceMode {
+  if (videoId.startsWith("video_asset_")) {
+    return "video-asset";
+  }
+
+  if (videoId.startsWith("local:")) {
+    return "local";
+  }
+
+  return "youtube";
+}
+
 export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGame }: Props) {
+  const sourceMode = getEditorSourceMode(videoId);
+  const isYoutubeSource = sourceMode === "youtube";
+  const usesYoutubeHighlightApi = sourceMode !== "video-asset";
+
   const containerRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<YTPlayer | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -80,6 +97,10 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
   // Load YouTube IFrame API
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (!isYoutubeSource) {
+      containerRef.current?.replaceChildren();
+      return;
+    }
 
     function initPlayer() {
       if (!containerRef.current) return;
@@ -128,10 +149,14 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
       playerRef.current?.destroy();
       playerRef.current = null;
     };
-  }, [videoId]);
+  }, [isYoutubeSource, videoId]);
 
   // Load existing timeline
   useEffect(() => {
+    if (!isYoutubeSource) {
+      return;
+    }
+
     fetch(`/api/youtube/highlights/timeline?videoId=${encodeURIComponent(videoId)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
@@ -139,7 +164,7 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
         setClips(applyPalette(data.clips));
       })
       .catch(() => {});
-  }, [videoId]);
+  }, [isYoutubeSource, videoId]);
 
   function applyPalette(raw: { id?: string; title?: string; startMs: number; endMs: number; score?: number; confidence?: number }[]): TimelineClip[] {
     return raw.map((c, i) => ({
@@ -154,6 +179,11 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
   }
 
   const loadKeywordHistory = useCallback(async () => {
+    if (!usesYoutubeHighlightApi) {
+      setKeywordSessions([]);
+      return;
+    }
+
     setLoadingHistory(true);
     try {
       const res = await fetch(`/api/youtube/highlights?videoId=${encodeURIComponent(videoId)}`);
@@ -166,12 +196,67 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
     } finally {
       setLoadingHistory(false);
     }
+  }, [usesYoutubeHighlightApi, videoId]);
+
+  const generateVideoAssetPlan = useCallback(async (opts?: { keywords?: string }) => {
+    const analyzeRes = await fetch("/api/video/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ assetId: videoId })
+    });
+    const analyzed = await analyzeRes.json() as {
+      bundle?: {
+        metadata?: { durationMs?: number };
+      };
+      error?: string;
+    };
+    if (!analyzeRes.ok || !analyzed.bundle) {
+      throw new Error(analyzed.error ?? "视频分析失败");
+    }
+
+    if (typeof analyzed.bundle.metadata?.durationMs === "number") {
+      setDurationMs(analyzed.bundle.metadata.durationMs);
+    }
+
+    const planRes = await fetch("/api/video/edit-plan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        bundle: analyzed.bundle,
+        objective: "growth",
+        targetPlatform: "douyin",
+        keywords: opts?.keywords
+      })
+    });
+    const planned = await planRes.json() as {
+      plan?: {
+        clips?: Array<{
+          id?: string;
+          title?: string;
+          startMs: number;
+          endMs: number;
+        }>;
+      };
+      error?: string;
+    };
+    if (!planRes.ok || !planned.plan) {
+      throw new Error(planned.error ?? "剪辑方案生成失败");
+    }
+
+    if (Array.isArray(planned.plan.clips)) {
+      setClips(applyPalette(planned.plan.clips));
+    }
   }, [videoId]);
 
   const handleGenerateHighlights = useCallback(async (opts?: { force?: boolean; keywords?: string }) => {
     setGenerating(true);
     setGenerateError(null);
     try {
+      if (sourceMode === "video-asset") {
+        await generateVideoAssetPlan({ keywords: opts?.keywords });
+        return;
+      }
+
       const res = await fetch("/api/youtube/highlights", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -190,7 +275,7 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
     } finally {
       setGenerating(false);
     }
-  }, [videoId, loadKeywordHistory]);
+  }, [generateVideoAssetPlan, sourceMode, videoId, loadKeywordHistory]);
 
   const handleSeek = useCallback((ms: number) => {
     setCurrentMs(ms);
@@ -313,7 +398,19 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
           {generateError && (
             <div style={s.generateError}>{generateError}</div>
           )}
-          <div ref={containerRef} style={s.playerContainer} />
+          {isYoutubeSource ? (
+            <div ref={containerRef} style={s.playerContainer} />
+          ) : (
+            <div style={s.assetPreview}>
+              <span style={s.assetPreviewLabel}>
+                {sourceMode === "video-asset" ? "通用视频资产" : "本地视频资产"}
+              </span>
+              <strong style={s.assetPreviewTitle}>{videoId}</strong>
+              <p style={s.assetPreviewHint}>
+                当前页面按 VideoOps 资产处理，不加载 YouTube 播放器。
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Right panel */}
@@ -650,6 +747,44 @@ const s: Record<string, React.CSSProperties> = {
     width: "100%",
     maxWidth: 854,
     aspectRatio: "16/9"
+  },
+  assetPreview: {
+    width: "min(720px, calc(100% - 48px))",
+    aspectRatio: "16/9",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    padding: 28,
+    border: "1px solid rgba(255,255,255,0.12)",
+    borderRadius: 12,
+    background: "linear-gradient(135deg, rgba(191,90,54,0.18), rgba(255,255,255,0.04))",
+    textAlign: "center"
+  },
+  assetPreviewLabel: {
+    padding: "4px 9px",
+    borderRadius: 999,
+    background: "rgba(191,90,54,0.16)",
+    color: "#e8a07d",
+    fontSize: 12,
+    fontWeight: 700
+  },
+  assetPreviewTitle: {
+    maxWidth: "100%",
+    color: "rgba(255,255,255,0.82)",
+    fontFamily: "monospace",
+    fontSize: 15,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap"
+  },
+  assetPreviewHint: {
+    maxWidth: 360,
+    margin: 0,
+    color: "rgba(255,255,255,0.42)",
+    fontSize: 13,
+    lineHeight: 1.55
   },
   rightPanel: {
     width: 268,
