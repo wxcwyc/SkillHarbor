@@ -5,6 +5,11 @@ import { useRouter } from "next/navigation";
 import { extractYoutubeVideoId } from "../../youtube/youtube-url";
 
 type UploadState = "idle" | "uploading" | "done" | "error";
+type VideoIngestAsset = {
+  id: string;
+  needsUpload?: boolean;
+  ingestStatus?: string;
+};
 
 type GameProfile = {
   id: string;
@@ -89,14 +94,34 @@ export function ClipInputPanel() {
     return `/clip/${encodeURIComponent(videoId)}${qs ? `?${qs}` : ""}`;
   }
 
-  function handleUrlSubmit() {
+  async function handleUrlSubmit() {
     setUrlError(null);
     const videoId = extractYoutubeVideoId(url);
-    if (!videoId) {
-      setUrlError("无法识别的 YouTube 链接，请检查后重试");
+    if (videoId) {
+      router.push(buildClipUrl(videoId));
       return;
     }
-    router.push(buildClipUrl(videoId));
+
+    try {
+      const res = await fetch("/api/video/ingest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url })
+      });
+      const body = (await res.json()) as { asset?: VideoIngestAsset; error?: string };
+      if (!res.ok) throw new Error(body.error ?? "无法识别的视频链接，请检查后重试");
+      if (body.asset?.needsUpload) {
+        setUrlError("该平台需要上传原视频后继续分析");
+        return;
+      }
+      if (body.asset?.id) {
+        router.push(buildClipUrl(body.asset.id));
+        return;
+      }
+      setUrlError("无法识别的视频链接，请检查后重试");
+    } catch (err) {
+      setUrlError(err instanceof Error ? err.message : "无法识别的视频链接，请检查后重试");
+    }
   }
 
   async function handleFile(file: File) {

@@ -41,4 +41,33 @@ describe("ClipInputPanel", () => {
     });
     expect(screen.queryByText("上传失败")).not.toBeInTheDocument();
   });
+
+  test("url submit calls video ingest for non-youtube platforms", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        asset: {
+          id: "video_asset_1",
+          source: "douyin",
+          needsUpload: true,
+          ingestStatus: "needs_upload"
+        }
+      })
+    }) as typeof fetch;
+
+    render(<ClipInputPanel />);
+
+    fireEvent.change(screen.getByPlaceholderText(/youtube/i), {
+      target: { value: "https://v.douyin.com/abc123/" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "分析" }));
+
+    await waitFor(() => {
+      expect(global.fetch).toHaveBeenCalledWith(
+        "/api/video/ingest",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+    expect(screen.getByText(/上传原视频/)).toBeInTheDocument();
+  });
 });
