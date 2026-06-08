@@ -100,6 +100,79 @@ function buildTranslatedTranscript(
   };
 }
 
+function getTranscriptStageStatus(
+  status: YoutubeVideoPageModel["status"]
+): YoutubeAnalysisSnapshot["stages"]["transcript"] {
+  if (status.transcriptStatus === "ready") {
+    return "ready";
+  }
+
+  if (status.transcriptStatus === "failed") {
+    return "failed";
+  }
+
+  if (status.transcriptStatus === "processing") {
+    return "stale";
+  }
+
+  return "missing";
+}
+
+function buildFallbackAnalysisSnapshot(
+  model: YoutubeVideoPageModel,
+  transcript: YoutubeTranscriptRecord | null
+): YoutubeAnalysisSnapshot {
+  const transcriptStatus = getTranscriptStageStatus(model.status);
+  const summaryStatus = model.summary ? "ready" : "missing";
+
+  return {
+    videoId: model.videoId,
+    video: null,
+    status: model.status,
+    sourceTranscript: transcript,
+    summary: null,
+    translations: [],
+    highlights: [],
+    stages: {
+      transcript: transcriptStatus,
+      summary: summaryStatus,
+      translation: "missing",
+      highlights: "missing"
+    },
+    stageDetails: {
+      transcript: {
+        status: transcriptStatus,
+        count: transcript?.segmentCount ?? transcript?.segments.length ?? 0,
+        provider: model.status.transcriptProvider,
+        canRefresh: true,
+        canRetry: transcriptStatus !== "ready",
+        message: model.status.errorMessage
+      },
+      summary: {
+        status: summaryStatus,
+        canRefresh: true,
+        canRetry: summaryStatus !== "ready"
+      },
+      translation: {
+        status: "missing",
+        canRefresh: true,
+        canRetry: true
+      },
+      highlights: {
+        status: "missing",
+        canRefresh: true,
+        canRetry: true
+      }
+    },
+    diagnostics: {
+      transcriptSegmentCount: transcript?.segmentCount ?? transcript?.segments.length ?? 0,
+      translationCoveragePercent: 0,
+      highlightCount: 0,
+      latestError: model.status.errorMessage
+    }
+  };
+}
+
 export function VideoWorkspace({ model }: VideoWorkspaceProps) {
   const sourceTranscript = model.transcript;
   const firstSegmentIndex = sourceTranscript?.segments[0]?.index;
@@ -122,7 +195,7 @@ export function VideoWorkspace({ model }: VideoWorkspaceProps) {
 
   const transcript =
     (selectedLanguage ? transcriptByLang[selectedLanguage] : null) ?? sourceTranscript;
-  const analysis = currentAnalysis;
+  const analysis = currentAnalysis ?? buildFallbackAnalysisSnapshot(model, sourceTranscript);
   const videoTitle = analysis?.video?.title ?? `YouTube ${model.videoId}`;
   const summaryText =
     model.summary ??

@@ -425,6 +425,48 @@ describe("youtube video page", () => {
     expect(screen.getByRole("button", { name: "中文（翻译）" })).toBeInTheDocument();
   });
 
+  test("shows the analysis workspace even when no persisted snapshot exists yet", async () => {
+    getYoutubeDetailSummaryFromApiMock.mockResolvedValueOnce("新视频摘要。");
+    getYoutubeTranscriptStatusFromApiMock.mockResolvedValueOnce({
+      videoId: "fresh123",
+      transcriptStatus: "ready",
+      transcriptReady: true,
+      availableCaptionTracks: [{ lang: "en", kind: "manual", source: "youtube" }],
+      sourceLang: "en",
+      transcriptVersion: "v1-fresh"
+    });
+    getYoutubeTranscriptFromApiMock.mockResolvedValueOnce({
+      id: "youtube:fresh123:en:v1-fresh",
+      videoId: "fresh123",
+      lang: "en",
+      version: "v1-fresh",
+      source: "youtube-manual",
+      segments: [
+        { index: 0, text: "Fresh transcript.", startMs: 0, durationMs: 1_000, endMs: 1_000 }
+      ],
+      segmentCount: 1,
+      createdAt: "2026-04-23T00:00:00.000Z",
+      updatedAt: "2026-04-23T00:00:00.000Z"
+    });
+    getYoutubeAnalysisSnapshotFromApiMock.mockRejectedValueOnce(new Error("snapshot missing"));
+
+    const Page = (await import("../../app/youtube/[videoId]/page")).default;
+    render(
+      await Page({
+        params: Promise.resolve({ videoId: "fresh123" })
+      })
+    );
+
+    expect(screen.getByRole("heading", { name: "分析状态" })).toBeInTheDocument();
+    expect(screen.getByText("字幕 ready")).toBeInTheDocument();
+    expect(screen.getByText("概要 ready")).toBeInTheDocument();
+    expect(screen.getByText("翻译 missing")).toBeInTheDocument();
+    expect(screen.getByText("高光 missing")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "搜索视频分析" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "生成高光" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "小窗播放" })).toBeInTheDocument();
+  });
+
   test("loads native alternate transcript only when another language exists", async () => {
     getYoutubeDetailSummaryFromApiMock.mockResolvedValueOnce("摘要");
     getYoutubeTranscriptStatusFromApiMock.mockResolvedValueOnce({
