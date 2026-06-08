@@ -1,5 +1,11 @@
 import { resolveContentProfile } from "./content-profiles";
-import type { VideoAnalysisBundle, VideoEditPlan, VideoObjective, VideoSource } from "./types";
+import type {
+  VideoAnalysisBundle,
+  VideoEditClipRole,
+  VideoEditPlan,
+  VideoObjective,
+  VideoSource,
+} from "./types";
 
 type BuildEditPlanOptions = {
   objective: VideoObjective;
@@ -30,6 +36,8 @@ export function buildVideoEditPlan(
   const clips = Array.from({ length: clipCount }, (_, index) => {
     const startMs = Math.max(0, segmentMs * index);
     const endMs = Math.min(durationMs, startMs + Math.min(30_000, segmentMs));
+    const role: VideoEditClipRole =
+      clipRoles[index] === "hook" ? "hook" : index === clipCount - 1 ? "payoff" : "proof";
     return {
       id: `clip_${index + 1}`,
       sourceAssetId: bundle.assetId,
@@ -37,7 +45,7 @@ export function buildVideoEditPlan(
       endMs,
       title: `${profile?.name ?? "视频"}片段 ${index + 1}`,
       reason: `Matches ${clipRoles[index] ?? "highlight"} role for ${bundle.classification.contentType}`,
-      role: clipRoles[index] === "hook" ? "hook" : index === clipCount - 1 ? "payoff" : "proof",
+      role,
       enabled: true,
     };
   });
