@@ -1,0 +1,45 @@
+import { createVideoAsset } from "./asset-store";
+import { classifyVideoUrl } from "./platform-classifier";
+import type { VideoSource } from "./types";
+
+const RESTRICTED_URL_SOURCES = new Set<VideoSource>(["tiktok", "douyin", "xiaohongshu"]);
+
+export async function ingestVideoUrl(url: string) {
+  const classified = classifyVideoUrl(url);
+  const platformMetadata = { normalizedUrl: classified.normalizedUrl };
+
+  if (classified.source === "unknown") {
+    return createVideoAsset({
+      source: "unknown",
+      inputType: "url",
+      originalUrl: classified.normalizedUrl,
+      platformMetadata,
+      ingestStatus: "failed",
+      needsUpload: false,
+      lastError: "Unsupported or invalid video URL",
+    });
+  }
+
+  if (RESTRICTED_URL_SOURCES.has(classified.source)) {
+    return createVideoAsset({
+      source: classified.source,
+      inputType: "url",
+      originalUrl: classified.normalizedUrl,
+      platformVideoId: classified.platformVideoId,
+      platformMetadata,
+      ingestStatus: "needs_upload",
+      needsUpload: true,
+      lastError: "Upload the source video to continue analysis for this platform.",
+    });
+  }
+
+  return createVideoAsset({
+    source: classified.source,
+    inputType: "url",
+    originalUrl: classified.normalizedUrl,
+    platformVideoId: classified.platformVideoId,
+    platformMetadata,
+    ingestStatus: "ready",
+    needsUpload: false,
+  });
+}
