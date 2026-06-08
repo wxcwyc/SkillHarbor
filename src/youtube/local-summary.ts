@@ -4,12 +4,22 @@ function normalizeTranscriptText(raw: string) {
   return raw.replace(/\s+/g, " ").trim();
 }
 
+function cleanHighlightText(raw: string) {
+  return normalizeTranscriptText(raw)
+    .replace(
+      /^(?:and|but|so|well|now|then|okay|ok|right|actually|basically|look|you know)\b[\s,.-]*/i,
+      ""
+    )
+    .replace(/[.?!;,:/\\\-–—\s]+$/g, "")
+    .trim();
+}
+
 function selectTranscriptHighlights(transcript: YoutubeTranscriptRecord) {
   const uniqueSegments: string[] = [];
   const seen = new Set<string>();
 
   for (const segment of transcript.segments) {
-    const cleaned = normalizeTranscriptText(segment.text);
+    const cleaned = cleanHighlightText(segment.text);
     if (!cleaned) {
       continue;
     }
@@ -27,23 +37,37 @@ function selectTranscriptHighlights(transcript: YoutubeTranscriptRecord) {
   return (longEnough.length > 0 ? longEnough : uniqueSegments).slice(0, 3);
 }
 
+function buildNaturalSummaryFromHighlights(highlights: string[]) {
+  if (highlights.length === 0) {
+    return null;
+  }
+
+  if (highlights.length === 1) {
+    return `这段视频主要讲${highlights[0]}。`;
+  }
+
+  const [first, second, third] = highlights;
+  const sentences = [`这段视频主要讲${first}。`, `还提到${second}。`];
+
+  if (third) {
+    sentences.push(`最后强调${third}。`);
+  }
+
+  return sentences.join("");
+}
+
 export function buildLocalYoutubeTranscriptSummary(input: {
   url: string;
   transcript: YoutubeTranscriptRecord;
   maxChars: number;
 }) {
   const highlights = selectTranscriptHighlights(input.transcript);
-  if (highlights.length === 0) {
+  const body = buildNaturalSummaryFromHighlights(highlights);
+  if (!body) {
     return null;
   }
 
-  const body = [
-    "结论：这条视频已有可用字幕，可先看这些代表片段再决定是否继续。",
-    `关键信息：字幕语言：${input.transcript.lang}；字幕段数：${input.transcript.segmentCount}。`,
-    `字幕要点：${highlights.map((segment, index) => `${index + 1}. ${segment}`).join(" / ")}`
-  ].join(" ");
-
   const clipped =
     body.length <= input.maxChars ? body : `${body.slice(0, input.maxChars).trimEnd()}...`;
-  return `${clipped} 来源：${input.url}`;
+  return clipped;
 }

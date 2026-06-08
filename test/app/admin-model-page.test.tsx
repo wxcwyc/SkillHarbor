@@ -50,6 +50,10 @@ describe("admin model page", () => {
 
     expect(screen.getByText("已通过 Codex OAuth 连接")).toBeInTheDocument();
     expect(screen.getByText("browser-login")).toBeInTheDocument();
+    expect(screen.getByText("YouTube AI 能力")).toBeInTheDocument();
+    expect(
+      screen.getByText("当前 YouTube AI 会优先尝试复用项目里的 OpenAI 连接。实际摘要、翻译和高光能力请以下方测试结果为准。")
+    ).toBeInTheDocument();
   });
 
   test("does not render detected codex session on initial load", async () => {

@@ -2,11 +2,13 @@ import { describe, expect, expectTypeOf, test } from "vitest";
 
 import type {
   YoutubeCaptionTrack,
+  YoutubeHighlightProfileRecord,
   YoutubeHighlightRecord,
   YoutubeRawTranscriptSegment,
   YoutubeSentenceTranscriptSegment,
   YoutubeTranscriptStatusPayload
 } from "../../src/youtube/types";
+import type { HighlightProfile } from "../../src/youtube/highlights/profile-types";
 
 type ExpectedYoutubeCaptionTrack = {
   lang: string;
@@ -39,6 +41,7 @@ type ExpectedYoutubeTranscriptStatusPayload =
       sourceLang?: string;
       nativeTargetLangs?: string[];
       transcriptVersion?: string;
+      transcriptProvider?: "supadata" | "youtube-watch";
       createdAt?: string;
       updatedAt?: string;
       errorMessage?: string;
@@ -51,6 +54,7 @@ type ExpectedYoutubeTranscriptStatusPayload =
       sourceLang?: string;
       nativeTargetLangs?: string[];
       transcriptVersion?: string;
+      transcriptProvider?: "supadata" | "youtube-watch";
       createdAt?: string;
       updatedAt?: string;
       errorMessage?: string;
@@ -63,6 +67,7 @@ type ExpectedYoutubeTranscriptStatusPayload =
       sourceLang?: string;
       nativeTargetLangs?: string[];
       transcriptVersion?: string;
+      transcriptProvider?: "supadata" | "youtube-watch";
       createdAt?: string;
       updatedAt?: string;
       errorMessage?: string;
@@ -75,6 +80,7 @@ type ExpectedYoutubeTranscriptStatusPayload =
       sourceLang?: string;
       nativeTargetLangs?: string[];
       transcriptVersion?: string;
+      transcriptProvider?: "supadata" | "youtube-watch";
       createdAt?: string;
       updatedAt?: string;
       errorMessage?: string;
@@ -87,6 +93,7 @@ type ExpectedYoutubeHighlightRecord = {
   transcriptVersion: string;
   promptVersion: string;
   model: string;
+  generationSource: "llm" | "local-fallback";
   items: Array<{
     id: string;
     title: string;
@@ -95,6 +102,16 @@ type ExpectedYoutubeHighlightRecord = {
     endMs: number;
     confidence?: number;
   }>;
+  keywords?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type ExpectedYoutubeHighlightProfileRecord = {
+  id: string;
+  profile: HighlightProfile;
+  version: number;
+  active: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -173,6 +190,7 @@ describe("youtube domain types", () => {
       transcriptVersion: "v1-dQw4w9WgXcQ",
       promptVersion: "prompt-v1",
       model: "gpt-5.4",
+      generationSource: "llm",
       items: [
         {
           id: "highlight-1",
@@ -189,5 +207,50 @@ describe("youtube domain types", () => {
 
     expect(highlight.items[0]?.title).toBe("Opening hook");
     expectTypeOf<YoutubeHighlightRecord>().toEqualTypeOf<ExpectedYoutubeHighlightRecord>();
+  });
+
+  test("describes highlight profile records", () => {
+    const profileRecord: YoutubeHighlightProfileRecord = {
+      id: "genre.fps.default",
+      profile: {
+        id: "genre.fps.default",
+        name: "FPS",
+        scope: "genre",
+        genre: "fps",
+        priority: 100,
+        classificationHints: {
+          minConfidence: 0.72
+        },
+        signals: {
+          audioPeak: 0.25,
+          manualMarkers: 1
+        },
+        rules: [
+          {
+            id: "ace",
+            label: "Ace",
+            when: {
+              ocrAny: ["ace"]
+            },
+            score: 0.9
+          }
+        ],
+        output: {
+          targetCount: 8,
+          minClipMs: 8_000,
+          maxClipMs: 45_000,
+          paddingBeforeMs: 3_000,
+          paddingAfterMs: 5_000,
+          mergeGapMs: 6_000
+        }
+      },
+      version: 1,
+      active: true,
+      createdAt: "2026-05-06T00:00:00.000Z",
+      updatedAt: "2026-05-06T00:00:00.000Z"
+    };
+
+    expect(profileRecord.active).toBe(true);
+    expectTypeOf<YoutubeHighlightProfileRecord>().toEqualTypeOf<ExpectedYoutubeHighlightProfileRecord>();
   });
 });

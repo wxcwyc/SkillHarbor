@@ -12,6 +12,7 @@ const highlights: YoutubeHighlightRecord = {
   transcriptVersion: "v1-demo",
   promptVersion: "prompt",
   model: "model",
+  generationSource: "llm",
   items: [
     {
       id: "h1",

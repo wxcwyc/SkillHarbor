@@ -47,11 +47,12 @@ describe("youtube local summary", () => {
       ])
     });
 
-    expect(summary).toContain("结论：这条视频已有可用字幕");
-    expect(summary).toContain("字幕语言：en");
-    expect(summary).toContain("AI agents");
-    expect(summary).toContain("tools, memory, planning, and execution");
-    expect(summary).toContain("来源：https://www.youtube.com/watch?v=demo123");
+    expect(summary).toBe(
+      "这段视频主要讲What the hell are AI agents and why do they matter right now。还提到This roadmap breaks the topic into tools, memory, planning, and execution。最后强调Start with one workflow, then iterate after you can run it locally。"
+    );
+    expect(summary).not.toContain("结论：");
+    expect(summary).not.toContain("字幕语言：");
+    expect(summary).not.toContain("来源：");
   });
 
   test("deduplicates repeated lines and falls back to short usable segments", () => {
@@ -83,8 +84,7 @@ describe("youtube local summary", () => {
       ])
     });
 
-    expect(summary).toContain("1. Intro / 2. Setup");
-    expect(summary).not.toContain("1. Intro / 2. Intro");
+    expect(summary).toBe("这段视频主要讲Intro。还提到Setup。");
   });
 
   test("returns null when transcript has no usable text", () => {

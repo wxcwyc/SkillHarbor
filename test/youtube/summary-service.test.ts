@@ -10,6 +10,7 @@ const {
   requestProviderStructuredJsonMock,
   getYoutubeVideoRecordMock,
   getStoredYoutubeTranscriptMock,
+  upsertYoutubeVideoRecordMock,
   summarizeWithInferenceMock
 } = vi.hoisted(() => ({
   spawnMock: vi.fn(),
@@ -26,7 +27,8 @@ const {
   })),
   getYoutubeVideoRecordMock: vi.fn<() => Promise<YoutubeVideoRecord | null>>(async () => null),
   getStoredYoutubeTranscriptMock: vi.fn<() => Promise<YoutubeTranscriptRecord | null>>(async () => null),
-  summarizeWithInferenceMock: vi.fn(async () => null)
+  upsertYoutubeVideoRecordMock: vi.fn(async (record: YoutubeVideoRecord) => record),
+  summarizeWithInferenceMock: vi.fn(async (): Promise<any> => null)
 }));
 
 vi.mock("node:child_process", () => ({
@@ -45,13 +47,15 @@ vi.mock("../../src/youtube/inference", () => ({
   createYoutubeInferenceRuntime: () => ({
     summarize: summarizeWithInferenceMock,
     translate: vi.fn(async () => null),
-    generateHighlights: vi.fn(async () => null)
+    generateHighlights: vi.fn(async () => null),
+    generateHighlightsFromMetadata: vi.fn(async () => null)
   })
 }));
 
 vi.mock("../../src/youtube/store", () => ({
   getYoutubeVideoRecord: getYoutubeVideoRecordMock,
-  getYoutubeTranscript: getStoredYoutubeTranscriptMock
+  getYoutubeTranscript: getStoredYoutubeTranscriptMock,
+  upsertYoutubeVideoRecord: upsertYoutubeVideoRecordMock
 }));
 
 function createSpawnedChild(args: string[]) {
@@ -98,6 +102,7 @@ afterEach(() => {
   requestProviderStructuredJsonMock.mockClear();
   getYoutubeVideoRecordMock.mockReset();
   getStoredYoutubeTranscriptMock.mockReset();
+  upsertYoutubeVideoRecordMock.mockClear();
   summarizeWithInferenceMock.mockReset();
   vi.restoreAllMocks();
 });
@@ -179,10 +184,12 @@ describe("youtube summary service", () => {
       description: "Detailed roadmap in Telugu"
     });
 
-    expect(summary).toContain("结论：这条视频已有可用字幕");
-    expect(summary).toContain("字幕语言：en");
-    expect(summary).toContain("AI agents");
-    expect(summary).toContain("来源：https://www.youtube.com/watch?v=demo123");
+    expect(summary).toContain("这段视频主要讲What the hell are AI agents and why do they matter");
+    expect(summary).toContain("还提到This roadmap breaks the topic into tools, memory, planning, and execution");
+    expect(summary).toContain("最后强调Start with one workflow, then iterate after you can run it locally");
+    expect(summary).not.toContain("结论：");
+    expect(summary).not.toContain("字幕语言：");
+    expect(summary).not.toContain("来源：");
     expect(spawnMock).not.toHaveBeenCalled();
     expect(generateChineseSummaryMock).not.toHaveBeenCalled();
   });
@@ -229,6 +236,16 @@ describe("youtube summary service", () => {
   });
 
   test("prefers the unified inference runtime summary before summarize-cli fallback", async () => {
+    getYoutubeVideoRecordMock.mockResolvedValueOnce({
+      id: "youtube:inference123",
+      videoId: "inference123",
+      url: "https://www.youtube.com/watch?v=inference123",
+      transcriptStatus: "ready",
+      sourceLang: "en",
+      transcriptVersion: "v1-inference",
+      createdAt: "2026-04-23T00:00:00.000Z",
+      updatedAt: "2026-04-23T00:00:00.000Z"
+    });
     summarizeWithInferenceMock.mockResolvedValueOnce({
       text: "统一 runtime 摘要。",
       backend: "vllm",
@@ -247,6 +264,18 @@ describe("youtube summary service", () => {
     });
 
     expect(summary).toContain("统一 runtime 摘要。");
+    expect(upsertYoutubeVideoRecordMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "youtube:inference123",
+        summary: expect.objectContaining({
+          text: expect.stringContaining("统一 runtime 摘要。"),
+          provider: "inference",
+          model: "qwen2.5",
+          promptVersion: "youtube-summary-v1",
+          transcriptVersion: "v1-inference"
+        })
+      })
+    );
     expect(spawnMock).not.toHaveBeenCalled();
     expect(generateChineseSummaryMock).not.toHaveBeenCalled();
   });
@@ -303,5 +332,26 @@ describe("youtube summary service", () => {
     expect(first).toContain("结论：先看这条");
     expect(second).toBe(first);
     expect(spawnMock).toHaveBeenCalledTimes(2);
+  });
+
+  test("force refresh bypasses the in-memory summary cache", async () => {
+    const {
+      getYoutubeSummary,
+      __resetYoutubeSummaryServiceStateForTests
+    } = await import("../../src/youtube/summary-service");
+
+    __resetYoutubeSummaryServiceStateForTests();
+
+    const first = await getYoutubeSummary({
+      url: "https://www.youtube.com/watch?v=force123"
+    });
+    const second = await getYoutubeSummary({
+      url: "https://www.youtube.com/watch?v=force123",
+      force: true
+    });
+
+    expect(first).toContain("结论：先看这条");
+    expect(second).toContain("结论：先看这条");
+    expect(spawnMock).toHaveBeenCalledTimes(3);
   });
 });

@@ -4,6 +4,7 @@ import { createMemoryDatabase } from "../../src/db/client";
 import {
   generateChineseItemDetail,
   generateChineseSummary,
+  requestProviderStructuredJson,
   requestChineseSummary
 } from "../../src/llm/provider";
 import { makeStoredConnection, saveConnection } from "../../src/llm/auth/store";
@@ -314,6 +315,44 @@ describe("llm provider", () => {
     expect(result.projectIdeas[0]).toContain("agent orchestration");
     expect(result.reasonsToWatch[0]).toContain("能直接试装");
     expect(result.quickStart).toContain("pnpm dev");
+  });
+
+  test("parses structured json from codex oauth fenced output", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () =>
+        [
+          'data: {"type":"response.output_text.delta","delta":"```json\\n{\\"segments\\":[{\\"index\\":\\"0\\",\\"text\\":\\"你好\\uFF0C世界\\"}]}\\n```"}',
+          "",
+          "data: [DONE]",
+          ""
+        ].join("\n")
+    }) as typeof fetch;
+
+    const result = await requestProviderStructuredJson<{ segments: Array<{ index: string; text: string }> }>(
+      {
+        videoId: "demo123",
+        segments: [{ index: 0, text: "hello world" }]
+      },
+      {
+        systemPrompt: "Return JSON only.",
+        usageSource: "llm.youtube_translation",
+        connection: {
+          provider: "openai",
+          authType: "codex-oauth",
+          state: "connected",
+          model: "gpt-5.4",
+          baseUrl: "https://chatgpt.com/backend-api/codex/responses",
+          headers: {
+            Authorization: "Bearer oauth-token",
+            "chatgpt-account-id": "acct_123"
+          }
+        }
+      }
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.data?.segments).toEqual([{ index: "0", text: "你好，世界" }]);
   });
 
   test("supports openai responses api payloads for api key style item detail extraction", async () => {

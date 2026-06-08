@@ -73,15 +73,27 @@ function buildSystemContent(prompt: string) {
   ];
 }
 
-function buildChatCompletionsBody(model: string, systemPrompt: string, userInput: unknown) {
+function buildChatCompletionsBody(
+  model: string,
+  systemPrompt: string,
+  userInput: unknown,
+  imageUrls?: string[]
+) {
+  const userContent = imageUrls?.length
+    ? [
+        { type: "text" as const, text: JSON.stringify(userInput) },
+        ...imageUrls.map((url) => ({
+          type: "image_url" as const,
+          image_url: { url, detail: "low" as const }
+        }))
+      ]
+    : JSON.stringify(userInput);
+
   return {
     model,
     messages: [
       ...buildSystemContent(systemPrompt),
-      {
-        role: "user",
-        content: JSON.stringify(userInput)
-      }
+      { role: "user", content: userContent }
     ]
   };
 }
@@ -262,6 +274,94 @@ function extractProviderContent(payload: unknown, baseUrl: string) {
   return typed.choices?.[0]?.message?.content;
 }
 
+function tryParseJson<T>(raw: string) {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function extractBalancedJsonSnippet(raw: string) {
+  const start = raw.search(/[{\[]/);
+  if (start < 0) {
+    return null;
+  }
+
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+
+  for (let index = start; index < raw.length; index += 1) {
+    const char = raw[index];
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+
+      if (char === "\\") {
+        escaped = true;
+        continue;
+      }
+
+      if (char === "\"") {
+        inString = false;
+      }
+
+      continue;
+    }
+
+    if (char === "\"") {
+      inString = true;
+      continue;
+    }
+
+    if (char === "{" || char === "[") {
+      stack.push(char);
+      continue;
+    }
+
+    if (char === "}" || char === "]") {
+      const expected = char === "}" ? "{" : "[";
+      if (stack[stack.length - 1] !== expected) {
+        return null;
+      }
+
+      stack.pop();
+      if (stack.length === 0) {
+        return raw.slice(start, index + 1);
+      }
+    }
+  }
+
+  return null;
+}
+
+function parseStructuredJsonContent<T>(raw: string) {
+  const trimmed = raw.trim();
+  const candidates = [trimmed];
+  const fencedMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fencedMatch?.[1]) {
+    candidates.push(fencedMatch[1].trim());
+  }
+
+  const balancedSnippet = extractBalancedJsonSnippet(trimmed);
+  if (balancedSnippet) {
+    candidates.push(balancedSnippet.trim());
+  }
+
+  for (const candidate of candidates) {
+    const parsed = tryParseJson<T>(candidate);
+    if (parsed !== null) {
+      return parsed;
+    }
+  }
+
+  throw new Error("LLM provider returned invalid structured JSON");
+}
+
 async function resolveSummaryConnection(options: GenerateChineseSummaryOptions) {
   if (options.connection !== undefined) {
     return normalizeRequestedConnection(options.connection);
@@ -294,7 +394,8 @@ async function requestProviderContent(
   connection: ResolvedLlmConnection,
   systemPrompt: string,
   input: unknown,
-  usageSource: string
+  usageSource: string,
+  imageUrls?: string[]
 ) {
   const response = await fetch(connection.baseUrl, {
     method: "POST",
@@ -304,7 +405,7 @@ async function requestProviderContent(
         ? buildCodexResponsesBody(connection.model, systemPrompt, input)
         : usesResponsesApi(connection.baseUrl)
           ? buildResponsesBody(connection.model, systemPrompt, input)
-          : buildChatCompletionsBody(connection.model, systemPrompt, input)
+          : buildChatCompletionsBody(connection.model, systemPrompt, input, imageUrls)
     )
   });
 
@@ -360,6 +461,7 @@ export async function requestProviderStructuredJson<T>(
   options: GenerateChineseSummaryOptions & {
     systemPrompt: string;
     usageSource: string;
+    imageUrls?: string[];
   }
 ): Promise<ProviderStructuredJsonResult<T>> {
   let connection = await resolveSummaryConnection(options);
@@ -398,7 +500,8 @@ export async function requestProviderStructuredJson<T>(
       connection,
       options.systemPrompt,
       input,
-      options.usageSource
+      options.usageSource,
+      options.imageUrls
     );
 
     if (
@@ -417,7 +520,8 @@ export async function requestProviderStructuredJson<T>(
           refreshedConnection,
           options.systemPrompt,
           input,
-          options.usageSource
+          options.usageSource,
+          options.imageUrls
         );
         connection = refreshedConnection;
       }
@@ -431,7 +535,7 @@ export async function requestProviderStructuredJson<T>(
       ok: true,
       authType: connection.authType,
       connectionState: connection.state,
-      data: JSON.parse(providerResult.content) as T,
+      data: parseStructuredJsonContent<T>(providerResult.content),
       model: connection.model
     };
   } catch (error) {

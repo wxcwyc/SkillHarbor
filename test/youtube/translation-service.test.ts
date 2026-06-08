@@ -1,14 +1,15 @@
 import { describe, expect, test, vi } from "vitest";
 
 const { translateWithInferenceMock } = vi.hoisted(() => ({
-  translateWithInferenceMock: vi.fn(async () => null)
+  translateWithInferenceMock: vi.fn(async (): Promise<any> => null)
 }));
 
 vi.mock("../../src/youtube/inference", () => ({
   createYoutubeInferenceRuntime: () => ({
     summarize: vi.fn(async () => null),
     translate: translateWithInferenceMock,
-    generateHighlights: vi.fn(async () => null)
+    generateHighlights: vi.fn(async () => null),
+    generateHighlightsFromMetadata: vi.fn(async () => null)
   })
 }));
 
@@ -90,7 +91,9 @@ describe("youtube translation service", () => {
       segmentIndexes: [1]
     });
 
-    expect(result.segments).toEqual([{ index: 1, text: "统一推理翻译" }]);
+    expect(result.segments).toEqual([
+      { index: 1, text: "统一推理翻译", startMs: 500, endMs: 1_200 }
+    ]);
     expect(translateBatch).not.toHaveBeenCalled();
   });
 
@@ -121,8 +124,8 @@ describe("youtube translation service", () => {
       { index: 2, text: "Next step" }
     ]);
     expect(result.segments).toEqual([
-      { index: 1, text: "ZH:Core idea" },
-      { index: 2, text: "ZH:Next step" }
+      { index: 1, text: "ZH:Core idea", startMs: 500, endMs: 1_200 },
+      { index: 2, text: "ZH:Next step", startMs: 1_200, endMs: 2_100 }
     ]);
   });
 
@@ -133,7 +136,7 @@ describe("youtube translation service", () => {
       sourceLang: "en",
       targetLang: "zh-CN",
       transcriptVersion: "v1-demo",
-      segments: [{ index: 1, text: "ZH:Core idea" }],
+      segments: [{ index: 1, text: "ZH:Core idea", startMs: 500, endMs: 1_200 }],
       segmentCount: 1,
       createdAt: "2026-04-23T00:00:00.000Z",
       updatedAt: "2026-04-23T00:00:00.000Z"
@@ -176,16 +179,80 @@ describe("youtube translation service", () => {
       targetLang: "zh-CN",
       transcriptVersion: "v1-demo",
       segments: [
-        { index: 1, text: "ZH:Core idea" },
-        { index: 2, text: "ZH:Next step" }
+        { index: 1, text: "ZH:Core idea", startMs: 500, endMs: 1_200 },
+        { index: 2, text: "ZH:Next step", startMs: 1_200, endMs: 2_100 }
       ],
       segmentCount: 2,
       createdAt: "2026-04-23T00:00:00.000Z",
       updatedAt: "2026-04-23T00:05:00.000Z"
     });
     expect(result.segments).toEqual([
-      { index: 1, text: "ZH:Core idea" },
-      { index: 2, text: "ZH:Next step" }
+      { index: 1, text: "ZH:Core idea", startMs: 500, endMs: 1_200 },
+      { index: 2, text: "ZH:Next step", startMs: 1_200, endMs: 2_100 }
     ]);
+  });
+
+  test("force refresh retranslates requested cached indexes", async () => {
+    const existingTranslation = {
+      id: "youtube:dQw4w9WgXcQ:en:zh-CN:v1-demo",
+      videoId: "dQw4w9WgXcQ",
+      sourceLang: "en",
+      targetLang: "zh-CN",
+      transcriptVersion: "v1-demo",
+      segments: [{ index: 1, text: "OLD:Core idea", startMs: 500, endMs: 1_200 }],
+      segmentCount: 1,
+      createdAt: "2026-04-23T00:00:00.000Z",
+      updatedAt: "2026-04-23T00:00:00.000Z"
+    } satisfies YoutubeTranslationRecord;
+    const { store, translationRecords } = createStoreDouble({
+      translation: existingTranslation
+    });
+    const translateBatch = vi.fn(async (segments: Array<{ index: number; text: string }>) =>
+      segments.map((segment) => ({
+        index: segment.index,
+        text: `NEW:${segment.text}`
+      }))
+    );
+    const service = createYoutubeTranslationService({
+      store,
+      translateBatch,
+      now: () => new Date("2026-04-23T00:10:00.000Z")
+    });
+
+    const result = await service.translateSegments({
+      videoId: "dQw4w9WgXcQ",
+      sourceLang: "en",
+      targetLang: "zh-CN",
+      transcriptVersion: "v1-demo",
+      segmentIndexes: [1],
+      force: true
+    });
+
+    expect(translateBatch).toHaveBeenCalledWith([{ index: 1, text: "Core idea" }]);
+    expect(result.segments).toEqual([
+      { index: 1, text: "NEW:Core idea", startMs: 500, endMs: 1_200 }
+    ]);
+    expect(translationRecords[0]?.segments).toEqual([
+      { index: 1, text: "NEW:Core idea", startMs: 500, endMs: 1_200 }
+    ]);
+    expect(translationRecords[0]?.createdAt).toBe("2026-04-23T00:00:00.000Z");
+    expect(translationRecords[0]?.updatedAt).toBe("2026-04-23T00:10:00.000Z");
+  });
+
+  test("surfaces a concrete error when no backend returns usable translation segments", async () => {
+    const { store } = createStoreDouble();
+    const service = createYoutubeTranslationService({
+      store
+    });
+
+    await expect(
+      service.translateSegments({
+        videoId: "dQw4w9WgXcQ",
+        sourceLang: "en",
+        targetLang: "zh-CN",
+        transcriptVersion: "v1-demo",
+        segmentIndexes: [1]
+      })
+    ).rejects.toThrow(/No usable YouTube translation result was returned/);
   });
 });

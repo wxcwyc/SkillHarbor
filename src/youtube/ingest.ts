@@ -13,6 +13,7 @@ import { normalizeTranscriptSegments, type YoutubeTranscriptFragmentLike } from 
 import { recordYoutubeMetric } from "./metrics";
 import type {
   YoutubeCaptionTrack,
+  YoutubeTranscriptProvider,
   YoutubeTranscriptRecord,
   YoutubeTranscriptStatusPayload,
   YoutubeVideoRecord
@@ -35,6 +36,7 @@ export type YoutubeIngestStore = {
 export type YoutubeIngestServiceDependencies = {
   metadataClient: YoutubeMetadataClient;
   captionsClient: YoutubeCaptionTrackListClient;
+  providerName?: YoutubeTranscriptProvider;
   normalizer?: (
     fragments: YoutubeTranscriptFragmentLike[]
   ) => ReturnType<typeof normalizeTranscriptSegments>;
@@ -85,6 +87,7 @@ function buildReadyPayload(record: YoutubeVideoRecord): YoutubeTranscriptStatusP
     sourceLang: record.sourceLang,
     nativeTargetLangs: record.nativeTargetLangs,
     transcriptVersion: record.transcriptVersion,
+    transcriptProvider: record.transcriptProvider,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt
   };
@@ -99,6 +102,7 @@ function buildMissingPayload(record: YoutubeVideoRecord): YoutubeTranscriptStatu
     sourceLang: record.sourceLang,
     nativeTargetLangs: record.nativeTargetLangs,
     transcriptVersion: record.transcriptVersion,
+    transcriptProvider: record.transcriptProvider,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt
   };
@@ -153,37 +157,8 @@ function buildTranscriptRecord(params: {
   };
 }
 
-export function extractYoutubeVideoId(input: string) {
-  const trimmed = input.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  try {
-    const parsed = new URL(trimmed);
-    const host = parsed.hostname.replace(/^www\./i, "");
-
-    if (host === "youtu.be") {
-      return parsed.pathname.split("/").filter(Boolean)[0] ?? null;
-    }
-
-    if (host === "youtube.com" || host === "m.youtube.com") {
-      const watchId = parsed.pathname === "/watch" ? parsed.searchParams.get("v") : null;
-      if (watchId) {
-        return watchId;
-      }
-
-      const match = parsed.pathname.match(/^\/(?:shorts|embed|live)\/([^/?#]+)/i);
-      if (match?.[1]) {
-        return match[1];
-      }
-    }
-  } catch {
-    return null;
-  }
-
-  return null;
-}
+export { extractYoutubeVideoId } from "./youtube-url";
+import { extractYoutubeVideoId } from "./youtube-url";
 
 export function createYoutubeIngestService(dependencies: YoutubeIngestServiceDependencies) {
   const now = dependencies.now ?? (() => new Date());
@@ -203,6 +178,7 @@ export function createYoutubeIngestService(dependencies: YoutubeIngestServiceDep
         dependencies.metadataClient.getVideoMetadata(videoId),
         dependencies.captionsClient.listTracks(videoId)
       ]);
+      const transcriptProvider = dependencies.providerName;
       const timestamp = now().toISOString();
       const sourceTrack = chooseSourceCaptionTrack(availableCaptionTracks);
       const nativeChineseTrack = findNativeChineseCaptionTrack(availableCaptionTracks, sourceTrack);
@@ -215,6 +191,7 @@ export function createYoutubeIngestService(dependencies: YoutubeIngestServiceDep
           ...metadata,
           transcriptStatus: "missing",
           availableCaptionTracks,
+          transcriptProvider,
           createdAt: timestamp,
           updatedAt: timestamp
         };
@@ -235,6 +212,7 @@ export function createYoutubeIngestService(dependencies: YoutubeIngestServiceDep
           transcriptStatus: "missing",
           availableCaptionTracks,
           sourceLang: sourceTrack.lang,
+          transcriptProvider,
           createdAt: timestamp,
           updatedAt: timestamp
         };
@@ -288,6 +266,7 @@ export function createYoutubeIngestService(dependencies: YoutubeIngestServiceDep
         sourceLang: sourceTrack.lang,
         nativeTargetLangs,
         transcriptVersion,
+        transcriptProvider,
         createdAt: timestamp,
         updatedAt: timestamp
       };

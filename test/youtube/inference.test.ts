@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 
+import { createMemoryDatabase } from "../../src/db/client";
 import { createYoutubeInferenceRuntime } from "../../src/youtube/inference";
 import type { YoutubeTranscriptRecord } from "../../src/youtube/types";
 
@@ -48,7 +49,7 @@ describe("youtube inference runtime", () => {
         summary: "OpenAI 摘要"
       },
       model: "gpt-5.4"
-    }));
+    })) as typeof import("../../src/llm/provider").requestProviderStructuredJson;
     const runtime = createYoutubeInferenceRuntime({
       fetchImpl: fetchMock,
       requestProviderStructuredJsonImpl,
@@ -101,7 +102,7 @@ describe("youtube inference runtime", () => {
         segments: [{ index: 0, text: "OpenAI 翻译" }]
       },
       model: "gpt-5.4"
-    }));
+    })) as typeof import("../../src/llm/provider").requestProviderStructuredJson;
     const runtime = createYoutubeInferenceRuntime({
       fetchImpl: fetchMock,
       requestProviderStructuredJsonImpl,
@@ -148,14 +149,14 @@ describe("youtube inference runtime", () => {
           {
             title: "OpenAI 高光",
             quote: "Problem",
-            startMs: 1_000,
-            endMs: 2_000,
+            startMs: 60_000,
+            endMs: 120_000,
             confidence: 0.9
           }
         ]
       },
       model: "gpt-5.4"
-    }));
+    })) as typeof import("../../src/llm/provider").requestProviderStructuredJson;
     const runtime = createYoutubeInferenceRuntime({
       fetchImpl: fetchMock,
       requestProviderStructuredJsonImpl,
@@ -183,14 +184,161 @@ describe("youtube inference runtime", () => {
           id: "inference-highlight-1",
           title: "OpenAI 高光",
           quote: "Problem",
-          startMs: 1_000,
-          endMs: 2_000,
+          startMs: 60_000,
+          endMs: 120_000,
           confidence: 0.9
         }
       ],
       backend: "openai",
       model: "gpt-5.4"
     });
+  });
+
+  test("passes the configured db to OpenAI auth/provider requests", async () => {
+    const db = createMemoryDatabase();
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/health") || url.endsWith("/api/tags")) {
+        return { ok: false, json: async () => ({}) } as Response;
+      }
+
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    const requestProviderStructuredJsonImpl = vi.fn(async () => ({
+      ok: true,
+      connectionState: "connected" as const,
+      data: {
+        summary: "OpenAI 摘要"
+      },
+      model: "gpt-5.4"
+    })) as typeof import("../../src/llm/provider").requestProviderStructuredJson;
+    const runtime = createYoutubeInferenceRuntime({
+      db,
+      fetchImpl: fetchMock,
+      requestProviderStructuredJsonImpl,
+      vllm: {
+        baseUrl: "http://vllm.local"
+      },
+      ollama: {
+        baseUrl: "http://ollama.local"
+      }
+    });
+
+    await runtime.summarize({
+      url: "https://www.youtube.com/watch?v=demo123",
+      title: "demo",
+      transcript
+    });
+
+    expect(requestProviderStructuredJsonImpl).toHaveBeenCalledWith(
+      expect.any(Object),
+      expect.objectContaining({
+        db,
+        usageSource: "llm.youtube_summary"
+      })
+    );
+  });
+
+  test("accepts provider translation segments with string indexes", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/health") || url.endsWith("/api/tags")) {
+        return { ok: false, json: async () => ({}) } as Response;
+      }
+
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    const requestProviderStructuredJsonImpl = vi.fn(async () => ({
+      ok: true,
+      connectionState: "connected" as const,
+      data: {
+        segments: [{ index: "0", text: "OpenAI 翻译" }]
+      },
+      model: "gpt-5.4"
+    })) as typeof import("../../src/llm/provider").requestProviderStructuredJson;
+    const runtime = createYoutubeInferenceRuntime({
+      fetchImpl: fetchMock,
+      requestProviderStructuredJsonImpl,
+      vllm: {
+        baseUrl: "http://vllm.local",
+        model: "qwen2.5"
+      },
+      ollama: {
+        baseUrl: "http://ollama.local",
+        model: "qwen2.5:7b"
+      }
+    });
+
+    const result = await runtime.translate({
+      videoId: "demo123",
+      sourceLang: "en",
+      targetLang: "zh-CN",
+      transcriptVersion: "v1-demo",
+      segments: [{ index: 0, text: "Intro" }]
+    });
+
+    expect(result).toEqual({
+      segments: [{ index: 0, text: "OpenAI 翻译" }],
+      backend: "openai",
+      model: "gpt-5.4"
+    });
+  });
+
+  test("falls back to per-segment provider translation when batch output is unusable", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/health") || url.endsWith("/api/tags")) {
+        return { ok: false, json: async () => ({}) } as Response;
+      }
+
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    const requestProviderStructuredJsonImpl = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        connectionState: "connected" as const,
+        data: {
+          note: "not structured enough"
+        },
+        model: "gpt-5.4"
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        connectionState: "connected" as const,
+        data: {
+          index: 0,
+          translation: "逐段翻译"
+        },
+        model: "gpt-5.4"
+      }) as typeof import("../../src/llm/provider").requestProviderStructuredJson;
+    const runtime = createYoutubeInferenceRuntime({
+      fetchImpl: fetchMock,
+      requestProviderStructuredJsonImpl,
+      vllm: {
+        baseUrl: "http://vllm.local",
+        model: "qwen2.5"
+      },
+      ollama: {
+        baseUrl: "http://ollama.local",
+        model: "qwen2.5:7b"
+      }
+    });
+
+    const result = await runtime.translate({
+      videoId: "demo123",
+      sourceLang: "en",
+      targetLang: "zh-CN",
+      transcriptVersion: "v1-demo",
+      segments: [{ index: 0, text: "Intro" }]
+    });
+
+    expect(result).toEqual({
+      segments: [{ index: 0, text: "逐段翻译" }],
+      backend: "openai",
+      model: "gpt-5.4"
+    });
+    expect(requestProviderStructuredJsonImpl).toHaveBeenCalledTimes(2);
   });
 
   test("returns null when no backend can satisfy the request", async () => {
@@ -206,7 +354,7 @@ describe("youtube inference runtime", () => {
       ok: false,
       connectionState: "missing" as const,
       error: "No LLM connection is available"
-    }));
+    })) as typeof import("../../src/llm/provider").requestProviderStructuredJson;
     const runtime = createYoutubeInferenceRuntime({
       fetchImpl: fetchMock,
       requestProviderStructuredJsonImpl,

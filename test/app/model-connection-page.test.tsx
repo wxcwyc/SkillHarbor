@@ -3,6 +3,48 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { ModelConnectionView } from "../../src/ui/model-connection/model-connection-view";
+import type { YoutubeAdminAiStatus } from "../../src/youtube/admin-ai-status";
+
+function createYoutubeAiStatus(): YoutubeAdminAiStatus {
+  return {
+    backendOrder: ["vllm", "ollama", "openai"],
+    preferredBackend: "openai" as const,
+    backends: {
+      vllm: {
+        key: "vllm" as const,
+        label: "vLLM",
+        configured: false,
+        available: false,
+        detail: "未配置",
+        model: "qwen2.5"
+      },
+      ollama: {
+        key: "ollama" as const,
+        label: "Ollama",
+        configured: false,
+        available: false,
+        detail: "未配置",
+        model: "qwen2.5:7b-instruct"
+      },
+      openai: {
+        key: "openai" as const,
+        label: "OpenAI",
+        configured: true,
+        available: true,
+        detail: "Codex OAuth · gpt-5.4",
+        authType: "codex-oauth" as const,
+        connectionState: "connected" as const,
+        model: "gpt-5.4"
+      }
+    },
+    features: {
+      summary: true,
+      translation: true,
+      highlights: true
+    },
+    summaryMessage: "当前 YouTube AI 会优先尝试复用项目里的 OpenAI 连接。实际摘要、翻译和高光能力请以下方测试结果为准。"
+  };
+}
 
 afterEach(() => {
   cleanup();
@@ -31,12 +73,13 @@ describe("model connection page", () => {
             origin: "saved"
           }
         ]}
+        youtubeAiStatus={createYoutubeAiStatus()}
       />
     );
 
     expect(screen.getByRole("heading", { name: "模型连接" })).toBeInTheDocument();
     expect(screen.getByText("已通过 Codex OAuth 连接")).toBeInTheDocument();
-    expect(screen.getByText("OpenAI")).toBeInTheDocument();
+    expect(screen.getByText("YouTube AI 能力")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Codex OAuth" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "API Key" })).toBeInTheDocument();
     expect(screen.queryByText("已通过 Codex 会话连接")).toBeNull();
@@ -44,7 +87,7 @@ describe("model connection page", () => {
   });
 
   test("shows missing state when no connection is available", () => {
-    render(<ModelConnectionView connections={[]} />);
+    render(<ModelConnectionView connections={[]} youtubeAiStatus={createYoutubeAiStatus()} />);
 
     expect(screen.getByText("当前没有可用模型连接")).toBeInTheDocument();
     expect(
@@ -70,6 +113,7 @@ describe("model connection page", () => {
             origin: "detected"
           }
         ]}
+        youtubeAiStatus={createYoutubeAiStatus()}
       />
     );
 
@@ -122,9 +166,12 @@ describe("model connection page", () => {
     vi.stubGlobal("fetch", fetchMock);
     vi.stubGlobal("open", windowOpen);
 
-    render(<ModelConnectionView connections={[]} />);
+    render(<ModelConnectionView connections={[]} youtubeAiStatus={createYoutubeAiStatus()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Codex OAuth" }));
+    fireEvent.change(screen.getByLabelText("授权完成方式"), {
+      target: { value: "manual-paste" }
+    });
     fireEvent.click(screen.getByRole("button", { name: "打开 OpenAI 登录页" }));
 
     expect(await screen.findByDisplayValue(/client_id=app_EMoamEEZ73f0CkXaXp7hrann/)).toBeInTheDocument();
@@ -208,10 +255,14 @@ describe("model connection page", () => {
             lastError: "token expired"
           }
         ]}
+        youtubeAiStatus={createYoutubeAiStatus()}
       />
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Codex OAuth" }));
+    fireEvent.change(screen.getByLabelText("授权完成方式"), {
+      target: { value: "local-callback" }
+    });
     fireEvent.click(screen.getByRole("button", { name: "打开 OpenAI 登录页" }));
 
     await waitFor(() => {
@@ -220,6 +271,37 @@ describe("model connection page", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/llm/connection");
     expect(setIntervalSpy).toHaveBeenCalled();
     expect(clearIntervalSpy).toHaveBeenCalled();
+  });
+
+  test("hides manual callback form in local callback mode to prevent code reuse", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        authorizeUrl: "https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&state=test",
+        session: {
+          id: "session_3",
+          oauthState: "state_3"
+        }
+      })
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("open", vi.fn());
+
+    render(<ModelConnectionView connections={[]} youtubeAiStatus={createYoutubeAiStatus()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Codex OAuth" }));
+    fireEvent.change(screen.getByLabelText("授权完成方式"), {
+      target: { value: "local-callback" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "打开 OpenAI 登录页" }));
+
+    expect(await screen.findByDisplayValue(/client_id=app_EMoamEEZ73f0CkXaXp7hrann/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("回调地址")).toBeNull();
+    expect(screen.queryByRole("button", { name: "完成 Codex OAuth 授权" })).toBeNull();
+    expect(
+      screen.getByText(/自动回调模式下不要手工重复提交回调地址/)
+    ).toBeInTheDocument();
   });
 
   test("saves an api key connection", async () => {
@@ -250,7 +332,7 @@ describe("model connection page", () => {
 
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<ModelConnectionView connections={[]} />);
+    render(<ModelConnectionView connections={[]} youtubeAiStatus={createYoutubeAiStatus()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "API Key" }));
     fireEvent.change(screen.getByLabelText("连接名称"), {
@@ -277,5 +359,36 @@ describe("model connection page", () => {
         })
       })
     );
+  });
+
+  test("runs youtube ai probe and renders probe results", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        status: createYoutubeAiStatus(),
+        probes: {
+          summary: { ok: true, message: "摘要测试成功", backend: "openai", model: "gpt-5.4" },
+          translation: { ok: false, message: "没有可用的翻译后端，或后端没有返回有效字幕分段" },
+          highlights: { ok: true, message: "高光测试成功", backend: "openai", model: "gpt-5.4" }
+        }
+      })
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<ModelConnectionView connections={[]} youtubeAiStatus={createYoutubeAiStatus()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "测试 YouTube AI 能力" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("摘要测试成功")).toBeInTheDocument();
+    });
+
+    expect(screen.getByText("YouTube AI 能力")).toBeInTheDocument();
+    expect(screen.getByText("视频概要：测试成功")).toBeInTheDocument();
+    expect(screen.getByText("没有可用的翻译后端，或后端没有返回有效字幕分段")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/api/youtube/admin-ai-test", {
+      method: "POST"
+    });
   });
 });

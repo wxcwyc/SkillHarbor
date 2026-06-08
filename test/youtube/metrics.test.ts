@@ -185,6 +185,7 @@ describe("youtube metrics", () => {
           transcriptVersion: "v1-demo",
           promptVersion: "youtube-highlight-v1",
           model: "gpt-5.4",
+          generationSource: "local-fallback",
           items: [],
           createdAt: "2026-04-23T00:00:00.000Z",
           updatedAt: "2026-04-23T00:00:00.000Z"

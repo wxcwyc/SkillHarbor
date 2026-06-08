@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 
 const NAV_ITEMS = [
   { href: "/", label: "首页" },
+  { href: "/clip", label: "剪辑" },
   { href: "/search", label: "搜索" },
   { href: "/projects", label: "解析项目库" },
   { href: "/chat", label: "Chat" },

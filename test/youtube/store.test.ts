@@ -10,8 +10,10 @@ import {
   createYoutubeStore,
 } from "../../src/youtube/store";
 import type {
+  YoutubeHighlightProfileRecord,
   YoutubeHighlightRecord,
   YoutubeTranscriptRecord,
+  YoutubeTranslationRecord,
   YoutubeVideoRecord
 } from "../../src/youtube/types";
 
@@ -27,6 +29,10 @@ function createFakeCollection<T extends Record<string, unknown>>() {
   const findOne = vi.fn(async (filter: Filter) => {
     return docs.find((doc) => matchesFilter(doc, filter)) ?? null;
   });
+
+  const find = vi.fn((filter: Filter) => ({
+    toArray: vi.fn(async () => docs.filter((doc) => matchesFilter(doc, filter)))
+  }));
 
   const updateOne = vi.fn(async (filter: Filter, update: { $set?: Partial<T> }, options?: { upsert?: boolean }) => {
     const next = {
@@ -51,6 +57,7 @@ function createFakeCollection<T extends Record<string, unknown>>() {
 
   return {
     docs,
+    find,
     findOne,
     updateOne
   };
@@ -110,9 +117,12 @@ describe("youtube store", () => {
       thumbnailUrl: "https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
       summary: {
         text: "A classic pop video.",
-        provider: "summarize-cli",
+        provider: "inference",
+        model: "gpt-5.4",
         promptVersion: "prompt-v1",
-        createdAt: "2026-04-22T00:00:00.000Z"
+        transcriptVersion: "v1-dQw4w9WgXcQ",
+        createdAt: "2026-04-22T00:00:00.000Z",
+        updatedAt: "2026-04-22T00:00:00.000Z"
       },
       transcriptStatus: "ready",
       availableCaptionTracks: [
@@ -206,6 +216,7 @@ describe("youtube store", () => {
       transcriptVersion: "v1-dQw4w9WgXcQ",
       promptVersion: "prompt-v1",
       model: "gpt-5.4",
+      generationSource: "llm",
       items: [
         {
           id: "highlight-1",
@@ -240,6 +251,192 @@ describe("youtube store", () => {
     expect(client.collections.get("youtube_highlights")?.findOne).toHaveBeenCalledWith({
       id: "youtube:dQw4w9WgXcQ:en:v1-dQw4w9WgXcQ:prompt-v1:gpt-5.4"
     });
+
+    await store.upsertYoutubeHighlightRecord({
+      ...record,
+      id: "youtube:dQw4w9WgXcQ:en:v1-dQw4w9WgXcQ:prompt-v1:qwen2.5",
+      model: "qwen2.5"
+    });
+
+    await store.upsertYoutubeHighlightRecord({
+      ...record,
+      id: "youtube:dQw4w9WgXcQ:en:v2-other:prompt-v1:gpt-5.4",
+      transcriptVersion: "v2-other"
+    });
+
+    const currentHighlights = await store.listYoutubeHighlightRecords(
+      "dQw4w9WgXcQ",
+      "v1-dQw4w9WgXcQ"
+    );
+
+    expect(currentHighlights.map((item) => item.model)).toEqual(["gpt-5.4", "qwen2.5"]);
+  });
+
+  test("round-trips active highlight profile records", async () => {
+    const client = createFakeMongoClient();
+    const store = createYoutubeStore(client);
+    const record: YoutubeHighlightProfileRecord = {
+      id: "genre.fps.custom",
+      profile: {
+        id: "genre.fps.custom",
+        name: "Custom FPS",
+        scope: "genre",
+        genre: "fps",
+        gameTitle: null,
+        priority: 120,
+        classificationHints: {
+          titleKeywords: ["valorant"],
+          minConfidence: 0.7
+        },
+        signals: {
+          audioPeak: 0.25,
+          frameOcr: 0.35,
+          manualMarkers: 1
+        },
+        aiRefine: {
+          enabled: true,
+          topPercent: 20,
+          maxCandidates: 24,
+          tasks: ["rerank", "reason"]
+        },
+        rules: [
+          {
+            id: "ace",
+            label: "Ace",
+            when: {
+              ocrAny: ["ace"]
+            },
+            score: 0.95
+          }
+        ],
+        output: {
+          targetCount: 8,
+          minClipMs: 8_000,
+          maxClipMs: 45_000,
+          paddingBeforeMs: 3_000,
+          paddingAfterMs: 5_000,
+          mergeGapMs: 6_000
+        }
+      },
+      version: 2,
+      active: true,
+      createdAt: "2026-05-06T00:00:00.000Z",
+      updatedAt: "2026-05-06T00:00:00.000Z"
+    };
+    const inactiveRecord: YoutubeHighlightProfileRecord = {
+      ...record,
+      id: "genre.fps.inactive",
+      profile: {
+        ...record.profile,
+        id: "genre.fps.inactive"
+      },
+      active: false
+    };
+
+    await store.upsertYoutubeHighlightProfileRecord(record);
+    await store.upsertYoutubeHighlightProfileRecord(inactiveRecord);
+
+    expect(client.collections.get("youtube_highlight_profiles")?.updateOne).toHaveBeenCalledWith(
+      { id: "genre.fps.custom" },
+      { $set: record },
+      { upsert: true }
+    );
+    expect(await store.getYoutubeHighlightProfileRecord("genre.fps.custom")).toEqual(record);
+    expect(await store.listYoutubeHighlightProfileRecords({ active: true })).toEqual([record]);
+  });
+
+  test("rejects invalid highlight profile records before persistence", async () => {
+    const client = createFakeMongoClient();
+    const store = createYoutubeStore(client);
+
+    await expect(
+      store.upsertYoutubeHighlightProfileRecord({
+        id: "bad-profile",
+        profile: {
+          id: "bad-profile",
+          name: "Bad",
+          scope: "genre",
+          priority: 1,
+          classificationHints: {},
+          signals: {
+            unknownSignal: 1
+          },
+          rules: [],
+          output: {
+            targetCount: 1,
+            minClipMs: 10_000,
+            maxClipMs: 5_000,
+            paddingBeforeMs: 0,
+            paddingAfterMs: 0,
+            mergeGapMs: 0
+          }
+        },
+        version: 1,
+        active: true,
+        createdAt: "2026-05-06T00:00:00.000Z",
+        updatedAt: "2026-05-06T00:00:00.000Z"
+      } as YoutubeHighlightProfileRecord)
+    ).rejects.toThrow("Invalid highlight profile");
+
+    expect(client.collections.get("youtube_highlight_profiles")).toBeUndefined();
+  });
+
+  test("round-trips youtube translation records with segment timing", async () => {
+    const client = createFakeMongoClient();
+    const store = createYoutubeStore(client);
+    const record: YoutubeTranslationRecord = {
+      id: "youtube:dQw4w9WgXcQ:en:zh-CN:v1-dQw4w9WgXcQ",
+      videoId: "dQw4w9WgXcQ",
+      sourceLang: "en",
+      targetLang: "zh-CN",
+      transcriptVersion: "v1-dQw4w9WgXcQ",
+      segments: [
+        {
+          index: 0,
+          text: "你好，世界。",
+          startMs: 1_000,
+          endMs: 3_500
+        }
+      ],
+      segmentCount: 1,
+      createdAt: "2026-04-22T00:00:00.000Z",
+      updatedAt: "2026-04-22T00:00:00.000Z"
+    };
+
+    await store.upsertYoutubeTranslationRecord(record);
+
+    expect(client.collections.get("youtube_translations")?.updateOne).toHaveBeenCalledWith(
+      { id: "youtube:dQw4w9WgXcQ:en:zh-CN:v1-dQw4w9WgXcQ" },
+      { $set: record },
+      { upsert: true }
+    );
+
+    const fetched = await store.getYoutubeTranslationRecord(
+      "dQw4w9WgXcQ",
+      "en",
+      "zh-CN",
+      "v1-dQw4w9WgXcQ"
+    );
+
+    expect(fetched).toEqual(record);
+    await store.upsertYoutubeTranslationRecord({
+      ...record,
+      id: "youtube:dQw4w9WgXcQ:en:fr:v1-dQw4w9WgXcQ",
+      targetLang: "fr"
+    });
+
+    await store.upsertYoutubeTranslationRecord({
+      ...record,
+      id: "youtube:dQw4w9WgXcQ:en:zh-CN:v2-other",
+      transcriptVersion: "v2-other"
+    });
+
+    const currentTranslations = await store.listYoutubeTranslationRecords(
+      "dQw4w9WgXcQ",
+      "v1-dQw4w9WgXcQ"
+    );
+
+    expect(currentTranslations.map((item) => item.targetLang)).toEqual(["zh-CN", "fr"]);
   });
 
   test("shared wrapper API resolves the db name at runtime", async () => {
@@ -295,6 +492,7 @@ describe("youtube store", () => {
       transcriptVersion: "v1-dQw4w9WgXcQ",
       promptVersion: "prompt-v1",
       model: "gpt-5.4",
+      generationSource: "local-fallback",
       items: [],
       createdAt: "2026-04-22T00:00:00.000Z",
       updatedAt: "2026-04-22T00:00:00.000Z"

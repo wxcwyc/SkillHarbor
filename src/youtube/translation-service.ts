@@ -3,6 +3,7 @@ import {
   getYoutubeTranslationRecord,
   upsertYoutubeTranslationRecord
 } from "./store";
+import { getSharedDatabase } from "../db/shared";
 import { createYoutubeInferenceRuntime } from "./inference";
 import { recordYoutubeMetric } from "./metrics";
 import type {
@@ -49,6 +50,7 @@ export type YoutubeTranslateSegmentsInput = {
   targetLang: string;
   transcriptVersion: string;
   segmentIndexes: number[];
+  force?: boolean;
 };
 
 function buildTranslationRecordId(
@@ -68,7 +70,32 @@ function sortSegments(segments: YoutubeTranslationSegment[]) {
   return [...segments].sort((a, b) => a.index - b.index);
 }
 
-const youtubeInferenceRuntime = createYoutubeInferenceRuntime();
+function attachTranscriptTiming(
+  segments: YoutubeTranslationSegment[],
+  transcriptSegments: YoutubeTranscriptRecord["segments"]
+) {
+  const timingByIndex = new Map(
+    transcriptSegments.map((segment) => [
+      segment.index,
+      {
+        startMs: segment.startMs,
+        endMs: segment.endMs
+      }
+    ])
+  );
+
+  return segments.map((segment) => {
+    const timing = timingByIndex.get(segment.index);
+    return timing
+      ? {
+          ...segment,
+          ...timing
+        }
+      : segment;
+  });
+}
+
+const youtubeInferenceRuntime = createYoutubeInferenceRuntime({ db: getSharedDatabase() });
 
 export function createYoutubeTranslationService(input?: {
   store?: YoutubeTranslationStore;
@@ -83,7 +110,9 @@ export function createYoutubeTranslationService(input?: {
   const translateBatch =
     input?.translateBatch ??
     (async () => {
-      throw new Error("YouTube translation runtime is not configured");
+      throw new Error(
+        "No usable YouTube translation result was returned. Configure vLLM, Ollama, or a working OpenAI connection, and ensure the backend can return structured translation segments."
+      );
     });
   const now = input?.now ?? (() => new Date());
 
@@ -117,7 +146,7 @@ export function createYoutubeTranslationService(input?: {
       );
 
       const missingSegments = requestedSegments
-        .filter((segment) => !existingSegments.has(segment.index))
+        .filter((segment) => params.force || !existingSegments.has(segment.index))
         .map((segment) => ({
           index: segment.index,
           text: segment.text
@@ -140,9 +169,12 @@ export function createYoutubeTranslationService(input?: {
         const fallbackSegments =
           remainingSegments.length > 0 ? await translateBatch(remainingSegments) : [];
 
-        translatedSegments = sortSegments([...inferredSegments, ...fallbackSegments]).filter(
-          (segment, index, all) =>
-            index === all.findIndex((candidate) => candidate.index === segment.index)
+        translatedSegments = attachTranscriptTiming(
+          sortSegments([...inferredSegments, ...fallbackSegments]).filter(
+            (segment, index, all) =>
+              index === all.findIndex((candidate) => candidate.index === segment.index)
+          ),
+          transcript.segments
         );
       }
 
@@ -153,10 +185,11 @@ export function createYoutubeTranslationService(input?: {
 
       if (translatedSegments.length > 0) {
         const timestamp = now().toISOString();
-        const mergedSegments = sortSegments([
-          ...(existingRecord?.segments ?? []),
-          ...translatedSegments
-        ]).filter(
+        const translatedIndexes = new Set(translatedSegments.map((segment) => segment.index));
+        const retainedExistingSegments = (existingRecord?.segments ?? []).filter(
+          (segment) => !translatedIndexes.has(segment.index)
+        );
+        const mergedSegments = sortSegments([...retainedExistingSegments, ...translatedSegments]).filter(
           (segment, index, all) =>
             index === all.findIndex((candidate) => candidate.index === segment.index)
         );

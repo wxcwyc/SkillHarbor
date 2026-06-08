@@ -3,11 +3,17 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { generateChineseSummary } from "../llm/provider";
+import { getSharedDatabase } from "../db/shared";
 import { extractYoutubeVideoId } from "./ingest";
 import { createYoutubeInferenceRuntime } from "./inference";
 import { buildLocalYoutubeTranscriptSummary } from "./local-summary";
 import { recordYoutubeMetric } from "./metrics";
-import { getYoutubeTranscript as getStoredYoutubeTranscript, getYoutubeVideoRecord } from "./store";
+import {
+  getYoutubeTranscript as getStoredYoutubeTranscript,
+  getYoutubeVideoRecord,
+  upsertYoutubeVideoRecord
+} from "./store";
+import type { YoutubeVideoSummaryRecord } from "./types";
 
 type SpawnResult = {
   stdout: string;
@@ -20,6 +26,7 @@ type SpawnResult = {
 const ANSI_ESCAPE_PATTERN = /\u001B\[[0-9;]*m/g;
 const BINARY_CHECK_TTL_MS = 30_000;
 const FAILURE_COOLDOWN_MS = 60_000;
+const YOUTUBE_SUMMARY_PROMPT_VERSION = "youtube-summary-v1";
 
 type CachedSummaryEntry = {
   text: string;
@@ -29,7 +36,7 @@ type CachedSummaryEntry = {
 
 const summaryCache = new Map<string, CachedSummaryEntry>();
 const inFlight = new Map<string, Promise<string | null>>();
-const youtubeInferenceRuntime = createYoutubeInferenceRuntime();
+const youtubeInferenceRuntime = createYoutubeInferenceRuntime({ db: getSharedDatabase() });
 let binaryCheckCache:
   | {
       checkedAt: number;
@@ -114,6 +121,7 @@ async function loadSourceTranscriptForUrl(url: string) {
   if (!videoId) {
     return {
       videoId: null,
+      videoRecord: null,
       transcript: null,
       transcriptVersion: undefined
     };
@@ -123,6 +131,7 @@ async function loadSourceTranscriptForUrl(url: string) {
   if (record?.transcriptStatus !== "ready" || !record.sourceLang || !record.transcriptVersion) {
     return {
       videoId,
+      videoRecord: record,
       transcript: null,
       transcriptVersion: undefined
     };
@@ -131,9 +140,44 @@ async function loadSourceTranscriptForUrl(url: string) {
   const transcript = await getStoredYoutubeTranscript(videoId, record.sourceLang, record.transcriptVersion);
   return {
     videoId,
+    videoRecord: record,
     transcript,
     transcriptVersion: record.transcriptVersion
   };
+}
+
+async function persistYoutubeSummary(input: {
+  url: string;
+  text: string;
+  provider: YoutubeVideoSummaryRecord["provider"];
+  model?: string;
+  transcriptVersion?: string;
+  videoRecord?: Awaited<ReturnType<typeof getYoutubeVideoRecord>>;
+}) {
+  const videoId = extractYoutubeVideoId(input.url);
+  if (!videoId) {
+    return;
+  }
+
+  const existing = input.videoRecord ?? (await getYoutubeVideoRecord(videoId));
+  if (!existing) {
+    return;
+  }
+
+  const timestamp = new Date().toISOString();
+  await upsertYoutubeVideoRecord({
+    ...existing,
+    summary: {
+      text: input.text,
+      provider: input.provider,
+      model: input.model,
+      promptVersion: YOUTUBE_SUMMARY_PROMPT_VERSION,
+      transcriptVersion: input.transcriptVersion ?? existing.transcriptVersion,
+      createdAt: existing.summary?.createdAt ?? timestamp,
+      updatedAt: timestamp
+    },
+    updatedAt: timestamp
+  });
 }
 
 async function runSpawn(params: {
@@ -359,7 +403,12 @@ async function buildProviderFallbackSummary(input: {
   );
 }
 
-export async function getYoutubeSummary(input: { url: string; title?: string; description?: string }) {
+export async function getYoutubeSummary(input: {
+  url: string;
+  title?: string;
+  description?: string;
+  force?: boolean;
+}) {
   const url = input.url.trim();
   if (!url) {
     return null;
@@ -367,7 +416,7 @@ export async function getYoutubeSummary(input: { url: string; title?: string; de
 
   const cacheKey = buildSummaryCacheKey(url);
   const cached = summaryCache.get(cacheKey);
-  if (cached?.mode === "external") {
+  if (!input.force && cached?.mode === "external") {
     return cached.text;
   }
 
@@ -385,6 +434,14 @@ export async function getYoutubeSummary(input: { url: string; title?: string; de
   if (inferredSummary?.text) {
     const text = normalizeFallbackSummary(inferredSummary.text, url);
     if (text) {
+      await persistYoutubeSummary({
+        url,
+        text,
+        provider: "inference",
+        model: inferredSummary.model,
+        transcriptVersion: transcriptContext.transcriptVersion,
+        videoRecord: transcriptContext.videoRecord
+      });
       summaryCache.set(cacheKey, {
         text,
         mode: "external"
@@ -396,22 +453,30 @@ export async function getYoutubeSummary(input: { url: string; title?: string; de
   const localTranscriptSummary = await buildLocalTranscriptSummary(url, transcriptContext);
   if (localTranscriptSummary) {
     if (
+      !input.force &&
       cached?.mode === "transcript" &&
       cached.transcriptVersion === localTranscriptSummary.transcriptVersion
     ) {
       return cached.text;
     }
 
+    await persistYoutubeSummary({
+      url,
+      text: localTranscriptSummary.text,
+      provider: "local-transcript",
+      transcriptVersion: localTranscriptSummary.transcriptVersion,
+      videoRecord: transcriptContext.videoRecord
+    });
     summaryCache.set(cacheKey, localTranscriptSummary);
     return localTranscriptSummary.text;
   }
 
-  if (cached) {
+  if (!input.force && cached) {
     return cached.text;
   }
 
   const running = inFlight.get(cacheKey);
-  if (running) {
+  if (!input.force && running) {
     return running;
   }
 
@@ -420,6 +485,11 @@ export async function getYoutubeSummary(input: { url: string; title?: string; de
   const task = (hasBinary ? summarizeSingleUrl(url) : buildProviderFallbackSummary(input))
     .then((summary) => {
       if (summary) {
+        void persistYoutubeSummary({
+          url,
+          text: summary,
+          provider: hasBinary ? "summarize-cli" : "provider-fallback"
+        });
         summaryCache.set(cacheKey, {
           text: summary,
           mode: "external"

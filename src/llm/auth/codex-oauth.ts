@@ -131,6 +131,41 @@ export function startCodexOAuthSession(
   };
 }
 
+async function readOauthTokenError(response: Response) {
+  const text = await response.text();
+  if (!text) {
+    return `Token exchange failed with ${response.status}`;
+  }
+
+  try {
+    const payload = JSON.parse(text) as {
+      error?: string;
+      error_description?: string;
+      message?: string;
+    };
+    const detail =
+      payload.error_description?.trim() ||
+      payload.message?.trim() ||
+      payload.error?.trim();
+
+    if (response.status === 400) {
+      return detail
+        ? `Token exchange failed with 400: ${detail}`
+        : "Token exchange failed with 400: authorization code is invalid, expired, or already used";
+    }
+
+    return detail
+      ? `Token exchange failed with ${response.status}: ${detail}`
+      : `Token exchange failed with ${response.status}`;
+  } catch {
+    if (response.status === 400) {
+      return `Token exchange failed with 400: ${text}`;
+    }
+
+    return `Token exchange failed with ${response.status}: ${text}`;
+  }
+}
+
 export function completeCodexOAuthSessionFromRedirect(
   db: MemoryDatabase,
   sessionId: string,
@@ -198,7 +233,7 @@ export async function exchangeCodexOAuthCode(
   );
 
   if (!response.ok) {
-    throw new Error(`Token exchange failed with ${response.status}`);
+    throw new Error(await readOauthTokenError(response));
   }
 
   const payload = (await response.json()) as {

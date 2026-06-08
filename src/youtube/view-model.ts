@@ -1,11 +1,12 @@
 import {
-  getYoutubeDetailSummary,
-  getYoutubeHighlights,
-  getYoutubeTranscript,
-  getYoutubeTranscriptStatus,
-  ingestYoutubeVideo
-} from "./client";
+  getYoutubeAnalysisSnapshot,
+  getYoutubeDetailSummary as getYoutubeDetailSummaryFromApi,
+  getYoutubeTranscript as getYoutubeTranscriptFromApi,
+  getYoutubeTranscriptStatus as getYoutubeTranscriptStatusFromApi,
+  ingestYoutubeUrl
+} from "./api";
 import type {
+  YoutubeAnalysisSnapshot,
   YoutubeHighlightRecord,
   YoutubeTranscriptRecord,
   YoutubeTranscriptStatusPayload
@@ -20,6 +21,7 @@ export type YoutubeVideoPageLanguageOption = {
 export type YoutubeVideoPageModel = {
   videoId: string;
   summary: string | null;
+  analysisSnapshot: YoutubeAnalysisSnapshot | null;
   status: YoutubeTranscriptStatusPayload;
   transcript: YoutubeTranscriptRecord | null;
   languageOptions: YoutubeVideoPageLanguageOption[];
@@ -28,6 +30,7 @@ export type YoutubeVideoPageModel = {
 
 export type YoutubeVideoPageClient = {
   getYoutubeDetailSummary(videoId: string): Promise<string | null>;
+  getYoutubeAnalysisSnapshot(videoId: string): Promise<YoutubeAnalysisSnapshot>;
   getYoutubeTranscriptStatus(videoId: string): Promise<YoutubeTranscriptStatusPayload>;
   getYoutubeTranscript(videoId: string, lang: string): Promise<YoutubeTranscriptRecord | null>;
   getYoutubeHighlights(videoId: string): Promise<YoutubeHighlightRecord | null>;
@@ -88,30 +91,39 @@ function buildLanguageOptions(status: YoutubeTranscriptStatusPayload) {
 export async function loadYoutubeVideoPageModel(
   videoId: string,
   client: YoutubeVideoPageClient = {
-    getYoutubeDetailSummary,
-    getYoutubeTranscriptStatus,
-    getYoutubeTranscript,
-    getYoutubeHighlights,
-    ingestYoutubeVideo
+    getYoutubeDetailSummary: async (id: string) =>
+      getYoutubeDetailSummaryFromApi({
+        url: `https://www.youtube.com/watch?v=${id}`
+      }),
+    getYoutubeAnalysisSnapshot,
+    getYoutubeTranscriptStatus: getYoutubeTranscriptStatusFromApi,
+    getYoutubeTranscript: getYoutubeTranscriptFromApi,
+    getYoutubeHighlights: async (_videoId: string) => null as YoutubeHighlightRecord | null,
+    ingestYoutubeVideo: async (id: string) =>
+      ingestYoutubeUrl(`https://www.youtube.com/watch?v=${id}`)
   }
 ): Promise<YoutubeVideoPageModel> {
   const initialStatus = await client.getYoutubeTranscriptStatus(videoId);
 
   const resolvedStatus =
-    initialStatus.transcriptReady || initialStatus.transcriptStatus === "processing"
+    initialStatus.transcriptReady ||
+    initialStatus.transcriptStatus === "processing" ||
+    (initialStatus.transcriptStatus === "failed" && !initialStatus.canRetryTranscriptIngest)
       ? initialStatus
       : await client.ingestYoutubeVideo(videoId);
 
-  const [summary, transcript] = await Promise.all([
+  const [summary, transcript, analysisSnapshot] = await Promise.all([
     client.getYoutubeDetailSummary(videoId),
     resolvedStatus.transcriptReady && resolvedStatus.sourceLang
       ? client.getYoutubeTranscript(videoId, resolvedStatus.sourceLang)
-      : Promise.resolve(null)
+      : Promise.resolve(null),
+    client.getYoutubeAnalysisSnapshot(videoId).catch(() => null)
   ]);
 
   return {
     videoId,
     summary,
+    analysisSnapshot,
     status: resolvedStatus,
     transcript,
     languageOptions: buildLanguageOptions(resolvedStatus),

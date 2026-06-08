@@ -1,14 +1,15 @@
 import { describe, expect, test, vi } from "vitest";
 
 const { generateHighlightsWithInferenceMock } = vi.hoisted(() => ({
-  generateHighlightsWithInferenceMock: vi.fn(async () => null)
+  generateHighlightsWithInferenceMock: vi.fn(async (): Promise<any> => null)
 }));
 
 vi.mock("../../src/youtube/inference", () => ({
   createYoutubeInferenceRuntime: () => ({
     summarize: vi.fn(async () => null),
     translate: vi.fn(async () => null),
-    generateHighlights: generateHighlightsWithInferenceMock
+    generateHighlights: generateHighlightsWithInferenceMock,
+    generateHighlightsFromMetadata: vi.fn(async () => null)
   })
 }));
 
@@ -21,11 +22,11 @@ import type {
 
 function createStoreDouble(params?: {
   highlightRecord?: YoutubeHighlightRecord | null;
-  videoRecord?: YoutubeVideoRecord;
+  videoRecord?: YoutubeVideoRecord | null;
   transcriptRecord?: YoutubeTranscriptRecord;
 }) {
-  const videoRecord: YoutubeVideoRecord =
-    params?.videoRecord ??
+  const videoRecord: YoutubeVideoRecord | null =
+    params?.videoRecord === undefined ?
     {
       id: "youtube:demo123",
       videoId: "demo123",
@@ -37,7 +38,7 @@ function createStoreDouble(params?: {
       transcriptVersion: "v1-demo",
       createdAt: "2026-04-23T00:00:00.000Z",
       updatedAt: "2026-04-23T00:00:00.000Z"
-    };
+    } : params.videoRecord;
   const transcriptRecord: YoutubeTranscriptRecord =
     params?.transcriptRecord ??
     {
@@ -97,6 +98,7 @@ describe("youtube highlight service", () => {
 
     const result = await service.generateHighlights({ videoId: "demo123" });
 
+    expect(result.generationSource).toBe("llm");
     expect(result.items).toEqual([
       {
         id: "runtime-1",
@@ -108,6 +110,37 @@ describe("youtube highlight service", () => {
       }
     ]);
     expect(generateCandidates).not.toHaveBeenCalled();
+  });
+
+  test("uses local video metadata for no-transcript fallback highlights", async () => {
+    const { store } = createStoreDouble({
+      videoRecord: null
+    });
+    store.getYoutubeVideoRecord = vi.fn(async () => null);
+    const service = createYoutubeHighlightService({
+      store,
+      getLocalVideoRecord: () => ({
+        id: "local:abc123",
+        source: "local",
+        originalFilename: "gameplay.mp4",
+        mimeType: "video/mp4",
+        sizeBytes: 1024,
+        durationMs: 60_000,
+        title: "gameplay",
+        storagePath: "/tmp/uploads/gameplay.mp4",
+        transcriptStatus: "missing",
+        version: 1,
+        createdAt: "2026-06-08T00:00:00.000Z",
+        updatedAt: "2026-06-08T00:00:00.000Z"
+      }),
+      maxHighlights: 3
+    });
+
+    const result = await service.generateHighlights({ videoId: "local:abc123" });
+
+    expect(result.items).toHaveLength(3);
+    expect(result.items[0]?.startMs).toBeGreaterThanOrEqual(0);
+    expect(result.items[2]?.endMs).toBeLessThanOrEqual(60_000);
   });
 
   test("chunks transcript windows, limits candidates per chunk, and rejects duplicate highlight ranges", async () => {
@@ -220,7 +253,151 @@ describe("youtube highlight service", () => {
         confidence: 0.86
       }
     ]);
+    expect(result.generationSource).toBe("local-fallback");
     expect(store.upsertYoutubeHighlightRecord).toHaveBeenCalledTimes(1);
+  });
+
+  test("local fallback favors useful demo and result moments over long filler text", async () => {
+    const { store } = createStoreDouble({
+      transcriptRecord: {
+        id: "youtube:demo123:en:v1-demo",
+        videoId: "demo123",
+        lang: "en",
+        version: "v1-demo",
+        source: "youtube-manual",
+        segments: [
+          {
+            index: 0,
+            text: "Welcome back and thanks for watching this long intro that mostly repeats itself without a useful decision.",
+            startMs: 0,
+            durationMs: 20_000,
+            endMs: 20_000
+          },
+          {
+            index: 1,
+            text: "The key problem is that traders react too late when the market regime changes.",
+            startMs: 25_000,
+            durationMs: 12_000,
+            endMs: 37_000
+          },
+          {
+            index: 2,
+            text: "Now I show the live demo result: the agent reads the market, decides, and places the trade automatically.",
+            startMs: 45_000,
+            durationMs: 18_000,
+            endMs: 63_000
+          }
+        ],
+        segmentCount: 3,
+        createdAt: "2026-04-23T00:00:00.000Z",
+        updatedAt: "2026-04-23T00:00:00.000Z"
+      }
+    });
+    const service = createYoutubeHighlightService({
+      store,
+      maxCandidatesPerChunk: 2,
+      maxHighlights: 2,
+      model: "gpt-5.4"
+    });
+
+    const result = await service.generateHighlights({ videoId: "demo123", force: true });
+
+    expect(result.generationSource).toBe("local-fallback");
+    expect(result.items.map((item) => item.quote).join(" ")).toContain("live demo result");
+    expect(result.items.map((item) => item.title).join(" ")).not.toContain("thanks for watching");
+    expect(result.items[0]?.quote).toContain("key problem");
+    expect(result.items[0]?.quote).toContain("live demo result");
+  });
+
+  test("uses profile engine when profile and signals are provided", async () => {
+    const { store } = createStoreDouble();
+    const profile = {
+      id: "fps-test",
+      name: "FPS Test",
+      scope: "genre" as const,
+      genre: "fps" as const,
+      priority: 1,
+      classificationHints: {},
+      signals: { frameOcr: 0.9 },
+      rules: [
+        { id: "headshot", label: "Headshot", when: { ocrAny: ["headshot"] }, score: 0.9 }
+      ],
+      output: {
+        targetCount: 3,
+        minClipMs: 2000,
+        maxClipMs: 30_000,
+        paddingBeforeMs: 500,
+        paddingAfterMs: 500,
+        mergeGapMs: 3000
+      }
+    };
+    const signals = [
+      {
+        kind: "frameOcr" as const,
+        startMs: 30000,
+        endMs: 32000,
+        score: 0.95,
+        labels: ["headshot"]
+      }
+    ];
+
+    const service = createYoutubeHighlightService({ store, profile, signals });
+    const result = await service.generateHighlights({ videoId: "demo123" });
+
+    expect(result.generationSource).toBe("local-fallback");
+    expect(result.items.length).toBeGreaterThan(0);
+    expect(result.items[0].title).toBe("Headshot");
+  });
+
+  test("falls back to old path when profile engine produces no candidates", async () => {
+    const { store } = createStoreDouble();
+    const profile = {
+      id: "fps-empty",
+      name: "FPS Empty",
+      scope: "genre" as const,
+      genre: "fps" as const,
+      priority: 1,
+      classificationHints: {},
+      signals: {},
+      rules: [
+        { id: "never-matches", label: "Never", when: { ocrAny: ["unicorn"] }, score: 0.9 }
+      ],
+      output: {
+        targetCount: 3,
+        minClipMs: 2000,
+        maxClipMs: 30_000,
+        paddingBeforeMs: 500,
+        paddingAfterMs: 500,
+        mergeGapMs: 3000
+      }
+    };
+    // Signals don't contain "unicorn", engine will produce 0 candidates
+    const signals = [
+      {
+        kind: "transcript" as const,
+        startMs: 0,
+        endMs: 5000,
+        score: 0.5,
+        labels: ["hello"]
+      }
+    ];
+
+    const generateCandidates = vi.fn(async () => [
+      { id: "c-fallback", title: "Fallback", quote: "Problem", startMs: 120_000, endMs: 180_000, confidence: 0.8 }
+    ]);
+
+    const service = createYoutubeHighlightService({
+      store,
+      profile,
+      signals,
+      generateCandidates,
+      maxHighlights: 1
+    });
+    const result = await service.generateHighlights({ videoId: "demo123" });
+
+    // Falls back to chunk-based generation
+    expect(generateCandidates).toHaveBeenCalled();
+    expect(result.items.length).toBeGreaterThan(0);
   });
 
   test("returns cached highlights without new model work", async () => {
@@ -231,6 +408,7 @@ describe("youtube highlight service", () => {
       transcriptVersion: "v1-demo",
       promptVersion: "youtube-highlight-v1",
       model: "gpt-5.4",
+      generationSource: "local-fallback",
       items: [
         {
           id: "cached-1",
@@ -257,5 +435,63 @@ describe("youtube highlight service", () => {
     expect(result).toEqual(cachedRecord);
     expect(generateCandidates).not.toHaveBeenCalled();
     expect(store.upsertYoutubeHighlightRecord).not.toHaveBeenCalled();
+  });
+
+  test("force refresh bypasses cached highlights and writes a fresh record", async () => {
+    const cachedRecord: YoutubeHighlightRecord = {
+      id: "youtube:demo123:en:v1-demo:youtube-highlight-v1:gpt-5.4",
+      videoId: "demo123",
+      sourceLang: "en",
+      transcriptVersion: "v1-demo",
+      promptVersion: "youtube-highlight-v1",
+      model: "gpt-5.4",
+      generationSource: "local-fallback",
+      items: [
+        {
+          id: "cached-1",
+          title: "Cached",
+          quote: "Intro",
+          startMs: 0,
+          endMs: 60_000,
+          confidence: 0.9
+        }
+      ],
+      createdAt: "2026-04-23T00:00:00.000Z",
+      updatedAt: "2026-04-23T00:00:00.000Z"
+    };
+    const { store } = createStoreDouble({ highlightRecord: cachedRecord });
+    const generateCandidates = vi.fn(async () => [
+      {
+        id: "fresh-1",
+        title: "Fresh",
+        quote: "Problem",
+        startMs: 120_000,
+        endMs: 180_000,
+        confidence: 0.88
+      }
+    ]);
+    const service = createYoutubeHighlightService({
+      store,
+      generateCandidates,
+      now: () => new Date("2026-04-23T00:15:00.000Z"),
+      model: "gpt-5.4"
+    });
+
+    const result = await service.generateHighlights({ videoId: "demo123", force: true });
+
+    expect(generateCandidates).toHaveBeenCalled();
+    expect(store.upsertYoutubeHighlightRecord).toHaveBeenCalledTimes(1);
+    expect(result.items).toEqual([
+      {
+        id: "fresh-1",
+        title: "Fresh",
+        quote: "Problem",
+        startMs: 120_000,
+        endMs: 180_000,
+        confidence: 0.88
+      }
+    ]);
+    expect(result.createdAt).toBe("2026-04-23T00:15:00.000Z");
+    expect(result.updatedAt).toBe("2026-04-23T00:15:00.000Z");
   });
 });
