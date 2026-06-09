@@ -46,6 +46,10 @@ export function classifyVideoUrl(input: string): ClassifiedVideoUrl {
     return { source: "xiaohongshu", normalizedUrl };
   }
 
+  if (isDirectMediaUrl(url)) {
+    return { source: "direct", normalizedUrl };
+  }
+
   return unknown();
 }
 
@@ -55,6 +59,10 @@ function isHost(hostname: string, domain: string) {
 
 function firstPathSegment(url: URL) {
   return url.pathname.split("/").find(Boolean);
+}
+
+function isDirectMediaUrl(url: URL) {
+  return /\.(mp4|webm|mov|m4v|ogg|ogv)$/i.test(url.pathname);
 }
 
 function withOptionalId(

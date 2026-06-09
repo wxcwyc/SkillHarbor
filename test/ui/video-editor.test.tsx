@@ -17,6 +17,19 @@ describe("VideoEditor", () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/video/assets?assetId=video_asset_123") {
+        return new Response(
+          JSON.stringify({
+            asset: {
+              id: "video_asset_123",
+              source: "direct",
+              originalUrl: "https://cdn.example.com/demo.mp4",
+              platformMetadata: { playbackUrl: "https://cdn.example.com/demo.mp4" }
+            }
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
       if (url === "/api/video/analyze") {
         return new Response(
           JSON.stringify({
@@ -60,6 +73,10 @@ describe("VideoEditor", () => {
       "/api/youtube/highlights"
     );
     expect(screen.getByText("通用视频资产")).toBeInTheDocument();
+    expect(await screen.findByLabelText("视频预览")).toHaveAttribute(
+      "src",
+      "https://cdn.example.com/demo.mp4"
+    );
 
     fireEvent.click(screen.getAllByRole("button", { name: "生成剪辑方案" })[0]!);
 

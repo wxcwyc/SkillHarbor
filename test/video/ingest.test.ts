@@ -42,4 +42,15 @@ describe("ingestVideoUrl", () => {
     expect(asset.platformMetadata?.normalizedUrl).toBe("https://example.com/video/1");
     expect(asset.lastError).toMatch(/unsupported|invalid/i);
   });
+
+  test("creates a ready direct media url asset", async () => {
+    const asset = await ingestVideoUrl("https://cdn.example.com/video.mp4");
+
+    expect(asset.source).toBe("direct");
+    expect(asset.inputType).toBe("url");
+    expect(asset.ingestStatus).toBe("ready");
+    expect(asset.needsUpload).toBe(false);
+    expect(asset.originalUrl).toBe("https://cdn.example.com/video.mp4");
+    expect(asset.platformMetadata?.playbackUrl).toBe("https://cdn.example.com/video.mp4");
+  });
 });

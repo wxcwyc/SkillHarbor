@@ -33,6 +33,20 @@ export async function ingestVideoUrl(url: string) {
     });
   }
 
+  if (classified.source === "direct") {
+    return createVideoAsset({
+      source: "direct",
+      inputType: "url",
+      originalUrl: classified.normalizedUrl,
+      platformMetadata: {
+        ...platformMetadata,
+        playbackUrl: classified.normalizedUrl,
+      },
+      ingestStatus: "ready",
+      needsUpload: false,
+    });
+  }
+
   return createVideoAsset({
     source: classified.source,
     inputType: "url",

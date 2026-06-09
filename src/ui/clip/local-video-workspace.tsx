@@ -8,6 +8,7 @@ import type {
   YoutubeHighlightTimelineRecord
 } from "../../youtube/types";
 import type { YoutubeCompositionPlan } from "../../youtube/highlights/composer-types";
+import { VideoPreview } from "./video-preview";
 import { HighlightCompositionEditor } from "../youtube/highlight-composition-editor";
 import { HighlightsPanel } from "../youtube/highlights-panel";
 
@@ -68,6 +69,13 @@ export function LocalVideoWorkspace({ videoId }: LocalVideoWorkspaceProps) {
           <p>本地上传视频不再进入旧剪辑页，直接生成高光、组合片段、配置 BGM/画幅并保存合成方案。</p>
         </div>
       </section>
+
+      <VideoPreview
+        src={`/api/video/local-media?videoId=${encodeURIComponent(videoId)}`}
+        label="本地视频播放器"
+        title={videoId}
+        hint="本地上传文件使用受控媒体接口播放；YouTube 视频仍使用平台 iframe。"
+      />
 
       <section className="youtube-analysis-board" aria-label="本地剪辑控制台">
         <div className="youtube-analysis-bento">

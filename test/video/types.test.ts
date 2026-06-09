@@ -17,6 +17,7 @@ describe("video domain types", () => {
       "tiktok",
       "douyin",
       "xiaohongshu",
+      "direct",
       "local",
       "unknown",
     ]);

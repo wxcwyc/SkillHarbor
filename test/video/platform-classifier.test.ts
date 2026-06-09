@@ -50,4 +50,15 @@ describe("classifyVideoUrl", () => {
       normalizedUrl: "not a url",
     });
   });
+
+  test("classifies direct media URLs as playable direct sources", () => {
+    expect(classifyVideoUrl("https://cdn.example.com/uploads/demo.mp4")).toEqual({
+      source: "direct",
+      normalizedUrl: "https://cdn.example.com/uploads/demo.mp4",
+    });
+    expect(classifyVideoUrl("https://cdn.example.com/uploads/demo.webm?token=abc")).toEqual({
+      source: "direct",
+      normalizedUrl: "https://cdn.example.com/uploads/demo.webm?token=abc",
+    });
+  });
 });

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { EditorTimeline, type BgmTrack, type TimelineClip } from "./editor-timeline";
+import { VideoPreview } from "./video-preview";
 
 declare global {
   interface Window {
@@ -41,6 +42,12 @@ const CLIP_PALETTE = [
 type Tab = "clips" | "keywords" | "bgm" | "export";
 type SaveState = "idle" | "saving" | "saved" | "error";
 type EditorSourceMode = "youtube" | "local" | "video-asset";
+type VideoAssetPayload = {
+  id: string;
+  source?: string;
+  originalUrl?: string;
+  platformMetadata?: Record<string, unknown>;
+};
 
 type Props = {
   videoId: string;
@@ -86,6 +93,7 @@ export function VideoEditor({
   const [contentType] = useState(initialContentType ?? "auto");
   const [objective] = useState(initialObjective ?? "growth");
   const [targetPlatform] = useState(initialTargetPlatform ?? "douyin");
+  const [assetPreviewUrl, setAssetPreviewUrl] = useState<string | null>(null);
 
   // highlights generation
   const [generating, setGenerating] = useState(false);
@@ -177,6 +185,41 @@ export function VideoEditor({
       })
       .catch(() => {});
   }, [isYoutubeSource, videoId]);
+
+  useEffect(() => {
+    if (sourceMode !== "video-asset") {
+      setAssetPreviewUrl(null);
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch(`/api/video/assets?assetId=${encodeURIComponent(videoId)}`);
+        if (!response.ok) {
+          return;
+        }
+        const payload = (await response.json()) as { asset?: VideoAssetPayload };
+        const playbackUrl =
+          typeof payload.asset?.platformMetadata?.playbackUrl === "string"
+            ? payload.asset.platformMetadata.playbackUrl
+            : payload.asset?.source === "direct"
+              ? payload.asset.originalUrl
+              : null;
+        if (!cancelled && playbackUrl) {
+          setAssetPreviewUrl(playbackUrl);
+        }
+      } catch {
+        if (!cancelled) {
+          setAssetPreviewUrl(null);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceMode, videoId]);
 
   function applyPalette(raw: { id?: string; title?: string; startMs: number; endMs: number; score?: number; confidence?: number }[]): TimelineClip[] {
     return raw.map((c, i) => ({
@@ -423,6 +466,13 @@ export function VideoEditor({
           )}
           {isYoutubeSource ? (
             <div ref={containerRef} style={s.playerContainer} />
+          ) : assetPreviewUrl ? (
+            <VideoPreview
+              src={assetPreviewUrl}
+              label="视频预览"
+              title={videoId}
+              hint="该 URL 可直接作为媒体源播放；平台页面链接无法直接播放时会显示资产占位。"
+            />
           ) : (
             <div style={s.assetPreview}>
               <span style={s.assetPreviewLabel}>

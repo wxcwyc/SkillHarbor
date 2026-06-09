@@ -47,6 +47,10 @@ describe("LocalVideoWorkspace", () => {
 
     render(<LocalVideoWorkspace videoId="local:abc123" />);
 
+    expect(screen.getByLabelText("本地视频播放器")).toHaveAttribute(
+      "src",
+      "/api/video/local-media?videoId=local%3Aabc123"
+    );
     expect(screen.getByRole("heading", { name: "候选片段" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "剪辑合成" })).toBeInTheDocument();
     expect(screen.getAllByText("local:abc123").length).toBeGreaterThan(0);

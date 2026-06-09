@@ -6,6 +6,7 @@ export const VIDEO_SOURCES = [
   "tiktok",
   "douyin",
   "xiaohongshu",
+  "direct",
   "local",
   "unknown",
 ] as const;

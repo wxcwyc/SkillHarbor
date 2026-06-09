@@ -1950,6 +1950,57 @@ textarea:focus-visible {
   line-height: 1.55;
 }
 
+.video-preview-shell {
+  display: flex;
+  flex-direction: column;
+  justify-self: center;
+  gap: 10px;
+  width: min(720px, calc(100% - 48px));
+  padding: 14px;
+  border: 1px solid rgba(69, 52, 38, 0.12);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.58);
+}
+
+.video-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.video-preview-header span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.video-preview-header strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--yt-ink, var(--ink));
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.video-preview-player {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  background: #050505;
+}
+
+.video-preview-shell p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .youtube-bento-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
