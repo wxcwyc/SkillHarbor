@@ -1,17 +1,20 @@
 import { writeFile, mkdir } from "fs/promises";
-import { tmpdir } from "os";
-import { join } from "path";
+import { extname, join, parse } from "path";
 import { NextResponse } from "next/server";
 
-import { ingestLocalVideo } from "../../../../src/youtube/local-ingest";
+import { ingestLocalVideo, LOCAL_VIDEO_UPLOAD_DIR } from "../../../../src/youtube/local-ingest";
 import type { IngestLocalVideoFn } from "../../../../src/youtube/local-ingest";
 import { analyzeLocalVideoMedia } from "../../../../src/youtube/local-media-analysis";
 import type { LocalVideoMediaAnalysis } from "../../../../src/youtube/local-media-analysis";
 
-const UPLOAD_DIR = join(tmpdir(), "skillharbor-uploads");
-
 type FileSaver = (path: string, file: Blob) => Promise<void>;
 type MediaAnalyzer = (input: { storagePath: string }) => Promise<LocalVideoMediaAnalysis>;
+
+function safeUploadFilename(filename: string) {
+  const parsed = parse(filename);
+  const base = parsed.name.replace(/[^\w.-]+/g, "-").slice(0, 64) || "upload";
+  return `${Date.now()}-${Math.random().toString(16).slice(2)}-${base}${extname(filename)}`;
+}
 
 export async function handleUpload(
   formData: FormData,
@@ -37,7 +40,7 @@ export async function handleUpload(
     const saver = deps?.saveFile ?? defaultSaveFile;
     const ingest = deps?.ingest ?? ingestLocalVideo;
     const analyzeMedia = deps?.analyzeMedia ?? analyzeLocalVideoMedia;
-    const storagePath = join(UPLOAD_DIR, `${Date.now()}-${filename}`);
+    const storagePath = join(LOCAL_VIDEO_UPLOAD_DIR, safeUploadFilename(filename));
     await saver(storagePath, file);
 
     const media = await analyzeMedia({ storagePath });
@@ -58,7 +61,7 @@ export async function handleUpload(
 }
 
 async function defaultSaveFile(storagePath: string, file: Blob): Promise<void> {
-  await mkdir(UPLOAD_DIR, { recursive: true });
+  await mkdir(LOCAL_VIDEO_UPLOAD_DIR, { recursive: true });
   const buffer = Buffer.from(await file.arrayBuffer());
   await writeFile(storagePath, buffer);
 }

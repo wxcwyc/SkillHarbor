@@ -1,4 +1,8 @@
 import { createHash } from "crypto";
+import { mkdir, readFile, writeFile } from "fs/promises";
+import { existsSync, readFileSync, readdirSync, statSync, unlinkSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import type { LocalVideoRecord } from "./types";
 
 export type IngestInput = {
@@ -17,6 +21,10 @@ export type IngestResult = {
 export type IngestLocalVideoFn = (input: IngestInput) => Promise<IngestResult>;
 
 const store = new Map<string, LocalVideoRecord>();
+export const LOCAL_VIDEO_UPLOAD_DIR = join(tmpdir(), "skillharbor-uploads");
+const LOCAL_VIDEO_INDEX_PATH = join(LOCAL_VIDEO_UPLOAD_DIR, "local-videos.json");
+
+type LocalVideoIndex = Record<string, LocalVideoRecord>;
 
 function computeLocalId(filename: string, sizeBytes: number): string {
   const hash = createHash("sha1").update(`${filename}:${sizeBytes}`).digest("hex").slice(0, 12);
@@ -29,6 +37,7 @@ function titleFromFilename(filename: string): string {
 
 export async function ingestLocalVideo(input: IngestInput): Promise<IngestResult> {
   const { originalFilename, mimeType, sizeBytes, storagePath, durationMs } = input;
+  await loadPersistedLocalVideos();
   const id = computeLocalId(originalFilename, sizeBytes);
   const now = new Date().toISOString();
   const existing = store.get(id);
@@ -49,13 +58,119 @@ export async function ingestLocalVideo(input: IngestInput): Promise<IngestResult
   };
 
   store.set(id, record);
+  await persistLocalVideos();
   return { videoId: id, record };
 }
 
 export function getLocalVideoRecord(videoId: string): LocalVideoRecord | null {
-  return store.get(videoId) ?? null;
+  if (!store.has(videoId)) {
+    loadPersistedLocalVideosSync();
+  }
+  return store.get(videoId) ?? recoverLegacyUploadRecord(videoId);
+}
+
+async function loadPersistedLocalVideos() {
+  try {
+    const raw = await readFile(LOCAL_VIDEO_INDEX_PATH, "utf8");
+    const parsed = JSON.parse(raw) as LocalVideoIndex;
+    for (const record of Object.values(parsed)) {
+      store.set(record.id, record);
+    }
+  } catch {
+    // Missing or corrupt local index should not block fresh uploads.
+  }
+}
+
+function loadPersistedLocalVideosSync() {
+  try {
+    if (!existsSync(LOCAL_VIDEO_INDEX_PATH)) {
+      return;
+    }
+    const parsed = JSON.parse(readFileSync(LOCAL_VIDEO_INDEX_PATH, "utf8")) as LocalVideoIndex;
+    for (const record of Object.values(parsed)) {
+      store.set(record.id, record);
+    }
+  } catch {
+    // Missing or corrupt local index should behave like an empty store.
+  }
+}
+
+function recoverLegacyUploadRecord(videoId: string): LocalVideoRecord | null {
+  try {
+    if (!existsSync(LOCAL_VIDEO_UPLOAD_DIR)) {
+      return null;
+    }
+
+    for (const filename of readdirSync(LOCAL_VIDEO_UPLOAD_DIR)) {
+      if (filename === "local-videos.json") {
+        continue;
+      }
+
+      const storagePath = join(LOCAL_VIDEO_UPLOAD_DIR, filename);
+      const fileStat = statSync(storagePath);
+      if (!fileStat.isFile()) {
+        continue;
+      }
+
+      const originalFilename = inferLegacyOriginalFilename(filename);
+      const id = computeLocalId(originalFilename, fileStat.size);
+      if (id !== videoId) {
+        continue;
+      }
+
+      const timestamp = new Date(fileStat.mtimeMs).toISOString();
+      const record: LocalVideoRecord = {
+        id,
+        source: "local",
+        originalFilename,
+        mimeType: inferVideoMimeType(originalFilename),
+        sizeBytes: fileStat.size,
+        title: titleFromFilename(originalFilename),
+        storagePath,
+        transcriptStatus: "missing",
+        version: 1,
+        createdAt: timestamp,
+        updatedAt: timestamp
+      };
+      store.set(id, record);
+      void persistLocalVideos().catch(() => undefined);
+      return record;
+    }
+  } catch {
+    // Legacy recovery is best-effort; callers already handle a missing record.
+  }
+
+  return null;
+}
+
+function inferLegacyOriginalFilename(storedFilename: string): string {
+  return storedFilename.replace(/^\d+-/, "");
+}
+
+function inferVideoMimeType(filename: string): string {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith(".webm")) return "video/webm";
+  if (lower.endsWith(".mov")) return "video/quicktime";
+  if (lower.endsWith(".mkv")) return "video/x-matroska";
+  if (lower.endsWith(".avi")) return "video/x-msvideo";
+  return "video/mp4";
+}
+
+async function persistLocalVideos() {
+  await mkdir(LOCAL_VIDEO_UPLOAD_DIR, { recursive: true });
+  const index = Object.fromEntries(store.entries());
+  await writeFile(LOCAL_VIDEO_INDEX_PATH, JSON.stringify(index, null, 2), "utf8");
+}
+
+export function __clearLocalIngestMemoryForTests(): void {
+  store.clear();
 }
 
 export function __resetLocalIngestForTests(): void {
   store.clear();
+  try {
+    unlinkSync(LOCAL_VIDEO_INDEX_PATH);
+  } catch {
+    // ignore missing test index
+  }
 }

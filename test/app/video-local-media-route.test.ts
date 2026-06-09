@@ -1,14 +1,21 @@
+import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { beforeEach, describe, expect, test } from "vitest";
 
 import {
+  __clearLocalIngestMemoryForTests,
   __resetLocalIngestForTests,
   ingestLocalVideo,
+  LOCAL_VIDEO_UPLOAD_DIR,
 } from "../../src/youtube/local-ingest";
 
 beforeEach(() => __resetLocalIngestForTests());
+
+function localVideoId(filename: string, sizeBytes: number) {
+  return `local:${createHash("sha1").update(`${filename}:${sizeBytes}`).digest("hex").slice(0, 12)}`;
+}
 
 describe("video local media api route", () => {
   test("streams a stored local upload", async () => {
@@ -64,5 +71,45 @@ describe("video local media api route", () => {
 
     expect(response.status).toBe(416);
     expect(response.headers.get("content-range")).toBe("bytes */5");
+  });
+
+  test("streams a local upload after the in-memory index is cleared", async () => {
+    const dir = join(tmpdir(), "skillharbor-test-media");
+    await mkdir(dir, { recursive: true });
+    const storagePath = join(dir, "persisted-preview.mp4");
+    await writeFile(storagePath, Buffer.from("persisted-video"));
+    const { videoId } = await ingestLocalVideo({
+      originalFilename: "persisted-preview.mp4",
+      mimeType: "video/mp4",
+      sizeBytes: 15,
+      storagePath,
+    });
+    __clearLocalIngestMemoryForTests();
+    const { GET } = await import("../../app/api/video/local-media/route");
+
+    const response = await GET(
+      new Request(`http://localhost/api/video/local-media?videoId=${encodeURIComponent(videoId)}`)
+    );
+
+    expect(response.status).toBe(200);
+    expect(Buffer.from(await response.arrayBuffer()).toString()).toBe("persisted-video");
+  });
+
+  test("streams a legacy local upload that only exists on disk", async () => {
+    await mkdir(LOCAL_VIDEO_UPLOAD_DIR, { recursive: true });
+    const body = Buffer.from("legacy-route-video");
+    const storagePath = join(LOCAL_VIDEO_UPLOAD_DIR, "1780995139820-route-legacy.mp4");
+    await writeFile(storagePath, body);
+    const videoId = localVideoId("route-legacy.mp4", body.length);
+    __clearLocalIngestMemoryForTests();
+    const { GET } = await import("../../app/api/video/local-media/route");
+
+    const response = await GET(
+      new Request(`http://localhost/api/video/local-media?videoId=${encodeURIComponent(videoId)}`)
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("video/mp4");
+    expect(Buffer.from(await response.arrayBuffer()).toString()).toBe("legacy-route-video");
   });
 });

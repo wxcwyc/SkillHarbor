@@ -1,7 +1,20 @@
+import { createHash } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { ingestLocalVideo, getLocalVideoRecord, __resetLocalIngestForTests } from "../../src/youtube/local-ingest";
+import {
+  ingestLocalVideo,
+  getLocalVideoRecord,
+  LOCAL_VIDEO_UPLOAD_DIR,
+  __clearLocalIngestMemoryForTests,
+  __resetLocalIngestForTests
+} from "../../src/youtube/local-ingest";
 
 beforeEach(() => __resetLocalIngestForTests());
+
+function localVideoId(filename: string, sizeBytes: number) {
+  return `local:${createHash("sha1").update(`${filename}:${sizeBytes}`).digest("hex").slice(0, 12)}`;
+}
 
 describe("ingestLocalVideo", () => {
   it("returns a videoId with local: prefix", async () => {
@@ -68,5 +81,40 @@ describe("ingestLocalVideo", () => {
     });
 
     expect(getLocalVideoRecord(result.videoId)).toEqual(result.record);
+  });
+
+  it("can reload a stored local video record from the persisted local index", async () => {
+    const result = await ingestLocalVideo({
+      originalFilename: "persist.mp4",
+      mimeType: "video/mp4",
+      sizeBytes: 9876,
+      storagePath: "/tmp/uploads/persist.mp4",
+      durationMs: 12_000
+    });
+
+    __clearLocalIngestMemoryForTests();
+
+    expect(getLocalVideoRecord(result.videoId)).toEqual(result.record);
+  });
+
+  it("can recover a legacy upload record from the local upload directory", async () => {
+    const body = Buffer.from("legacy-video");
+    await mkdir(LOCAL_VIDEO_UPLOAD_DIR, { recursive: true });
+    const storagePath = join(LOCAL_VIDEO_UPLOAD_DIR, "1780995139820-legacy.mp4");
+    await writeFile(storagePath, body);
+    const videoId = localVideoId("legacy.mp4", body.length);
+
+    __clearLocalIngestMemoryForTests();
+    const record = getLocalVideoRecord(videoId);
+
+    expect(record).toMatchObject({
+      id: videoId,
+      source: "local",
+      originalFilename: "legacy.mp4",
+      mimeType: "video/mp4",
+      sizeBytes: body.length,
+      title: "legacy",
+      storagePath
+    });
   });
 });
