@@ -6,6 +6,10 @@ vi.mock("../../src/ui/clip/video-editor", () => ({
   VideoEditor: ({ videoId }: { videoId: string }) => <div>videoId:{videoId}</div>
 }));
 
+vi.mock("../../src/ui/clip/local-video-workspace", () => ({
+  LocalVideoWorkspace: ({ videoId }: { videoId: string }) => <div>local-workspace:{videoId}</div>
+}));
+
 vi.mock("../../src/ui/youtube/video-workspace", () => ({
   VideoWorkspace: ({ model }: { model: { videoId: string } }) => <div>workspace:{model.videoId}</div>
 }));
@@ -17,7 +21,7 @@ vi.mock("../../src/youtube/view-model", () => ({
 }));
 
 describe("clip editor page", () => {
-  test("decodes encoded local video ids before rendering the editor", async () => {
+  test("decodes encoded local video ids before rendering the local VideoOps workspace", async () => {
     const Page = (await import("../../app/clip/[videoId]/page")).default;
 
     render(
@@ -27,7 +31,8 @@ describe("clip editor page", () => {
       })
     );
 
-    expect(screen.getByText("videoId:local:abc123")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "本地视频运营剪辑" })).toBeInTheDocument();
+    expect(screen.getByText("local-workspace:local:abc123")).toBeInTheDocument();
   });
 
   test("renders the YouTube analysis workspace for plain YouTube video ids", async () => {

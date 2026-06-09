@@ -8,9 +8,10 @@ type HighlightsPanelProps = {
   buttonLabel: string;
   onLoad: () => Promise<YoutubeHighlightRecord | null>;
   onSeek?: (startSec: number, highlightId: string) => void;
+  onRecord?: (record: YoutubeHighlightRecord) => void;
 };
 
-export function HighlightsPanel({ buttonLabel, onLoad, onSeek }: HighlightsPanelProps) {
+export function HighlightsPanel({ buttonLabel, onLoad, onSeek, onRecord }: HighlightsPanelProps) {
   const [record, setRecord] = useState<YoutubeHighlightRecord | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -21,6 +22,9 @@ export function HighlightsPanel({ buttonLabel, onLoad, onSeek }: HighlightsPanel
     try {
       const nextRecord = await onLoad();
       setRecord(nextRecord);
+      if (nextRecord) {
+        onRecord?.(nextRecord);
+      }
       if (!nextRecord?.items.length) {
         setError("没有生成可用高光。");
       }

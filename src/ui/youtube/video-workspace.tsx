@@ -8,6 +8,7 @@ import {
   getYoutubeAnalysisSnapshot,
   getYoutubeHighlights,
   getYoutubeWorkspaceTranscript,
+  saveYoutubeCompositionPlan,
   searchYoutubeAnalysis,
   translateYoutubeSegments
 } from "../../youtube/client";
@@ -15,10 +16,14 @@ import type { YoutubeVideoPageModel } from "../../youtube/view-model";
 import type {
   YoutubeAnalysisSearchResult,
   YoutubeAnalysisSnapshot,
+  YoutubeHighlightRecord,
+  YoutubeHighlightTimelineRecord,
   YoutubeTranscriptRecord
 } from "../../youtube/types";
+import type { YoutubeCompositionPlan } from "../../youtube/highlights/composer-types";
 import type { YoutubeAnalysisJobRecord } from "../../youtube/jobs";
 import { Panel } from "../signal-deck";
+import { HighlightCompositionEditor } from "./highlight-composition-editor";
 import { HighlightsPanel } from "./highlights-panel";
 import { TranscriptViewer } from "./transcript-viewer";
 import { YoutubePlayer } from "./youtube-player";
@@ -62,6 +67,26 @@ const REFRESH_ACTIONS = [
   ["highlights", "刷新高光"],
   ["all", "全部刷新"]
 ] as const satisfies ReadonlyArray<readonly [AnalysisStage, string]>;
+
+function buildTimelineFromHighlightRecord(record: YoutubeHighlightRecord): YoutubeHighlightTimelineRecord {
+  const updatedAt = record.updatedAt ?? record.createdAt;
+  return {
+    id: `timeline:${record.id}`,
+    videoId: record.videoId,
+    profileId: "youtube.highlights.generated",
+    transcriptVersion: record.transcriptVersion,
+    items: record.items.map((item, index) => ({
+      candidateId: item.id,
+      title: item.title,
+      startMs: item.startMs,
+      endMs: item.endMs,
+      enabled: true,
+      order: index
+    })),
+    createdAt: record.createdAt,
+    updatedAt
+  };
+}
 
 function getStatusClass(status: string) {
   if (status === "ready") {
@@ -188,6 +213,13 @@ export function VideoWorkspace({ model }: VideoWorkspaceProps) {
   const [feedback, setFeedback] = useState<WorkspaceFeedbackState>({ kind: "idle" });
   const [analysisFeedback, setAnalysisFeedback] = useState<AnalysisFeedbackState>({ kind: "idle" });
   const [activeJob, setActiveJob] = useState<YoutubeAnalysisJobRecord | null>(null);
+  const [compositionTimeline, setCompositionTimeline] = useState<YoutubeHighlightTimelineRecord | null>(
+    () => {
+      const latestHighlight = model.analysisSnapshot?.highlights[0];
+      return latestHighlight ? buildTimelineFromHighlightRecord(latestHighlight) : null;
+    }
+  );
+  const [compositionFeedback, setCompositionFeedback] = useState<AnalysisFeedbackState>({ kind: "idle" });
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<YoutubeAnalysisSearchResult[]>([]);
   const [activeSegmentIndex, setActiveSegmentIndex] = useState<number | undefined>(firstSegmentIndex);
@@ -374,6 +406,24 @@ export function VideoWorkspace({ model }: VideoWorkspaceProps) {
         kind: "error",
         message: error instanceof Error ? error.message : "视频分析搜索失败"
       });
+    }
+  }
+
+  async function handleSaveComposition(plan: YoutubeCompositionPlan) {
+    setCompositionFeedback({ kind: "loading", message: "正在保存合成方案..." });
+
+    try {
+      const result = await saveYoutubeCompositionPlan(plan);
+      setCompositionFeedback({
+        kind: "success",
+        message: `合成方案已保存：${result.id} v${result.version}`
+      });
+    } catch (error) {
+      setCompositionFeedback({
+        kind: "error",
+        message: error instanceof Error ? error.message : "合成方案保存失败"
+      });
+      throw error;
     }
   }
 
@@ -572,10 +622,33 @@ export function VideoWorkspace({ model }: VideoWorkspaceProps) {
             <HighlightsPanel
               buttonLabel={model.highlightButtonLabel}
               onLoad={() => getYoutubeHighlights(model.videoId)}
+              onRecord={(record) => setCompositionTimeline(buildTimelineFromHighlightRecord(record))}
               onSeek={(startSec) => {
                 setPlayerStartSec(startSec);
               }}
             />
+          </section>
+          <section className="youtube-bento-card youtube-bento-composition">
+            <div className="youtube-section-heading">
+              <span>05</span>
+              <h3>剪辑合成</h3>
+            </div>
+            <p className="youtube-summary-copy">
+              选择片段、转场、配音、BGM、画幅和发布目标，保存为可渲染的合成方案。
+            </p>
+            <HighlightCompositionEditor
+              videoId={model.videoId}
+              timeline={compositionTimeline}
+              onSave={handleSaveComposition}
+            />
+            {compositionFeedback.kind !== "idle" ? (
+              <p
+                className={`youtube-inline-status ${compositionFeedback.kind}`}
+                role={compositionFeedback.kind === "error" ? "alert" : "status"}
+              >
+                {compositionFeedback.message}
+              </p>
+            ) : null}
           </section>
           </div>
         </section>

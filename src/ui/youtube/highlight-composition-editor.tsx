@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { YoutubeHighlightTimelineRecord } from "../../youtube/types";
 import type {
   YoutubeCompositionPlan,
@@ -24,19 +24,20 @@ type Props = {
   onSave: (plan: YoutubeCompositionPlan) => Promise<void>;
 };
 
+function buildClipState(timeline: YoutubeHighlightTimelineRecord | null): ClipState[] {
+  return timeline?.items.map((item) => ({
+    candidateId: item.candidateId,
+    title: item.title,
+    startMs: item.startMs,
+    endMs: item.endMs,
+    enabled: item.enabled,
+    voiceoverText: "",
+    transition: "cut" as const
+  })) ?? [];
+}
+
 export function HighlightCompositionEditor({ videoId, timeline, onSave }: Props) {
-  const [clips, setClips] = useState<ClipState[]>(
-    () =>
-      timeline?.items.map((item) => ({
-        candidateId: item.candidateId,
-        title: item.title,
-        startMs: item.startMs,
-        endMs: item.endMs,
-        enabled: item.enabled,
-        voiceoverText: "",
-        transition: "cut" as const
-      })) ?? []
-  );
+  const [clips, setClips] = useState<ClipState[]>(() => buildClipState(timeline));
   const [bgmUrl, setBgmUrl] = useState("");
   const [bgmVolumeDb, setBgmVolumeDb] = useState(-12);
   const [aspectRatio, setAspectRatio] = useState<"16:9" | "9:16" | "1:1" | "4:3">("16:9");
@@ -44,6 +45,10 @@ export function HighlightCompositionEditor({ videoId, timeline, onSave }: Props)
   const [fps, setFps] = useState(30);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setClips(buildClipState(timeline));
+  }, [timeline]);
 
   if (!timeline) {
     return <p>No timeline found. Generate highlights first.</p>;

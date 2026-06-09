@@ -1923,6 +1923,33 @@ textarea:focus-visible {
   grid-column: span 2;
 }
 
+.youtube-bento-composition {
+  grid-column: 1 / -1;
+}
+
+.youtube-local-preview {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid rgba(69, 52, 38, 0.1);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.58);
+}
+
+.youtube-local-preview strong {
+  color: var(--yt-ink);
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.youtube-local-preview p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
 .youtube-bento-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

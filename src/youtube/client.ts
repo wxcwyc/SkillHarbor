@@ -7,6 +7,7 @@ import type {
   YoutubeTranslationSegment
 } from "./types";
 import type { YoutubeAnalysisJobRecord } from "./jobs";
+import type { YoutubeCompositionPlan } from "./highlights/composer-types";
 
 type JsonErrorPayload = {
   error?: string;
@@ -95,6 +96,18 @@ export async function getYoutubeHighlights(videoId: string) {
   });
 
   return readJsonOrThrow<YoutubeHighlightRecord | null>(response);
+}
+
+export async function saveYoutubeCompositionPlan(plan: YoutubeCompositionPlan) {
+  const response = await fetch("/api/youtube/highlights/compose", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json"
+    },
+    body: JSON.stringify(plan)
+  });
+
+  return readJsonOrThrow<{ id: string; version: number }>(response);
 }
 
 export async function getYoutubeWorkspaceTranscript(videoId: string, lang: string) {

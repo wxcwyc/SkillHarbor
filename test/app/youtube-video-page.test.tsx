@@ -14,6 +14,7 @@ const createYoutubeAnalysisJobMock = vi.hoisted(() => vi.fn());
 const getYoutubeAnalysisJobMock = vi.hoisted(() => vi.fn());
 const getYoutubeAnalysisSnapshotClientMock = vi.hoisted(() => vi.fn());
 const searchYoutubeAnalysisMock = vi.hoisted(() => vi.fn());
+const saveYoutubeCompositionPlanMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../../src/youtube/api", () => ({
   getYoutubeDetailSummary: getYoutubeDetailSummaryFromApiMock,
@@ -30,7 +31,8 @@ vi.mock("../../src/youtube/client", () => ({
   createYoutubeAnalysisJob: createYoutubeAnalysisJobMock,
   getYoutubeAnalysisJob: getYoutubeAnalysisJobMock,
   getYoutubeAnalysisSnapshot: getYoutubeAnalysisSnapshotClientMock,
-  searchYoutubeAnalysis: searchYoutubeAnalysisMock
+  searchYoutubeAnalysis: searchYoutubeAnalysisMock,
+  saveYoutubeCompositionPlan: saveYoutubeCompositionPlanMock
 }));
 
 beforeEach(() => {
@@ -158,6 +160,7 @@ describe("youtube video page", () => {
       createdAt: "2026-04-23T00:00:00.000Z",
       updatedAt: "2026-04-23T00:00:00.000Z"
     });
+    saveYoutubeCompositionPlanMock.mockResolvedValueOnce({ id: "plan-1", version: 1 });
     translateYoutubeSegmentsMock.mockResolvedValueOnce({
       videoId: "demo123",
       sourceLang: "en",
@@ -209,6 +212,7 @@ describe("youtube video page", () => {
     expect(screen.getByRole("button", { name: "English" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "中文（翻译）" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "生成高光" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "剪辑合成" })).toBeInTheDocument();
     expect(getYoutubeHighlightsMock).not.toHaveBeenCalled();
     expect(translateYoutubeSegmentsMock).not.toHaveBeenCalled();
 
@@ -235,6 +239,18 @@ describe("youtube video page", () => {
       "src",
       expect.stringContaining("start=5")
     );
+    expect(await screen.findByDisplayValue("Intro hook")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /save composition/i }));
+    await waitFor(() => {
+      expect(saveYoutubeCompositionPlanMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          videoId: "demo123",
+          clips: [expect.objectContaining({ title: "Intro hook" })],
+          renderTarget: expect.objectContaining({ format: "mp4" })
+        })
+      );
+    });
+    expect(await screen.findByText("合成方案已保存：plan-1 v1")).toBeInTheDocument();
   });
 
   test("runs analysis refresh jobs and searches persisted analysis from the workspace", async () => {

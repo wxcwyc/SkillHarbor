@@ -1,5 +1,6 @@
 import React from "react";
 
+import { LocalVideoWorkspace } from "../../../src/ui/clip/local-video-workspace";
 import { VideoEditor } from "../../../src/ui/clip/video-editor";
 import { SignalDeck } from "../../../src/ui/signal-deck";
 import { VideoWorkspace } from "../../../src/ui/youtube/video-workspace";
@@ -13,12 +14,24 @@ type Props = {
 };
 
 function shouldUseLegacyClipEditor(videoId: string) {
-  return videoId.startsWith("local:") || videoId.startsWith("video_asset_");
+  return videoId.startsWith("video_asset_");
 }
 
 export default async function ClipEditorPage({ params, searchParams }: Props) {
   const [{ videoId: encodedVideoId }, sp] = await Promise.all([params, searchParams]);
   const videoId = decodeURIComponent(encodedVideoId);
+  if (videoId.startsWith("local:")) {
+    return (
+      <SignalDeck
+        eyebrow="VideoOps · Local"
+        title="本地视频运营剪辑"
+        lede="本地上传视频直接生成高光、配置片段组合、BGM、画幅与发布目标。"
+      >
+        <LocalVideoWorkspace videoId={videoId} />
+      </SignalDeck>
+    );
+  }
+
   if (!shouldUseLegacyClipEditor(videoId)) {
     const model = await loadYoutubeVideoPageModel(videoId);
     return (
