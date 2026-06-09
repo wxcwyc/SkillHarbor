@@ -61,7 +61,7 @@ describe("VideoEditor", () => {
     );
     expect(screen.getByText("通用视频资产")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "✦ 一键生成高光" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "生成剪辑方案" })[0]!);
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -74,8 +74,12 @@ describe("VideoEditor", () => {
     });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/video/edit-plan",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(JSON.parse(fetchMock.mock.calls.find(([input]) => input.toString() === "/api/video/edit-plan")?.[1]?.body as string)).toEqual(
       expect.objectContaining({
-        method: "POST"
+        objective: "growth",
+        targetPlatform: "douyin"
       })
     );
     expect(fetchMock.mock.calls.map(([input]) => input.toString()).join("\n")).not.toContain(

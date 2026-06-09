@@ -240,7 +240,7 @@ describe("youtube video page", () => {
       expect.stringContaining("start=5")
     );
     expect(await screen.findByDisplayValue("Intro hook")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /save composition/i }));
+    fireEvent.click(screen.getByRole("button", { name: "保存合成方案" }));
     await waitFor(() => {
       expect(saveYoutubeCompositionPlanMock).toHaveBeenCalledWith(
         expect.objectContaining({

@@ -47,7 +47,9 @@ describe("ClipInputPanel", () => {
     });
 
     await waitFor(() => {
-      expect(mockPush).toHaveBeenCalledWith("/clip/local%3Aabc123");
+      expect(mockPush.mock.calls[0]?.[0]).toContain("/clip/local%3Aabc123");
+      expect(mockPush.mock.calls[0]?.[0]).toContain("objective=growth");
+      expect(mockPush.mock.calls[0]?.[0]).toContain("targetPlatform=douyin");
     });
     expect(screen.queryByText("上传失败")).not.toBeInTheDocument();
   });
@@ -103,6 +105,8 @@ describe("ClipInputPanel", () => {
 
     expect(await screen.findByText(/已识别为 bilibili/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /进入剪辑/ }));
-    expect(mockPush).toHaveBeenCalledWith("/clip/video_asset_1");
+    expect(mockPush.mock.calls[0]?.[0]).toContain("/clip/video_asset_1");
+    expect(mockPush.mock.calls[0]?.[0]).toContain("objective=growth");
+    expect(mockPush.mock.calls[0]?.[0]).toContain("targetPlatform=douyin");
   });
 });

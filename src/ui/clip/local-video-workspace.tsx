@@ -74,10 +74,10 @@ export function LocalVideoWorkspace({ videoId }: LocalVideoWorkspaceProps) {
           <section className="youtube-bento-card youtube-bento-highlights">
             <div className="youtube-section-heading">
               <span>01</span>
-              <h3>本地高光</h3>
+              <h3>候选片段</h3>
             </div>
             <HighlightsPanel
-              buttonLabel="生成本地高光"
+              buttonLabel="生成候选片段"
               onLoad={() => getYoutubeHighlights(videoId)}
               onRecord={(record) => setTimeline(buildTimelineFromHighlightRecord(record))}
             />
@@ -91,7 +91,7 @@ export function LocalVideoWorkspace({ videoId }: LocalVideoWorkspaceProps) {
             <div className="youtube-local-preview" aria-label="本地视频预览">
               <span className="youtube-kicker">Uploaded Asset</span>
               <strong>{videoId}</strong>
-              <p>当前使用本地上传资产生成剪辑方案；文件预览源会在本地媒体服务接入后显示。</p>
+              <p>当前使用本地上传资产生成剪辑方案；文件预览源会在本地媒体服务接入后显示。导出阶段暂时保存合成方案。</p>
             </div>
             <HighlightCompositionEditor videoId={videoId} timeline={timeline} onSave={handleSave} />
             {feedback.kind !== "idle" ? (

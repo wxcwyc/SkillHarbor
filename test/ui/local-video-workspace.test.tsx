@@ -47,14 +47,14 @@ describe("LocalVideoWorkspace", () => {
 
     render(<LocalVideoWorkspace videoId="local:abc123" />);
 
-    expect(screen.getByRole("heading", { name: "本地高光" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "候选片段" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "剪辑合成" })).toBeInTheDocument();
     expect(screen.getAllByText("local:abc123").length).toBeGreaterThan(0);
 
-    fireEvent.click(screen.getByRole("button", { name: "生成本地高光" }));
+    fireEvent.click(screen.getByRole("button", { name: "生成候选片段" }));
     expect(await screen.findByDisplayValue("Local hook")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /save composition/i }));
+    fireEvent.click(screen.getByRole("button", { name: "保存合成方案" }));
     await waitFor(() => {
       expect(saveYoutubeCompositionPlanMock).toHaveBeenCalledWith(
         expect.objectContaining({

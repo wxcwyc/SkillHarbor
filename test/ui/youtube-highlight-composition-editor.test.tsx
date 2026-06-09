@@ -38,12 +38,12 @@ describe("HighlightCompositionEditor", () => {
 
   test("BGM URL input is rendered", () => {
     render(<HighlightCompositionEditor videoId="vid1" timeline={makeTimeline()} onSave={vi.fn()} />);
-    expect(screen.getByLabelText(/bgm url/i)).toBeDefined();
+    expect(screen.getByLabelText("BGM 链接")).toBeDefined();
   });
 
   test("aspect ratio toggle switches between 16:9 and 9:16", () => {
     render(<HighlightCompositionEditor videoId="vid1" timeline={makeTimeline()} onSave={vi.fn()} />);
-    const toggle = screen.getByRole("combobox", { name: /aspect ratio/i }) as HTMLSelectElement;
+    const toggle = screen.getByRole("combobox", { name: "画幅比例" }) as HTMLSelectElement;
     expect(toggle.value).toBe("16:9");
     fireEvent.change(toggle, { target: { value: "9:16" } });
     expect(toggle.value).toBe("9:16");
@@ -51,7 +51,7 @@ describe("HighlightCompositionEditor", () => {
 
   test("export target selector includes youtube and tiktok", () => {
     render(<HighlightCompositionEditor videoId="vid1" timeline={makeTimeline()} onSave={vi.fn()} />);
-    const select = screen.getByRole("combobox", { name: /export target/i }) as HTMLSelectElement;
+    const select = screen.getByRole("combobox", { name: "发布目标" }) as HTMLSelectElement;
     const options = Array.from(select.options).map((o) => o.value);
     expect(options).toContain("youtube");
     expect(options).toContain("tiktok");
@@ -61,7 +61,7 @@ describe("HighlightCompositionEditor", () => {
     const onSave = vi.fn(async (_plan: YoutubeCompositionPlan) => {});
     render(<HighlightCompositionEditor videoId="vid1" timeline={makeTimeline()} onSave={onSave} />);
 
-    fireEvent.click(screen.getByRole("button", { name: /save composition/i }));
+    fireEvent.click(screen.getByRole("button", { name: "保存合成方案" }));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
 
     const plan = onSave.mock.calls[0]![0] as YoutubeCompositionPlan;
@@ -75,10 +75,10 @@ describe("HighlightCompositionEditor", () => {
     const onSave = vi.fn(async (_plan: YoutubeCompositionPlan) => {});
     render(<HighlightCompositionEditor videoId="vid1" timeline={makeTimeline()} onSave={onSave} />);
 
-    fireEvent.change(screen.getByLabelText(/bgm url/i), {
+    fireEvent.change(screen.getByLabelText("BGM 链接"), {
       target: { value: "https://cdn.example.com/bgm.mp3" }
     });
-    fireEvent.click(screen.getByRole("button", { name: /save composition/i }));
+    fireEvent.click(screen.getByRole("button", { name: "保存合成方案" }));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
 
     const plan = onSave.mock.calls[0]![0] as YoutubeCompositionPlan;
@@ -90,12 +90,12 @@ describe("HighlightCompositionEditor", () => {
     const onSave = vi.fn(async () => { throw new Error("Compose failed"); });
     render(<HighlightCompositionEditor videoId="vid1" timeline={makeTimeline()} onSave={onSave} />);
 
-    fireEvent.click(screen.getByRole("button", { name: /save composition/i }));
+    fireEvent.click(screen.getByRole("button", { name: "保存合成方案" }));
     await waitFor(() => screen.getByText("Compose failed"));
   });
 
   test("renders correctly with null timeline", () => {
     render(<HighlightCompositionEditor videoId="vid1" timeline={null} onSave={vi.fn()} />);
-    expect(screen.getByText(/no timeline/i)).toBeDefined();
+    expect(screen.getByText(/暂无候选片段/)).toBeDefined();
   });
 });

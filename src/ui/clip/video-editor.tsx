@@ -46,6 +46,8 @@ type Props = {
   videoId: string;
   initialKeywords?: string;
   initialGame?: string;
+  initialObjective?: string;
+  initialTargetPlatform?: string;
 };
 
 function getEditorSourceMode(videoId: string): EditorSourceMode {
@@ -60,10 +62,17 @@ function getEditorSourceMode(videoId: string): EditorSourceMode {
   return "youtube";
 }
 
-export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGame }: Props) {
+export function VideoEditor({
+  videoId,
+  initialKeywords,
+  initialGame: initialContentType,
+  initialObjective,
+  initialTargetPlatform
+}: Props) {
   const sourceMode = getEditorSourceMode(videoId);
   const isYoutubeSource = sourceMode === "youtube";
   const usesYoutubeHighlightApi = sourceMode !== "video-asset";
+  const isGenericAsset = sourceMode === "video-asset";
 
   const containerRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<YTPlayer | null>(null);
@@ -74,6 +83,9 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
   const [durationMs, setDurationMs] = useState(0);
   const [currentMs, setCurrentMs] = useState(0);
   const [tab, setTab] = useState<Tab>(initialKeywords ? "keywords" : "clips");
+  const [contentType] = useState(initialContentType ?? "auto");
+  const [objective] = useState(initialObjective ?? "growth");
+  const [targetPlatform] = useState(initialTargetPlatform ?? "douyin");
 
   // highlights generation
   const [generating, setGenerating] = useState(false);
@@ -223,8 +235,8 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         bundle: analyzed.bundle,
-        objective: "growth",
-        targetPlatform: "douyin",
+        objective,
+        targetPlatform,
         keywords: opts?.keywords
       })
     });
@@ -246,7 +258,7 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
     if (Array.isArray(planned.plan.clips)) {
       setClips(applyPalette(planned.plan.clips));
     }
-  }, [videoId]);
+  }, [objective, targetPlatform, videoId]);
 
   const handleGenerateHighlights = useCallback(async (opts?: { force?: boolean; keywords?: string }) => {
     setGenerating(true);
@@ -355,6 +367,8 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
   );
 
   const timelineH = 28 + 52 * 3;
+  const generateLabel = isGenericAsset ? "生成剪辑方案" : "✦ 一键生成高光";
+  const regenerateLabel = isGenericAsset ? "重新规划" : "↺ 重新生成";
 
   return (
     <div style={s.root}>
@@ -371,7 +385,7 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
           onClick={() => handleGenerateHighlights()}
           disabled={generating}
         >
-          {generating ? "生成中…" : "✦ 一键生成高光"}
+          {generating ? "生成中…" : generateLabel}
         </button>
         <button
           style={{
@@ -385,9 +399,9 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
           }}
           onClick={() => handleGenerateHighlights({ force: true })}
           disabled={generating}
-          title="忽略缓存，强制重新生成高光"
+          title={isGenericAsset ? "重新生成剪辑方案" : "忽略缓存，强制重新生成高光"}
         >
-          ↺ 重新生成
+          {regenerateLabel}
         </button>
       </div>
 
@@ -398,6 +412,15 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
           {generateError && (
             <div style={s.generateError}>{generateError}</div>
           )}
+          {isGenericAsset && (
+            <div style={s.opsRail} aria-label="VideoOps 流程">
+              {["导入", "分类", "分析", "编排", "导出"].map((step, index) => (
+                <span key={step} style={{ ...s.opsStep, ...(index < 3 ? s.opsStepReady : {}) }}>
+                  {step}
+                </span>
+              ))}
+            </div>
+          )}
           {isYoutubeSource ? (
             <div ref={containerRef} style={s.playerContainer} />
           ) : (
@@ -407,7 +430,12 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
               </span>
               <strong style={s.assetPreviewTitle}>{videoId}</strong>
               <p style={s.assetPreviewHint}>
-                当前页面按 VideoOps 资产处理，不加载 YouTube 播放器。
+                当前页面按 VideoOps 资产处理，不加载 YouTube 播放器。内容类型：
+                {contentType}
+                {" / 目标："}
+                {objective}
+                {" / 平台："}
+                {targetPlatform}
               </p>
             </div>
           )}
@@ -433,9 +461,9 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
               <div style={s.clipList}>
                 {clips.length === 0 ? (
                   <div style={s.emptyState}>
-                    <p style={s.emptyHint}>暂无高光片段</p>
+                    <p style={s.emptyHint}>{isGenericAsset ? "暂无剪辑候选片段" : "暂无高光片段"}</p>
                     <button style={s.primaryBtn} onClick={() => handleGenerateHighlights()} disabled={generating}>
-                      {generating ? "生成中…" : "一键生成高光"}
+                      {generating ? "生成中…" : isGenericAsset ? "生成剪辑方案" : "一键生成高光"}
                     </button>
                   </div>
                 ) : (
@@ -470,12 +498,16 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
             {/* Keywords generation tab */}
             {tab === "keywords" && (
               <div style={s.tabSection}>
-                <label style={s.label}>关键词定向生成高光</label>
-                <p style={{ ...s.hintText, marginBottom: 6 }}>输入关键词，AI 将专注于视频中与之相关的片段生成高光。不同关键词生成独立的高光集并保存到数据库。</p>
+                <label style={s.label}>{isGenericAsset ? "剪辑关注点" : "关键词定向生成高光"}</label>
+                <p style={{ ...s.hintText, marginBottom: 6 }}>
+                  {isGenericAsset
+                    ? "输入关注点后，系统会围绕运营目标生成候选片段和剪辑结构。"
+                    : "输入关键词，AI 将专注于视频中与之相关的片段生成高光。不同关键词生成独立的高光集并保存到数据库。"}
+                </p>
                 <input
                   style={s.input}
                   type="text"
-                  placeholder="例如：精彩进球、战术分析、关键时刻"
+                  placeholder="例如：痛点、反转、实测、关键时刻"
                   value={keywordInput}
                   onChange={(e) => setKeywordInput(e.target.value)}
                   onKeyDown={(e) => {
@@ -490,28 +522,31 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
                     onClick={() => handleGenerateHighlights({ keywords: keywordInput.trim(), force: false })}
                     disabled={generating || !keywordInput.trim()}
                   >
-                    {generating ? "生成中…" : "生成"}
+                    {generating ? "生成中…" : isGenericAsset ? "生成方案" : "生成"}
                   </button>
-                  <button
-                    style={{ ...s.secondaryBtn, flex: 1, opacity: (generating || !keywordInput.trim()) ? 0.45 : 1, cursor: (generating || !keywordInput.trim()) ? "not-allowed" : "pointer" }}
-                    onClick={() => handleGenerateHighlights({ keywords: keywordInput.trim(), force: true })}
-                    disabled={generating || !keywordInput.trim()}
-                    title="强制重新生成，忽略缓存"
-                  >
-                    ↺ 强制重新生成
-                  </button>
+                  {!isGenericAsset && (
+                    <button
+                      style={{ ...s.secondaryBtn, flex: 1, opacity: (generating || !keywordInput.trim()) ? 0.45 : 1, cursor: (generating || !keywordInput.trim()) ? "not-allowed" : "pointer" }}
+                      onClick={() => handleGenerateHighlights({ keywords: keywordInput.trim(), force: true })}
+                      disabled={generating || !keywordInput.trim()}
+                      title="强制重新生成，忽略缓存"
+                    >
+                      ↺ 强制重新生成
+                    </button>
+                  )}
                 </div>
 
-                <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", marginTop: 14, paddingTop: 10 }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-                    <label style={s.label}>已保存的高光</label>
-                    <button style={{ ...s.secondaryBtn, padding: "2px 8px", fontSize: 11 }} onClick={loadKeywordHistory} disabled={loadingHistory}>
-                      {loadingHistory ? "…" : "刷新"}
-                    </button>
-                  </div>
-                  {keywordSessions.length === 0 ? (
-                    <p style={s.emptyHint}>暂无保存的高光记录，生成后自动出现</p>
-                  ) : (() => {
+                {!isGenericAsset && (
+                  <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", marginTop: 14, paddingTop: 10 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+                      <label style={s.label}>已保存的高光</label>
+                      <button style={{ ...s.secondaryBtn, padding: "2px 8px", fontSize: 11 }} onClick={loadKeywordHistory} disabled={loadingHistory}>
+                        {loadingHistory ? "…" : "刷新"}
+                      </button>
+                    </div>
+                    {keywordSessions.length === 0 ? (
+                      <p style={s.emptyHint}>暂无保存的高光记录，生成后自动出现</p>
+                    ) : (() => {
                       const kwSessions = keywordSessions.filter((s) => s.keywords);
                       const defaultSessions = keywordSessions.filter((s) => !s.keywords);
                       // Build flat option list with encoded value: "session:<id>" or "item:<id>:<itemIndex>"
@@ -556,8 +591,9 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
                         </select>
                       );
                     })()
-                  }
-                </div>
+                    }
+                  </div>
+                )}
               </div>
             )}
 
@@ -636,8 +672,9 @@ export function VideoEditor({ videoId, initialKeywords, initialGame: _initialGam
                   onClick={handleSave}
                   disabled={!enabledClips.length || saveState !== "idle"}
                 >
-                  {saveState === "saving" ? "保存中…" : saveState === "saved" ? "✓ 已保存" : saveState === "error" ? "保存失败，重试" : "保存合集方案"}
+                  {saveState === "saving" ? "保存中…" : saveState === "saved" ? "✓ 已保存" : saveState === "error" ? "保存失败，重试" : "保存合成方案"}
                 </button>
+                <p style={s.hintText}>当前导出能力为保存可渲染的合成方案；MP4 渲染接口接入后会在这里生成成片。</p>
               </div>
             )}
           </div>
@@ -713,6 +750,25 @@ const s: Record<string, React.CSSProperties> = {
     border: "none",
     borderRadius: 6,
     fontFamily: "inherit"
+  },
+  opsRail: {
+    display: "flex",
+    gap: 8,
+    marginBottom: 10,
+    flexWrap: "wrap"
+  },
+  opsStep: {
+    fontSize: 12,
+    color: "rgba(255,255,255,0.48)",
+    border: "1px solid rgba(255,255,255,0.12)",
+    borderRadius: 999,
+    padding: "5px 10px",
+    background: "rgba(255,255,255,0.04)"
+  },
+  opsStepReady: {
+    color: "#f0ebe6",
+    borderColor: "rgba(191,90,54,0.5)",
+    background: "rgba(191,90,54,0.14)"
   },
   workspace: {
     flex: 1,

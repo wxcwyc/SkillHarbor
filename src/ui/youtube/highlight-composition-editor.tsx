@@ -51,7 +51,7 @@ export function HighlightCompositionEditor({ videoId, timeline, onSave }: Props)
   }, [timeline]);
 
   if (!timeline) {
-    return <p>No timeline found. Generate highlights first.</p>;
+    return <p>暂无候选片段。请先生成高光或剪辑方案。</p>;
   }
 
   function updateClip(index: number, patch: Partial<ClipState>) {
@@ -99,36 +99,36 @@ export function HighlightCompositionEditor({ videoId, timeline, onSave }: Props)
 
   return (
     <div>
-      <h3>Composition Editor</h3>
+      <h3>合成方案编辑</h3>
 
       <section>
-        <h4>Clips</h4>
+        <h4>片段编排</h4>
         {clips.map((clip, index) => (
           <div key={clip.candidateId} style={{ marginBottom: 8 }}>
             <input
               type="checkbox"
-              aria-label={`Include clip ${index + 1}`}
+              aria-label={`启用片段 ${index + 1}`}
               checked={clip.enabled}
               onChange={(e) => updateClip(index, { enabled: e.target.checked })}
             />
             <input
               type="text"
-              aria-label={`Title for clip ${index + 1}`}
+              aria-label={`片段 ${index + 1} 标题`}
               value={clip.title}
               onChange={(e) => updateClip(index, { title: e.target.value })}
             />
             <select
-              aria-label={`Transition for clip ${index + 1}`}
+              aria-label={`片段 ${index + 1} 转场`}
               value={clip.transition}
               onChange={(e) => updateClip(index, { transition: e.target.value as "cut" | "fade" })}
             >
-              <option value="cut">Cut</option>
-              <option value="fade">Fade</option>
+              <option value="cut">硬切</option>
+              <option value="fade">淡入淡出</option>
             </select>
             <input
               type="text"
-              aria-label={`Voiceover for clip ${index + 1}`}
-              placeholder="Voiceover text…"
+              aria-label={`片段 ${index + 1} 配音文案`}
+              placeholder="配音文案"
               value={clip.voiceoverText}
               onChange={(e) => updateClip(index, { voiceoverText: e.target.value })}
             />
@@ -138,7 +138,7 @@ export function HighlightCompositionEditor({ videoId, timeline, onSave }: Props)
 
       <section>
         <h4>BGM</h4>
-        <label htmlFor="bgm-url">BGM URL</label>
+        <label htmlFor="bgm-url">BGM 链接</label>
         <input
           id="bgm-url"
           type="text"
@@ -146,7 +146,7 @@ export function HighlightCompositionEditor({ videoId, timeline, onSave }: Props)
           onChange={(e) => setBgmUrl(e.target.value)}
           placeholder="https://…/bgm.mp3"
         />
-        <label htmlFor="bgm-volume">Volume (dB)</label>
+        <label htmlFor="bgm-volume">BGM 音量 dB</label>
         <input
           id="bgm-volume"
           type="number"
@@ -158,8 +158,8 @@ export function HighlightCompositionEditor({ videoId, timeline, onSave }: Props)
       </section>
 
       <section>
-        <h4>Output</h4>
-        <label htmlFor="aspect-ratio">Aspect Ratio</label>
+        <h4>输出设置</h4>
+        <label htmlFor="aspect-ratio">画幅比例</label>
         <select
           id="aspect-ratio"
           value={aspectRatio}
@@ -171,7 +171,7 @@ export function HighlightCompositionEditor({ videoId, timeline, onSave }: Props)
           <option value="4:3">4:3</option>
         </select>
 
-        <label htmlFor="export-target">Export Target</label>
+        <label htmlFor="export-target">发布目标</label>
         <select
           id="export-target"
           value={exportTarget}
@@ -180,7 +180,7 @@ export function HighlightCompositionEditor({ videoId, timeline, onSave }: Props)
           <option value="youtube">YouTube</option>
           <option value="tiktok">TikTok</option>
           <option value="instagram">Instagram</option>
-          <option value="local">Local</option>
+          <option value="local">本地</option>
         </select>
 
         <label htmlFor="fps">FPS</label>
@@ -195,8 +195,9 @@ export function HighlightCompositionEditor({ videoId, timeline, onSave }: Props)
       </section>
 
       <button onClick={handleSave} disabled={saving}>
-        {saving ? "Saving…" : "Save Composition"}
+        {saving ? "保存中…" : "保存合成方案"}
       </button>
+      <p>当前会保存可渲染的合成方案；MP4 导出会在渲染接口接入后开放。</p>
       {error && <p style={{ color: "red" }}>{error}</p>}
     </div>
   );

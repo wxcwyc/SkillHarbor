@@ -16,76 +16,112 @@ type IngestResult = {
   message: string;
 };
 
-type GameProfile = {
+type ContentProfileOption = {
   id: string;
   name: string;
-  nameEn: string;
+  label: string;
   tagline: string;
-  emoji: string;
   color: string;
   bg: string;
   keywords: string[];
 };
 
-const GAMES: GameProfile[] = [
+const CONTENT_TYPES: ContentProfileOption[] = [
   {
-    id: "ark",
-    name: "方舟：生存进化",
-    nameEn: "ARK: Survival Evolved",
-    tagline: "驯服·突袭·进化",
-    emoji: "🦕",
+    id: "game",
+    name: "游戏",
+    label: "Game",
+    tagline: "操作、反杀、团战、关键战局",
     color: "#4caf7d",
     bg: "linear-gradient(135deg,rgba(30,58,38,0.95) 0%,rgba(18,40,28,0.98) 100%)",
-    keywords: ["驯服", "突袭", "PvP", "Boss战", "变异", "孵蛋", "tame", "raid"]
+    keywords: ["团战", "击杀", "反杀", "Boss战", "关键时刻"]
   },
   {
-    id: "bellwright",
-    name: "颂钟长鸣",
-    nameEn: "Bellwright",
-    tagline: "攻城·建村·征战",
-    emoji: "⚔️",
+    id: "short_drama",
+    name: "短剧/剧情",
+    label: "Drama",
+    tagline: "冲突、误会、反转、悬念",
     color: "#c9943a",
     bg: "linear-gradient(135deg,rgba(58,40,18,0.95) 0%,rgba(40,26,10,0.98) 100%)",
-    keywords: ["攻城", "守卫", "招募", "建村", "任务", "siege", "defend"]
+    keywords: ["反转", "冲突", "误会", "真相", "下一秒"]
   },
   {
-    id: "above-snow",
-    name: "Above the Snow",
-    nameEn: "Above the Snow",
-    tagline: "冬存·经营·求生",
-    emoji: "❄️",
+    id: "seeding",
+    name: "种草/带货",
+    label: "Commerce",
+    tagline: "痛点、实测、卖点、合规 CTA",
+    color: "#d06b54",
+    bg: "linear-gradient(135deg,rgba(76,32,28,0.95) 0%,rgba(42,18,16,0.98) 100%)",
+    keywords: ["痛点", "实测", "适合", "产品", "购买"]
+  },
+  {
+    id: "knowledge",
+    name: "知识科普",
+    label: "Knowledge",
+    tagline: "问题、结论、例子、总结",
     color: "#6ab4d8",
     bg: "linear-gradient(135deg,rgba(18,38,58,0.95) 0%,rgba(10,24,40,0.98) 100%)",
-    keywords: ["过冬", "暴雪", "食物危机", "庇护所", "blizzard", "starve", "survive"]
+    keywords: ["为什么", "原理", "误区", "结论", "例子"]
+  },
+  {
+    id: "local_life",
+    name: "探店/本地生活",
+    label: "Local",
+    tagline: "环境、体验、避坑、推荐",
+    color: "#6fa84e",
+    bg: "linear-gradient(135deg,rgba(36,58,24,0.95) 0%,rgba(18,35,14,0.98) 100%)",
+    keywords: ["探店", "环境", "人均", "避坑", "推荐"]
+  },
+  {
+    id: "tutorial",
+    name: "教程/评测",
+    label: "How-to",
+    tagline: "步骤、对比、结果、适用人群",
+    color: "#7b5ea7",
+    bg: "linear-gradient(135deg,rgba(45,34,70,0.95) 0%,rgba(26,20,44,0.98) 100%)",
+    keywords: ["教程", "步骤", "评测", "对比", "优缺点"]
   }
 ];
 
 const PLATFORMS = ["YouTube", "B站", "TikTok", "抖音", "小红书", "本地上传"];
-const OBJECTIVES = ["传播增长", "引流种草", "知识转化", "品牌曝光"];
+const TARGET_PLATFORMS = [
+  { label: "抖音", value: "douyin" },
+  { label: "TikTok", value: "tiktok" },
+  { label: "小红书", value: "xiaohongshu" },
+  { label: "YouTube", value: "youtube" },
+  { label: "B站", value: "bilibili" }
+];
+const OBJECTIVES = [
+  { label: "传播增长", value: "growth" },
+  { label: "引流种草", value: "seeding" },
+  { label: "知识转化", value: "education" },
+  { label: "品牌曝光", value: "brand" }
+];
 
 export function ClipInputPanel() {
   const router = useRouter();
 
-  const [selectedGame, setSelectedGame] = useState<GameProfile | null>(null);
+  const [selectedContent, setSelectedContent] = useState<ContentProfileOption | null>(null);
   const [activeKeywords, setActiveKeywords] = useState<string[]>([]);
 
   const [url, setUrl] = useState("");
   const [urlError, setUrlError] = useState<string | null>(null);
   const [isIngesting, setIsIngesting] = useState(false);
   const [ingestResult, setIngestResult] = useState<IngestResult | null>(null);
-  const [objective, setObjective] = useState(OBJECTIVES[0]);
+  const [objective, setObjective] = useState(OBJECTIVES[0].value);
+  const [targetPlatform, setTargetPlatform] = useState(TARGET_PLATFORMS[0].value);
 
   const [uploadState, setUploadState] = useState<UploadState>("idle");
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  function selectGame(game: GameProfile) {
-    if (selectedGame?.id === game.id) {
-      setSelectedGame(null);
+  function selectContent(profile: ContentProfileOption) {
+    if (selectedContent?.id === profile.id) {
+      setSelectedContent(null);
       setActiveKeywords([]);
     } else {
-      setSelectedGame(game);
+      setSelectedContent(profile);
       setActiveKeywords([]);
     }
   }
@@ -98,8 +134,10 @@ export function ClipInputPanel() {
 
   function buildClipUrl(videoId: string) {
     const params = new URLSearchParams();
-    if (selectedGame) params.set("game", selectedGame.id);
-    const kws = activeKeywords.length > 0 ? activeKeywords : (selectedGame?.keywords.slice(0, 3) ?? []);
+    if (selectedContent) params.set("contentType", selectedContent.id);
+    params.set("objective", objective);
+    params.set("targetPlatform", targetPlatform);
+    const kws = activeKeywords.length > 0 ? activeKeywords : (selectedContent?.keywords.slice(0, 3) ?? []);
     if (kws.length > 0) params.set("keywords", kws.join(","));
     const qs = params.toString();
     return `/clip/${encodeURIComponent(videoId)}${qs ? `?${qs}` : ""}`;
@@ -202,19 +240,42 @@ export function ClipInputPanel() {
         <span style={s.kwLabel}>运营目标</span>
         <div style={s.kwChips}>
           {OBJECTIVES.map((item) => {
-            const active = objective === item;
+            const active = objective === item.value;
             return (
               <button
-                key={item}
+                key={item.value}
                 style={{
                   ...s.kwChip,
                   background: active ? "var(--accent)" : "rgba(255,255,255,0.06)",
                   color: active ? "#fff" : "var(--muted)",
                   border: active ? "1px solid var(--accent)" : "1px solid var(--line)"
                 }}
-                onClick={() => setObjective(item)}
+                onClick={() => setObjective(item.value)}
               >
-                {item}
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div style={s.objectiveRow}>
+        <span style={s.kwLabel}>目标平台</span>
+        <div style={s.kwChips}>
+          {TARGET_PLATFORMS.map((item) => {
+            const active = targetPlatform === item.value;
+            return (
+              <button
+                key={item.value}
+                style={{
+                  ...s.kwChip,
+                  background: active ? "var(--signal)" : "rgba(255,255,255,0.06)",
+                  color: active ? "#fff" : "var(--muted)",
+                  border: active ? "1px solid var(--signal)" : "1px solid var(--line)"
+                }}
+                onClick={() => setTargetPlatform(item.value)}
+              >
+                {item.label}
               </button>
             );
           })}
@@ -223,46 +284,45 @@ export function ClipInputPanel() {
 
       {/* Content profile cards */}
       <div style={s.gameGrid}>
-        {GAMES.map((game) => {
-          const active = selectedGame?.id === game.id;
+        {CONTENT_TYPES.map((profile) => {
+          const active = selectedContent?.id === profile.id;
           return (
             <button
-              key={game.id}
+              key={profile.id}
               style={{
                 ...s.gameCard,
-                background: game.bg,
-                outline: active ? `2.5px solid ${game.color}` : "2px solid transparent",
-                boxShadow: active ? `0 0 0 1px ${game.color}40, 0 8px 32px ${game.color}22` : "0 2px 12px rgba(0,0,0,0.3)"
+                background: profile.bg,
+                outline: active ? `2.5px solid ${profile.color}` : "2px solid transparent",
+                boxShadow: active ? `0 0 0 1px ${profile.color}40, 0 8px 32px ${profile.color}22` : "0 2px 12px rgba(0,0,0,0.3)"
               }}
-              onClick={() => selectGame(game)}
+              onClick={() => selectContent(profile)}
             >
-              <span style={s.gameEmoji}>{game.emoji}</span>
-              <span style={{ ...s.gameName, color: game.color }}>{game.name}</span>
-              <span style={s.gameNameEn}>{game.nameEn}</span>
-              <span style={s.gameTagline}>{game.tagline}</span>
+              <span style={s.gameNameEn}>{profile.label}</span>
+              <span style={{ ...s.gameName, color: profile.color }}>{profile.name}</span>
+              <span style={s.gameTagline}>{profile.tagline}</span>
               {active && (
-                <span style={{ ...s.gameActiveBadge, background: game.color }}>已选</span>
+                <span style={{ ...s.gameActiveBadge, background: profile.color }}>已选</span>
               )}
             </button>
           );
         })}
       </div>
 
-      {/* Keyword chips — shown when a game is selected */}
-      {selectedGame && (
+      {/* Keyword chips — shown when a content profile is selected */}
+      {selectedContent && (
         <div style={s.kwSection}>
-          <span style={s.kwLabel}>高光关键词（可多选）</span>
+          <span style={s.kwLabel}>剪辑关注点（可多选）</span>
           <div style={s.kwChips}>
-            {selectedGame.keywords.map((kw) => {
+            {selectedContent.keywords.map((kw) => {
               const on = activeKeywords.includes(kw);
               return (
                 <button
                   key={kw}
                   style={{
                     ...s.kwChip,
-                    background: on ? selectedGame.color : "rgba(255,255,255,0.06)",
+                    background: on ? selectedContent.color : "rgba(255,255,255,0.06)",
                     color: on ? "#fff" : "rgba(255,255,255,0.65)",
-                    border: on ? `1px solid ${selectedGame.color}` : "1px solid rgba(255,255,255,0.12)"
+                    border: on ? `1px solid ${selectedContent.color}` : "1px solid rgba(255,255,255,0.12)"
                   }}
                   onClick={() => toggleKeyword(kw)}
                 >
@@ -271,7 +331,7 @@ export function ClipInputPanel() {
               );
             })}
           </div>
-          <p style={s.kwHint}>未选则使用游戏默认关键词</p>
+          <p style={s.kwHint}>未选则使用该内容类型的默认关注点</p>
         </div>
       )}
 
@@ -292,14 +352,14 @@ export function ClipInputPanel() {
             <button
               style={{
                 ...s.primaryBtn,
-                background: selectedGame ? selectedGame.color : "var(--accent)",
+                background: selectedContent ? selectedContent.color : "var(--accent)",
                 opacity: url.trim() ? 1 : 0.45,
                 cursor: url.trim() ? "pointer" : "not-allowed"
               }}
               onClick={handleUrlSubmit}
               disabled={!url.trim() || isIngesting}
             >
-              {isIngesting ? "识别中..." : selectedGame ? `分析 ${selectedGame.emoji}` : "分析"}
+              {isIngesting ? "识别中..." : "分析"}
             </button>
           </div>
           {urlError && <p style={s.errorText}>{urlError}</p>}
@@ -307,7 +367,13 @@ export function ClipInputPanel() {
             <div style={s.resultPanel}>
               <div>
                 <strong style={s.resultTitle}>{ingestResult.message}</strong>
-                <p style={s.hint}>当前目标：{objective}。受限平台不会绕过登录或抓取保护内容，请上传源视频继续。</p>
+                <p style={s.hint}>
+                  当前目标：
+                  {OBJECTIVES.find((item) => item.value === objective)?.label}
+                  {" / "}
+                  {TARGET_PLATFORMS.find((item) => item.value === targetPlatform)?.label}
+                  。受限平台不会绕过登录或抓取保护内容，请上传源视频继续。
+                </p>
               </div>
               {!ingestResult.asset.needsUpload && (
                 <button style={s.secondaryBtn} onClick={() => continueWithAsset(ingestResult.asset.id)}>
@@ -409,11 +475,6 @@ const s: Record<string, React.CSSProperties> = {
     position: "relative",
     transition: "outline 0.15s, box-shadow 0.15s",
     fontFamily: "inherit"
-  },
-  gameEmoji: {
-    fontSize: 32,
-    marginBottom: 8,
-    display: "block"
   },
   gameName: {
     fontSize: 16,

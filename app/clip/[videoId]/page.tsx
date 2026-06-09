@@ -47,5 +47,16 @@ export default async function ClipEditorPage({ params, searchParams }: Props) {
 
   const keywords = typeof sp.keywords === "string" ? sp.keywords : undefined;
   const game = typeof sp.game === "string" ? sp.game : undefined;
-  return <VideoEditor videoId={videoId} initialKeywords={keywords} initialGame={game} />;
+  const contentType = typeof sp.contentType === "string" ? sp.contentType : game;
+  const objective = typeof sp.objective === "string" ? sp.objective : undefined;
+  const targetPlatform = typeof sp.targetPlatform === "string" ? sp.targetPlatform : undefined;
+  return (
+    <VideoEditor
+      videoId={videoId}
+      initialKeywords={keywords}
+      initialGame={contentType}
+      initialObjective={objective}
+      initialTargetPlatform={targetPlatform}
+    />
+  );
 }
