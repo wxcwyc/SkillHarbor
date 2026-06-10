@@ -202,7 +202,7 @@ export function ClipInputPanel() {
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? "上传失败");
       setUploadState("done");
-      router.push(buildClipUrl(body.videoId));
+      router.push(buildClipUrl(body.assetId ?? body.videoId));
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : "上传失败");
       setUploadState("error");

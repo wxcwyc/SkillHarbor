@@ -30,6 +30,31 @@ describe("VideoEditor", () => {
           { status: 200, headers: { "content-type": "application/json" } }
         );
       }
+      if (url === "/api/video/clip-assets?assetId=video_asset_123") {
+        return new Response(
+          JSON.stringify({
+            clipAssets: [
+              {
+                id: "clip_asset_old",
+                title: "历史沉淀片段",
+                role: "hook",
+                startMs: 1000,
+                endMs: 5000,
+                reason: "历史高转化片段"
+              }
+            ]
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      if (url === "/api/video/plans?assetId=video_asset_123") {
+        return new Response(
+          JSON.stringify({
+            plans: [{ id: "edit_plan_old", clips: [] }]
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
       if (url === "/api/video/analyze") {
         return new Response(
           JSON.stringify({
@@ -49,6 +74,7 @@ describe("VideoEditor", () => {
         return new Response(
           JSON.stringify({
             plan: {
+              id: "edit_plan_1",
               clips: [
                 {
                   id: "clip_1",
@@ -58,8 +84,24 @@ describe("VideoEditor", () => {
                   enabled: true
                 }
               ]
-            }
+            },
+            clipAssets: [
+              {
+                id: "clip_asset_1",
+                title: "通用视频片段 1",
+                role: "hook",
+                startMs: 0,
+                endMs: 12000,
+                reason: "适合开头"
+              }
+            ]
           }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      if (url === "/api/video/render") {
+        return new Response(
+          JSON.stringify({ outputPath: "/tmp/output.mp4" }),
           { status: 200, headers: { "content-type": "application/json" } }
         );
       }
@@ -77,6 +119,7 @@ describe("VideoEditor", () => {
       "src",
       "https://cdn.example.com/demo.mp4"
     );
+    expect(await screen.findByText("素材 1")).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole("button", { name: "生成剪辑方案" })[0]!);
 
@@ -105,5 +148,18 @@ describe("VideoEditor", () => {
     await waitFor(() => {
       expect(screen.getAllByText("通用视频片段 1").length).toBeGreaterThan(0);
     });
+    expect(screen.getByText("已沉淀素材")).toBeInTheDocument();
+    expect(screen.getAllByText("通用视频片段 1").length).toBeGreaterThan(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "导出" }));
+    expect(screen.getByText("历史方案")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "渲染 MP4" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/video/render",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+    expect(await screen.findByText(/已输出/)).toBeInTheDocument();
   });
 });

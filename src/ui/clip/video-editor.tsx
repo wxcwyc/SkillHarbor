@@ -46,12 +46,25 @@ type VideoAssetPayload = {
   id: string;
   source?: string;
   originalUrl?: string;
+  storagePath?: string;
   platformMetadata?: Record<string, unknown>;
 };
 type ClipAssetPayload = {
   id: string;
   title: string;
   role: string;
+  startMs?: number;
+  endMs?: number;
+  reason?: string;
+  hookScore?: number;
+  proofScore?: number;
+  payoffScore?: number;
+  conversionScore?: number;
+};
+type StoredPlanPayload = {
+  id: string;
+  clips?: Array<{ id?: string; title?: string; startMs: number; endMs: number }>;
+  createdAt?: string;
 };
 
 type Props = {
@@ -100,6 +113,8 @@ export function VideoEditor({
   const [targetPlatform] = useState(initialTargetPlatform ?? "douyin");
   const [assetPreviewUrl, setAssetPreviewUrl] = useState<string | null>(null);
   const [storedClipAssets, setStoredClipAssets] = useState<ClipAssetPayload[]>([]);
+  const [storedPlans, setStoredPlans] = useState<StoredPlanPayload[]>([]);
+  const [latestPlan, setLatestPlan] = useState<StoredPlanPayload | null>(null);
 
   // highlights generation
   const [generating, setGenerating] = useState(false);
@@ -117,6 +132,8 @@ export function VideoEditor({
 
   // export / save
   const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [renderState, setRenderState] = useState<SaveState>("idle");
+  const [renderMessage, setRenderMessage] = useState<string | null>(null);
   const [aspectRatio, setAspectRatio] = useState<"16:9" | "9:16" | "1:1">("16:9");
   const [exportTarget, setExportTarget] = useState<"local" | "youtube" | "tiktok">("local");
 
@@ -196,6 +213,8 @@ export function VideoEditor({
     if (sourceMode !== "video-asset") {
       setAssetPreviewUrl(null);
       setStoredClipAssets([]);
+      setStoredPlans([]);
+      setLatestPlan(null);
       return;
     }
 
@@ -210,6 +229,8 @@ export function VideoEditor({
         const playbackUrl =
           typeof payload.asset?.platformMetadata?.playbackUrl === "string"
             ? payload.asset.platformMetadata.playbackUrl
+            : typeof payload.asset?.platformMetadata?.localVideoId === "string"
+              ? `/api/video/local-media?videoId=${encodeURIComponent(payload.asset.platformMetadata.localVideoId)}`
             : payload.asset?.source === "direct"
               ? payload.asset.originalUrl
               : null;
@@ -221,6 +242,15 @@ export function VideoEditor({
           const clipsPayload = (await clipsResponse.json()) as { clipAssets?: ClipAssetPayload[] };
           if (!cancelled) {
             setStoredClipAssets(clipsPayload.clipAssets ?? []);
+          }
+        }
+        const plansResponse = await fetch(`/api/video/plans?assetId=${encodeURIComponent(videoId)}`);
+        if (plansResponse.ok) {
+          const plansPayload = (await plansResponse.json()) as { plans?: StoredPlanPayload[] };
+          if (!cancelled) {
+            const plans = plansPayload.plans ?? [];
+            setStoredPlans(plans);
+            setLatestPlan(plans[0] ?? null);
           }
         }
       } catch {
@@ -298,15 +328,9 @@ export function VideoEditor({
       })
     });
     const planned = await planRes.json() as {
-      plan?: {
-        clips?: Array<{
-          id?: string;
-          title?: string;
-          startMs: number;
-          endMs: number;
-        }>;
-      };
+      plan?: StoredPlanPayload;
       clipAssets?: ClipAssetPayload[];
+      job?: { id: string };
       error?: string;
     };
     if (!planRes.ok || !planned.plan) {
@@ -316,6 +340,8 @@ export function VideoEditor({
     if (Array.isArray(planned.plan.clips)) {
       setClips(applyPalette(planned.plan.clips));
     }
+    setLatestPlan(planned.plan);
+    setStoredPlans((current) => [planned.plan!, ...current.filter((plan) => plan.id !== planned.plan!.id)]);
     setStoredClipAssets(planned.clipAssets ?? []);
   }, [objective, targetPlatform, videoId]);
 
@@ -367,35 +393,41 @@ export function VideoEditor({
     setBgmTrack({ url: bgmUrl.trim(), startMs: 0, endMs: durationMs });
   }, [bgmUrl, durationMs]);
 
+  function buildCompositionPayload() {
+    const enabled = clips.filter((c) => c.enabled);
+    return {
+      id: `${videoId}-${Date.now()}`,
+      videoId,
+      profileId: "",
+      timelineId: "",
+      clips: enabled.map((c) => ({
+        sourceVideoId: videoId,
+        startMs: c.startMs,
+        endMs: c.endMs,
+        title: c.title
+      })),
+      audioTracks: bgmTrack
+        ? [{ kind: "bgm" as const, url: bgmTrack.url, volumeDb: -6 }]
+        : [],
+      renderTarget: aspectRatio === "9:16"
+        ? { format: "mp4" as const, width: 1080, height: 1920, fps: 30 }
+        : { format: "mp4" as const, width: 1920, height: 1080, fps: 30 },
+      aspectRatio,
+      exportTarget,
+      createdAt: new Date().toISOString()
+    };
+  }
+
   const handleSave = useCallback(async () => {
     const enabled = clips.filter((c) => c.enabled);
     if (!enabled.length) return;
     setSaveState("saving");
     try {
+      const plan = buildCompositionPayload();
       const res = await fetch("/api/youtube/highlights/compose", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: `${videoId}-${Date.now()}`,
-          videoId,
-          profileId: "",
-          timelineId: "",
-          clips: enabled.map((c) => ({
-            sourceVideoId: videoId,
-            startMs: c.startMs,
-            endMs: c.endMs,
-            title: c.title
-          })),
-          audioTracks: bgmTrack
-            ? [{ kind: "bgm", url: bgmTrack.url, volumeDb: -6 }]
-            : [],
-          renderTarget: aspectRatio === "9:16"
-            ? { format: "mp4", width: 1080, height: 1920, fps: 30 }
-            : { format: "mp4", width: 1920, height: 1080, fps: 30 },
-          aspectRatio,
-          exportTarget,
-          createdAt: new Date().toISOString()
-        })
+        body: JSON.stringify(plan)
       });
       if (!res.ok) throw new Error();
       setSaveState("saved");
@@ -403,6 +435,29 @@ export function VideoEditor({
     } catch {
       setSaveState("error");
       setTimeout(() => setSaveState("idle"), 3000);
+    }
+  }, [videoId, clips, bgmTrack, aspectRatio, exportTarget]);
+
+  const handleRender = useCallback(async () => {
+    const enabled = clips.filter((c) => c.enabled);
+    if (!enabled.length) return;
+    setRenderState("saving");
+    setRenderMessage(null);
+    try {
+      const res = await fetch("/api/video/render", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plan: buildCompositionPayload() })
+      });
+      const body = await res.json() as { outputPath?: string; error?: string };
+      if (!res.ok) throw new Error(body.error ?? "渲染失败");
+      setRenderState("saved");
+      setRenderMessage(body.outputPath ? `已输出：${body.outputPath}` : "MP4 渲染完成");
+      setTimeout(() => setRenderState("idle"), 3000);
+    } catch (error) {
+      setRenderState("error");
+      setRenderMessage(error instanceof Error ? error.message : "渲染失败");
+      setTimeout(() => setRenderState("idle"), 3000);
     }
   }, [videoId, clips, bgmTrack, aspectRatio, exportTarget]);
 
@@ -534,30 +589,44 @@ export function VideoEditor({
                     </button>
                   </div>
                 ) : (
-                  clips.map((clip) => (
-                    <div
-                      key={clip.id}
-                      style={{
-                        ...s.clipRow,
-                        opacity: clip.enabled ? 1 : 0.4,
-                        background: clip.id === selectedClipId ? "rgba(191,90,54,0.1)" : "transparent"
-                      }}
-                      onClick={() => handleSelectClip(clip)}
-                    >
-                      <div style={{ ...s.clipColorBar, background: clip.color }} />
-                      <div style={s.clipMeta}>
-                        <span style={s.clipTitle}>{clip.title}</span>
-                        <span style={s.clipTime}>{fmtMs(clip.startMs)} – {fmtMs(clip.endMs)}</span>
-                      </div>
-                      <button
-                        style={s.toggleBtn}
-                        onClick={(e) => { e.stopPropagation(); toggleClip(clip.id); }}
-                        title={clip.enabled ? "禁用" : "启用"}
+                  <>
+                    {clips.map((clip) => (
+                      <div
+                        key={clip.id}
+                        style={{
+                          ...s.clipRow,
+                          opacity: clip.enabled ? 1 : 0.4,
+                          background: clip.id === selectedClipId ? "rgba(191,90,54,0.1)" : "transparent"
+                        }}
+                        onClick={() => handleSelectClip(clip)}
                       >
-                        {clip.enabled ? "✓" : "○"}
-                      </button>
-                    </div>
-                  ))
+                        <div style={{ ...s.clipColorBar, background: clip.color }} />
+                        <div style={s.clipMeta}>
+                          <span style={s.clipTitle}>{clip.title}</span>
+                          <span style={s.clipTime}>{fmtMs(clip.startMs)} – {fmtMs(clip.endMs)}</span>
+                        </div>
+                        <button
+                          style={s.toggleBtn}
+                          onClick={(e) => { e.stopPropagation(); toggleClip(clip.id); }}
+                          title={clip.enabled ? "禁用" : "启用"}
+                        >
+                          {clip.enabled ? "✓" : "○"}
+                        </button>
+                      </div>
+                    ))}
+                    {isGenericAsset && storedClipAssets.length > 0 && (
+                      <section style={s.assetMemoryPanel} aria-label="已沉淀素材">
+                        <label style={s.label}>已沉淀素材</label>
+                        {storedClipAssets.slice(0, 4).map((asset) => (
+                          <div key={asset.id} style={s.assetMemoryCard}>
+                            <strong>{asset.title}</strong>
+                            <span>{asset.role} · {fmtMs(asset.startMs ?? 0)} – {fmtMs(asset.endMs ?? 0)}</span>
+                            {asset.reason ? <p>{asset.reason}</p> : null}
+                          </div>
+                        ))}
+                      </section>
+                    )}
+                  </>
                 )}
               </div>
             )}
@@ -741,7 +810,27 @@ export function VideoEditor({
                 >
                   {saveState === "saving" ? "保存中…" : saveState === "saved" ? "✓ 已保存" : saveState === "error" ? "保存失败，重试" : "保存合成方案"}
                 </button>
-                <p style={s.hintText}>当前导出能力为保存可渲染的合成方案；MP4 渲染接口接入后会在这里生成成片。</p>
+                <button
+                  style={{
+                    ...s.secondaryBtn,
+                    marginTop: 8,
+                    opacity: enabledClips.length && renderState === "idle" ? 1 : 0.5,
+                    cursor: enabledClips.length && renderState === "idle" ? "pointer" : "not-allowed"
+                  }}
+                  onClick={handleRender}
+                  disabled={!enabledClips.length || renderState === "saving"}
+                >
+                  {renderState === "saving" ? "渲染中…" : renderState === "saved" ? "✓ 已渲染" : renderState === "error" ? "渲染失败，重试" : "渲染 MP4"}
+                </button>
+                {renderMessage ? <p style={renderState === "error" ? s.errorText : s.hintText}>{renderMessage}</p> : null}
+                {isGenericAsset && (
+                  <div style={s.exportMemory}>
+                    <span>历史方案</span>
+                    <b>{storedPlans.length}</b>
+                    <small>{latestPlan?.id ?? "暂无已保存计划"}</small>
+                  </div>
+                )}
+                <p style={s.hintText}>本地可解析源可直接渲染 MP4；远程平台链接需要先上传源视频。</p>
               </div>
             )}
           </div>
@@ -933,7 +1022,10 @@ const s: Record<string, React.CSSProperties> = {
   tabBtn: {
     flex: 1,
     height: 38,
-    border: "none",
+    borderTop: "none",
+    borderRight: "none",
+    borderBottom: "2px solid transparent",
+    borderLeft: "none",
     background: "none",
     color: "rgba(255,255,255,0.4)",
     fontSize: 12,
@@ -1014,6 +1106,41 @@ const s: Record<string, React.CSSProperties> = {
     fontSize: 12,
     color: "rgba(255,255,255,0.28)",
     textAlign: "center"
+  },
+  assetMemoryPanel: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 8,
+    padding: 12,
+    borderTop: "1px solid rgba(255,255,255,0.08)"
+  },
+  assetMemoryCard: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 3,
+    padding: 9,
+    borderRadius: 6,
+    background: "rgba(255,255,255,0.045)",
+    border: "1px solid rgba(255,255,255,0.08)",
+    fontSize: 12,
+    color: "rgba(255,255,255,0.56)"
+  },
+  exportMemory: {
+    display: "grid",
+    gridTemplateColumns: "1fr auto",
+    gap: "3px 8px",
+    padding: 10,
+    borderRadius: 6,
+    background: "rgba(77,168,128,0.09)",
+    border: "1px solid rgba(77,168,128,0.22)",
+    fontSize: 12,
+    color: "rgba(255,255,255,0.58)"
+  },
+  errorText: {
+    margin: 0,
+    fontSize: 12,
+    lineHeight: 1.5,
+    color: "#ff9a8a"
   },
   tabSection: {
     display: "flex",

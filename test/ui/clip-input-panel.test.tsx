@@ -29,10 +29,10 @@ describe("ClipInputPanel", () => {
     expect(screen.getAllByText(/抖音/).length).toBeGreaterThan(0);
   });
 
-  test("local upload redirects to the clip editor for the local video id", async () => {
+  test("local upload redirects to the video asset editor when an asset id is returned", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ videoId: "local:abc123" })
+      json: async () => ({ videoId: "local:abc123", assetId: "video_asset_local1" })
     }) as typeof fetch;
 
     render(<ClipInputPanel />);
@@ -47,7 +47,7 @@ describe("ClipInputPanel", () => {
     });
 
     await waitFor(() => {
-      expect(mockPush.mock.calls[0]?.[0]).toContain("/clip/local%3Aabc123");
+      expect(mockPush.mock.calls[0]?.[0]).toContain("/clip/video_asset_local1");
       expect(mockPush.mock.calls[0]?.[0]).toContain("objective=growth");
       expect(mockPush.mock.calls[0]?.[0]).toContain("targetPlatform=douyin");
     });
