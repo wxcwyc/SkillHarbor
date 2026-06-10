@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { buildVideoEditPlan } from "../../src/video/edit-plan";
+import { buildVideoEditPlan, buildVideoEditPlanWithRefinement } from "../../src/video/edit-plan";
 import type { VideoAnalysisBundle } from "../../src/video/types";
 
 function makeBundle(
@@ -42,5 +42,71 @@ describe("buildVideoEditPlan", () => {
     });
 
     expect(plan.riskNotes.join(" ")).toContain("功效");
+  });
+
+  test("uses analysis signals instead of uniform segments when signals are available", () => {
+    const bundle = makeBundle("game");
+    bundle.signals = [
+      {
+        kind: "audioPeak",
+        startMs: 20_000,
+        endMs: 24_000,
+        score: 0.95,
+        labels: ["clutch"],
+        evidence: { amplitude: 0.95 },
+      },
+      {
+        kind: "sceneChange",
+        startMs: 21_000,
+        endMs: 23_000,
+        score: 0.8,
+        evidence: { timestampMs: 21_000 },
+      },
+    ];
+
+    const plan = buildVideoEditPlan(bundle, {
+      objective: "growth",
+      targetPlatform: "douyin",
+    });
+
+    expect(plan.clips[0]).toMatchObject({
+      startMs: 16_500,
+      endMs: 29_000,
+      role: "hook",
+    });
+    expect(plan.clips[0]?.reason).toContain("audioPeak");
+  });
+
+  test("can refine signal-driven candidates with an LLM reranker", async () => {
+    const bundle = makeBundle("game");
+    bundle.signals = [
+      {
+        kind: "audioPeak",
+        startMs: 20_000,
+        endMs: 24_000,
+        score: 0.95,
+        labels: ["clutch"],
+        evidence: { amplitude: 0.95 },
+      },
+    ];
+
+    const plan = await buildVideoEditPlanWithRefinement(
+      bundle,
+      {
+        objective: "growth",
+        targetPlatform: "douyin",
+      },
+      {
+        requestStructuredJson: async <T>() => ({
+          ok: true,
+          data: {
+            candidates: [{ id: "candidate-0", title: "开局反杀钩子", score: 0.99 }],
+          } as T,
+        }),
+      }
+    );
+
+    expect(plan.clips[0]?.title).toBe("开局反杀钩子");
+    expect(plan.clips[0]?.reason).toContain("LLM");
   });
 });

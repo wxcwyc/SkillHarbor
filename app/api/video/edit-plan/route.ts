@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
-import { buildVideoEditPlan } from "../../../../src/video/edit-plan";
+import { requestProviderStructuredJson } from "../../../../src/llm/provider";
+import { buildVideoEditPlanWithRefinement } from "../../../../src/video/edit-plan";
 import { createClipAssetsFromPlan } from "../../../../src/video/clip-asset-store";
 import {
   createVideoOpsJob,
@@ -25,11 +26,24 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Missing bundle, objective, or targetPlatform" }, { status: 400 });
   }
 
-  const plan = buildVideoEditPlan(body.bundle, {
-    objective: body.objective,
-    targetPlatform: body.targetPlatform,
-    keywords: body.keywords,
-  });
+  const plan = await buildVideoEditPlanWithRefinement(
+    body.bundle,
+    {
+      objective: body.objective,
+      targetPlatform: body.targetPlatform,
+      keywords: body.keywords,
+    },
+    {
+      requestStructuredJson: async <T>(input: unknown, systemPrompt: string, usageSource: string) => {
+        const result = await requestProviderStructuredJson<T>(input, {
+          systemPrompt,
+          usageSource,
+          enableApiKeyFallback: true,
+        });
+        return { ok: result.ok, data: result.data, error: result.error };
+      },
+    }
+  );
   const existingJob =
     (body.jobId ? getVideoOpsJob(body.jobId) : null) ??
     findLatestVideoOpsJobForAsset(body.bundle.assetId) ??
