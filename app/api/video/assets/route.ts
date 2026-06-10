@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { getVideoAsset } from "../../../../src/video/asset-store";
+import { getVideoAsset, listVideoAssets } from "../../../../src/video/asset-store";
 
 export const runtime = "nodejs";
 
@@ -9,7 +9,7 @@ export async function GET(request: Request) {
   const assetId = searchParams.get("assetId")?.trim();
 
   if (!assetId) {
-    return NextResponse.json({ error: "Missing assetId" }, { status: 400 });
+    return NextResponse.json({ assets: listVideoAssets() });
   }
 
   const asset = getVideoAsset(assetId);

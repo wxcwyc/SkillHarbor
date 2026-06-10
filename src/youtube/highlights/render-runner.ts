@@ -1,0 +1,51 @@
+import { execFile as nodeExecFile } from "node:child_process";
+import { mkdir as nodeMkdir, writeFile as nodeWriteFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { promisify } from "node:util";
+import type { FfmpegRenderPlan } from "./render-ffmpeg";
+
+type ExecFile = (file: string, args: string[]) => Promise<{ stdout: string; stderr: string }>;
+
+type ExecuteFfmpegRenderPlanDeps = {
+  execFile?: ExecFile;
+  mkdir?: typeof nodeMkdir;
+  writeFile?: typeof nodeWriteFile;
+};
+
+export type ExecuteFfmpegRenderPlanResult =
+  | { status: "rendered"; outputPath: string }
+  | { status: "unavailable"; reason: string };
+
+const execFileAsync = promisify(nodeExecFile) as unknown as ExecFile;
+
+function concatListContent(clipPaths: string[]) {
+  return clipPaths
+    .map((path) => `file '${path.replaceAll("'", "'\\''")}'`)
+    .join("\n");
+}
+
+export async function executeFfmpegRenderPlan(
+  plan: FfmpegRenderPlan,
+  deps: ExecuteFfmpegRenderPlanDeps = {}
+): Promise<ExecuteFfmpegRenderPlanResult> {
+  if (!plan.available) {
+    return { status: "unavailable", reason: plan.reason };
+  }
+
+  const mkdir = deps.mkdir ?? nodeMkdir;
+  const writeFile = deps.writeFile ?? nodeWriteFile;
+  const execFile = deps.execFile ?? execFileAsync;
+
+  await mkdir(dirname(plan.concatListPath), { recursive: true });
+  await writeFile(plan.concatListPath, concatListContent(plan.clipPaths), "utf8");
+
+  for (const command of plan.commands) {
+    await execFile(command.file, command.args);
+  }
+
+  return { status: "rendered", outputPath: plan.outputPath };
+}
+
+export function __resetRenderRunnerWritesForTests() {
+  // Intentionally empty. Tests inject write dependencies, this hook keeps test setup symmetric.
+}

@@ -1,0 +1,47 @@
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+import {
+  __resetRenderRunnerWritesForTests,
+  executeFfmpegRenderPlan,
+} from "../../../src/youtube/highlights/render-runner";
+import type { FfmpegRenderPlan } from "../../../src/youtube/highlights/render-ffmpeg";
+
+beforeEach(() => __resetRenderRunnerWritesForTests());
+
+describe("executeFfmpegRenderPlan", () => {
+  test("writes concat list and executes ffmpeg commands in order", async () => {
+    const execFile = vi.fn().mockResolvedValue({ stdout: "", stderr: "" });
+    const plan: FfmpegRenderPlan = {
+      available: true,
+      concatListPath: "/tmp/render/concat.txt",
+      clipPaths: ["/tmp/render/clip-0001.mp4", "/tmp/render/clip-0002.mp4"],
+      outputPath: "/tmp/render/out.mp4",
+      commands: [
+        { file: "ffmpeg", args: ["-i", "a.mp4"] },
+        { file: "ffmpeg", args: ["-i", "concat.txt"] },
+      ],
+    };
+
+    const result = await executeFfmpegRenderPlan(plan, {
+      execFile,
+      mkdir: vi.fn().mockResolvedValue(undefined),
+      writeFile: vi.fn().mockResolvedValue(undefined),
+    });
+
+    expect(result).toEqual({ status: "rendered", outputPath: "/tmp/render/out.mp4" });
+    expect(execFile).toHaveBeenNthCalledWith(1, "ffmpeg", ["-i", "a.mp4"]);
+    expect(execFile).toHaveBeenNthCalledWith(2, "ffmpeg", ["-i", "concat.txt"]);
+  });
+
+  test("returns unavailable without executing when render plan is unavailable", async () => {
+    const execFile = vi.fn();
+
+    const result = await executeFfmpegRenderPlan(
+      { available: false, reason: "Missing source path" },
+      { execFile }
+    );
+
+    expect(result).toEqual({ status: "unavailable", reason: "Missing source path" });
+    expect(execFile).not.toHaveBeenCalled();
+  });
+});

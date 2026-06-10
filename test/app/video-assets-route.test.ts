@@ -41,4 +41,21 @@ describe("video assets api route", () => {
 
     expect(response.status).toBe(404);
   });
+
+  test("lists persisted video assets when no asset id is provided", async () => {
+    createVideoAsset({
+      source: "youtube",
+      inputType: "url",
+      ingestStatus: "ready",
+      needsUpload: false,
+      originalUrl: "https://youtu.be/demo",
+    });
+    const { GET } = await import("../../app/api/video/assets/route");
+
+    const response = await GET(new Request("http://localhost/api/video/assets"));
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(payload.assets[0]).toMatchObject({ source: "youtube" });
+  });
 });

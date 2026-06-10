@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import {
+  __clearVideoAssetMemoryForTests,
   __resetVideoAssetStoreForTests,
   createVideoAsset,
   getVideoAsset,
@@ -68,5 +69,22 @@ describe("video asset store", () => {
       stored.needsUpload = true;
     }
     expect(getVideoAsset(asset.id)?.needsUpload).toBe(false);
+  });
+
+  test("reloads persisted assets after in-memory state is cleared", () => {
+    const asset = createVideoAsset({
+      source: "direct",
+      inputType: "url",
+      originalUrl: "https://cdn.example.com/demo.mp4",
+      ingestStatus: "ready",
+      needsUpload: false,
+    });
+
+    __clearVideoAssetMemoryForTests();
+
+    expect(getVideoAsset(asset.id)).toMatchObject({
+      id: asset.id,
+      originalUrl: "https://cdn.example.com/demo.mp4",
+    });
   });
 });

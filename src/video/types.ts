@@ -125,3 +125,52 @@ export type VideoEditPlan = {
   platformVariants: VideoPlatformVariant[];
   createdAt: string;
 };
+
+export type VideoOpsJobStatus =
+  | "pending"
+  | "analyzing"
+  | "analyzed"
+  | "planned"
+  | "rendering"
+  | "rendered"
+  | "failed";
+
+export type VideoOpsJob = {
+  id: string;
+  sourceAssetIds: string[];
+  objective: VideoObjective;
+  targetPlatform: VideoSource;
+  contentType: VideoContentType;
+  status: VideoOpsJobStatus;
+  analysisBundleIds: string[];
+  clipAssetIds: string[];
+  planIds: string[];
+  renderResultIds: string[];
+  createdAt: string;
+  updatedAt: string;
+  lastError?: string;
+};
+
+export type ClipAsset = {
+  id: string;
+  sourceAssetId: string;
+  generatedFromJobId?: string;
+  sourcePlanId?: string;
+  startMs: number;
+  endMs: number;
+  title: string;
+  role: VideoEditClipRole;
+  contentType: VideoContentType;
+  objective: VideoObjective;
+  targetPlatform: VideoSource;
+  reason: string;
+  evidence: string[];
+  hookScore: number;
+  proofScore: number;
+  payoffScore: number;
+  conversionScore: number;
+  riskScore: number;
+  usedInPlanIds: string[];
+  createdAt: string;
+  updatedAt: string;
+};

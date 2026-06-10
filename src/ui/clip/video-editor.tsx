@@ -48,6 +48,11 @@ type VideoAssetPayload = {
   originalUrl?: string;
   platformMetadata?: Record<string, unknown>;
 };
+type ClipAssetPayload = {
+  id: string;
+  title: string;
+  role: string;
+};
 
 type Props = {
   videoId: string;
@@ -94,6 +99,7 @@ export function VideoEditor({
   const [objective] = useState(initialObjective ?? "growth");
   const [targetPlatform] = useState(initialTargetPlatform ?? "douyin");
   const [assetPreviewUrl, setAssetPreviewUrl] = useState<string | null>(null);
+  const [storedClipAssets, setStoredClipAssets] = useState<ClipAssetPayload[]>([]);
 
   // highlights generation
   const [generating, setGenerating] = useState(false);
@@ -189,6 +195,7 @@ export function VideoEditor({
   useEffect(() => {
     if (sourceMode !== "video-asset") {
       setAssetPreviewUrl(null);
+      setStoredClipAssets([]);
       return;
     }
 
@@ -208,6 +215,13 @@ export function VideoEditor({
               : null;
         if (!cancelled && playbackUrl) {
           setAssetPreviewUrl(playbackUrl);
+        }
+        const clipsResponse = await fetch(`/api/video/clip-assets?assetId=${encodeURIComponent(videoId)}`);
+        if (clipsResponse.ok) {
+          const clipsPayload = (await clipsResponse.json()) as { clipAssets?: ClipAssetPayload[] };
+          if (!cancelled) {
+            setStoredClipAssets(clipsPayload.clipAssets ?? []);
+          }
         }
       } catch {
         if (!cancelled) {
@@ -292,6 +306,7 @@ export function VideoEditor({
           endMs: number;
         }>;
       };
+      clipAssets?: ClipAssetPayload[];
       error?: string;
     };
     if (!planRes.ok || !planned.plan) {
@@ -301,6 +316,7 @@ export function VideoEditor({
     if (Array.isArray(planned.plan.clips)) {
       setClips(applyPalette(planned.plan.clips));
     }
+    setStoredClipAssets(planned.clipAssets ?? []);
   }, [objective, targetPlatform, videoId]);
 
   const handleGenerateHighlights = useCallback(async (opts?: { force?: boolean; keywords?: string }) => {
@@ -462,6 +478,7 @@ export function VideoEditor({
                   {step}
                 </span>
               ))}
+              <span style={s.opsAssetCount}>素材 {storedClipAssets.length}</span>
             </div>
           )}
           {isYoutubeSource ? (
@@ -819,6 +836,14 @@ const s: Record<string, React.CSSProperties> = {
     color: "#f0ebe6",
     borderColor: "rgba(191,90,54,0.5)",
     background: "rgba(191,90,54,0.14)"
+  },
+  opsAssetCount: {
+    fontSize: 12,
+    color: "#f0ebe6",
+    border: "1px solid rgba(77,168,128,0.5)",
+    borderRadius: 999,
+    padding: "5px 10px",
+    background: "rgba(77,168,128,0.14)"
   },
   workspace: {
     flex: 1,

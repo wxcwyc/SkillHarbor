@@ -1,6 +1,14 @@
 import type { VideoAsset } from "./types";
+import {
+  readJsonRecordFile,
+  removeJsonRecordFile,
+  videoOpsStorePath,
+  writeJsonRecordFile,
+} from "./persistence";
 
 const assets = new Map<string, VideoAsset>();
+const STORE_PATH = videoOpsStorePath("assets.json");
+let loaded = false;
 
 function cloneAsset(asset: VideoAsset) {
   return { ...asset };
@@ -20,7 +28,21 @@ function makeId() {
   return `video_asset_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function ensureLoaded() {
+  if (loaded) return;
+  loaded = true;
+  const records = readJsonRecordFile<VideoAsset>(STORE_PATH);
+  for (const asset of Object.values(records)) {
+    assets.set(asset.id, asset);
+  }
+}
+
+function persist() {
+  writeJsonRecordFile(STORE_PATH, Object.fromEntries(assets.entries()));
+}
+
 export function createVideoAsset(input: Omit<VideoAsset, "id" | "createdAt" | "updatedAt">) {
+  ensureLoaded();
   const timestamp = nowIso();
   const asset: VideoAsset = {
     id: makeId(),
@@ -29,18 +51,28 @@ export function createVideoAsset(input: Omit<VideoAsset, "id" | "createdAt" | "u
     updatedAt: timestamp,
   };
   assets.set(asset.id, asset);
+  persist();
   return cloneAsset(asset);
 }
 
 export function getVideoAsset(id: string) {
+  ensureLoaded();
   const asset = assets.get(id);
   return asset ? cloneAsset(asset) : null;
+}
+
+export function listVideoAssets() {
+  ensureLoaded();
+  return [...assets.values()]
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .map(cloneAsset);
 }
 
 export function updateVideoAsset(
   id: string,
   update: Partial<Omit<VideoAsset, "id" | "createdAt">>
 ) {
+  ensureLoaded();
   const existing = assets.get(id);
   if (!existing) return null;
 
@@ -52,9 +84,17 @@ export function updateVideoAsset(
     updatedAt: nextUpdatedAt(existing.updatedAt),
   };
   assets.set(id, updated);
+  persist();
   return cloneAsset(updated);
+}
+
+export function __clearVideoAssetMemoryForTests() {
+  assets.clear();
+  loaded = false;
 }
 
 export function __resetVideoAssetStoreForTests() {
   assets.clear();
+  loaded = true;
+  removeJsonRecordFile(STORE_PATH);
 }

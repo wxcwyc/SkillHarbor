@@ -2,6 +2,7 @@ import { writeFile, mkdir } from "fs/promises";
 import { extname, join, parse } from "path";
 import { NextResponse } from "next/server";
 
+import { createVideoAsset } from "../../../../src/video/asset-store";
 import { ingestLocalVideo, LOCAL_VIDEO_UPLOAD_DIR } from "../../../../src/youtube/local-ingest";
 import type { IngestLocalVideoFn } from "../../../../src/youtube/local-ingest";
 import { analyzeLocalVideoMedia } from "../../../../src/youtube/local-media-analysis";
@@ -51,7 +52,23 @@ export async function handleUpload(
       storagePath,
       durationMs: media.metadata?.durationMs
     });
-    return NextResponse.json({ videoId: result.videoId });
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: filename.replace(/\.[^.]+$/, ""),
+      durationMs: media.metadata?.durationMs,
+      storagePath,
+      platformVideoId: result.videoId,
+      platformMetadata: {
+        localVideoId: result.videoId,
+        mimeType,
+        sizeBytes,
+        unavailableSignals: media.unavailable
+      }
+    });
+    return NextResponse.json({ videoId: result.videoId, assetId: asset.id, asset });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Upload failed" },
