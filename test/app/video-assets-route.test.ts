@@ -58,4 +58,36 @@ describe("video assets api route", () => {
     expect(response.status).toBe(200);
     expect(payload.assets[0]).toMatchObject({ source: "youtube" });
   });
+
+  test("filters listed assets by domain key", async () => {
+    createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Valorant round",
+      contentType: "game",
+      domainKey: "game:valorant",
+      domainLabel: "Valorant",
+      reuseScope: "domain",
+    });
+    createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Genshin boss",
+      contentType: "game",
+      domainKey: "game:genshin",
+      domainLabel: "原神",
+      reuseScope: "domain",
+    });
+    const { GET } = await import("../../app/api/video/assets/route");
+
+    const response = await GET(new Request("http://localhost/api/video/assets?domainKey=game%3Avalorant"));
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(payload.assets.map((asset: { title?: string }) => asset.title)).toEqual(["Valorant round"]);
+  });
 });

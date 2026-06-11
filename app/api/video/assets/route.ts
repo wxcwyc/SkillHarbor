@@ -7,9 +7,11 @@ export const runtime = "nodejs";
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const assetId = searchParams.get("assetId")?.trim();
+  const domainKey = searchParams.get("domainKey")?.trim();
+  const contentType = searchParams.get("contentType")?.trim();
 
   if (!assetId) {
-    return NextResponse.json({ assets: listVideoAssets() });
+    return NextResponse.json({ assets: listVideoAssets({ domainKey, contentType }) });
   }
 
   const asset = getVideoAsset(assetId);

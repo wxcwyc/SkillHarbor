@@ -23,6 +23,7 @@ describe("ClipInputPanel", () => {
     render(<ClipInputPanel />);
 
     expect(screen.getByText("VideoOps 智能剪辑工作台")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "查看素材库" })).toHaveAttribute("href", "/clip/library");
     expect(screen.getByText("视频链接")).toBeInTheDocument();
     expect(screen.getAllByText(/YouTube/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/B站/).length).toBeGreaterThan(0);
@@ -30,12 +31,17 @@ describe("ClipInputPanel", () => {
   });
 
   test("local upload redirects to the video asset editor when an asset id is returned", async () => {
-    global.fetch = vi.fn().mockResolvedValue({
+    const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ videoId: "local:abc123", assetId: "video_asset_local1" })
-    }) as typeof fetch;
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
 
     render(<ClipInputPanel />);
+    fireEvent.click(screen.getByText("游戏"));
+    fireEvent.change(screen.getByLabelText("具体名称"), {
+      target: { value: "Valorant" }
+    });
 
     const input = document.querySelector<HTMLInputElement>('input[type="file"]');
     expect(input).not.toBeNull();
@@ -51,6 +57,10 @@ describe("ClipInputPanel", () => {
       expect(mockPush.mock.calls[0]?.[0]).toContain("objective=growth");
       expect(mockPush.mock.calls[0]?.[0]).toContain("targetPlatform=douyin");
     });
+    const form = fetchMock.mock.calls[0]?.[1]?.body as FormData;
+    expect(form.get("contentType")).toBe("game");
+    expect(form.get("domainLabel")).toBe("Valorant");
+    expect(form.get("reuseScope")).toBe("domain");
     expect(screen.queryByText("上传失败")).not.toBeInTheDocument();
   });
 
@@ -68,6 +78,10 @@ describe("ClipInputPanel", () => {
     }) as typeof fetch;
 
     render(<ClipInputPanel />);
+    fireEvent.click(screen.getByText("游戏"));
+    fireEvent.change(screen.getByLabelText("具体名称"), {
+      target: { value: "Valorant" }
+    });
 
     fireEvent.change(screen.getByPlaceholderText(/粘贴/), {
       target: { value: "https://v.douyin.com/abc123/" }
@@ -79,6 +93,13 @@ describe("ClipInputPanel", () => {
         "/api/video/ingest",
         expect.objectContaining({ method: "POST" })
       );
+    });
+    const body = JSON.parse(String((global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]?.[1]?.body));
+    expect(body).toMatchObject({
+      url: "https://v.douyin.com/abc123/",
+      contentType: "game",
+      domainLabel: "Valorant",
+      reuseScope: "domain"
     });
     expect(screen.getAllByText(/上传原视频/).length).toBeGreaterThan(0);
   });

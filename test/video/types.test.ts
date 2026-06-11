@@ -30,6 +30,11 @@ describe("video domain types", () => {
       inputType: "upload",
       ingestStatus: "ready",
       needsUpload: false,
+      contentType: "game",
+      domainKey: "game:valorant",
+      domainLabel: "Valorant",
+      reuseScope: "domain",
+      tags: ["fps", "clutch"],
       title: "demo",
       durationMs: 60_000,
       storagePath: "/tmp/demo.mp4",
@@ -81,5 +86,6 @@ describe("video domain types", () => {
 
     expect(bundle.assetId).toBe(asset.id);
     expect(plan.clips[0]?.role).toBe("hook");
+    expect(asset.domainKey).toBe("game:valorant");
   });
 });

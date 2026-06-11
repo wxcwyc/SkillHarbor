@@ -55,6 +55,11 @@ describe("lightweight VideoOps stores", () => {
       ingestStatus: "ready",
       needsUpload: false,
       title: "Product demo",
+      contentType: "seeding",
+      domainKey: "product:demo-serum",
+      domainLabel: "Demo Serum",
+      reuseScope: "domain",
+      tags: ["beauty", "proof"],
       durationMs: 60_000,
       storagePath: "/tmp/demo.mp4",
     });
@@ -80,7 +85,12 @@ describe("lightweight VideoOps stores", () => {
       sourcePlanId: plan.id,
       generatedFromJobId: job.id,
       role: "hook",
+      domainKey: "product:demo-serum",
+      domainLabel: "Demo Serum",
+      reuseScope: "domain",
     });
+    expect(listClipAssets({ domainKey: "product:demo-serum" }).length).toBe(clips.length);
+    expect(listClipAssets({ domainKey: "product:other" })).toEqual([]);
     expect(getVideoOpsJob(job.id)?.planIds).toContain(plan.id);
     expect(getVideoOpsJob(job.id)?.clipAssetIds.length).toBe(clips.length);
 

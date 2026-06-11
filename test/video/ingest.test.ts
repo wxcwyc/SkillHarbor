@@ -53,4 +53,22 @@ describe("ingestVideoUrl", () => {
     expect(asset.originalUrl).toBe("https://cdn.example.com/video.mp4");
     expect(asset.platformMetadata?.playbackUrl).toBe("https://cdn.example.com/video.mp4");
   });
+
+  test("stores archive metadata supplied during url ingest", async () => {
+    const asset = await ingestVideoUrl("https://cdn.example.com/video.mp4", {
+      contentType: "game",
+      domainKey: "game:valorant",
+      domainLabel: "Valorant",
+      reuseScope: "domain",
+      tags: ["团战", "douyin"],
+    });
+
+    expect(asset).toMatchObject({
+      contentType: "game",
+      domainKey: "game:valorant",
+      domainLabel: "Valorant",
+      reuseScope: "domain",
+      tags: ["团战", "douyin"],
+    });
+  });
 });

@@ -37,12 +37,19 @@ export type VideoObjective =
   | "entertainment"
   | "brand";
 
+export type VideoReuseScope = "asset" | "domain" | "global";
+
 export type VideoAsset = {
   id: string;
   source: VideoSource;
   inputType: VideoInputType;
   ingestStatus: VideoIngestStatus;
   needsUpload: boolean;
+  contentType?: VideoContentType;
+  domainKey?: string;
+  domainLabel?: string;
+  reuseScope?: VideoReuseScope;
+  tags?: string[];
   originalUrl?: string;
   storagePath?: string;
   platformVideoId?: string;
@@ -163,6 +170,10 @@ export type ClipAsset = {
   contentType: VideoContentType;
   objective: VideoObjective;
   targetPlatform: VideoSource;
+  domainKey?: string;
+  domainLabel?: string;
+  reuseScope?: VideoReuseScope;
+  tags?: string[];
   reason: string;
   evidence: string[];
   hookScore: number;

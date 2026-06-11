@@ -68,6 +68,30 @@ describe("analyzeVideoAsset", () => {
     });
   });
 
+  test("uses user-selected archive content type as the analysis classification hint", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Unclear recording",
+      contentType: "game",
+      domainKey: "game:valorant",
+      domainLabel: "Valorant",
+      reuseScope: "domain",
+      durationMs: 45_000,
+    });
+
+    const bundle = await analyzeVideoAsset(asset.id);
+
+    expect(bundle.classification).toMatchObject({
+      contentType: "game",
+      selectedProfileId: "content.game.default",
+    });
+    expect(bundle.classification.confidence).toBeGreaterThanOrEqual(0.85);
+    expect(bundle.classification.reasons[0]).toBe("user selected content type: game");
+  });
+
   test("throws for unknown asset", async () => {
     await expect(analyzeVideoAsset("missing")).rejects.toThrow("Missing video asset");
   });

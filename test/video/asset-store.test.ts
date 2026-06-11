@@ -4,6 +4,7 @@ import {
   __resetVideoAssetStoreForTests,
   createVideoAsset,
   getVideoAsset,
+  listVideoAssets,
   updateVideoAsset,
 } from "../../src/video/asset-store";
 
@@ -59,6 +60,7 @@ describe("video asset store", () => {
       originalUrl: "https://youtu.be/demo",
       ingestStatus: "ready",
       needsUpload: false,
+      tags: ["growth"],
     });
 
     asset.ingestStatus = "failed";
@@ -67,8 +69,10 @@ describe("video asset store", () => {
 
     if (stored) {
       stored.needsUpload = true;
+      stored.tags?.push("mutated");
     }
     expect(getVideoAsset(asset.id)?.needsUpload).toBe(false);
+    expect(getVideoAsset(asset.id)?.tags).toEqual(["growth"]);
   });
 
   test("reloads persisted assets after in-memory state is cleared", () => {
@@ -86,5 +90,34 @@ describe("video asset store", () => {
       id: asset.id,
       originalUrl: "https://cdn.example.com/demo.mp4",
     });
+  });
+
+  test("filters reusable assets by domain key", () => {
+    createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Valorant match",
+      contentType: "game",
+      domainKey: "game:valorant",
+      domainLabel: "Valorant",
+      reuseScope: "domain",
+    });
+    createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Genshin boss",
+      contentType: "game",
+      domainKey: "game:genshin",
+      domainLabel: "原神",
+      reuseScope: "domain",
+    });
+
+    expect(listVideoAssets({ domainKey: "game:valorant" }).map((asset) => asset.title)).toEqual([
+      "Valorant match",
+    ]);
   });
 });

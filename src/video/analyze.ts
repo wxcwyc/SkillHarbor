@@ -1,5 +1,6 @@
 import { getVideoAsset } from "./asset-store";
 import { classifyVideoContent } from "./classifier";
+import { resolveContentProfile } from "./content-profiles";
 import { extractAudioSignals, type AudioAnalyzer } from "../youtube/highlights/signals/audio";
 import { extractSceneChangeSignals, type SceneDetector } from "../youtube/highlights/signals/scene-change";
 import {
@@ -102,12 +103,22 @@ export async function analyzeVideoAsset(
     throw new Error("Missing video asset");
   }
 
-  const classification = classifyVideoContent({
+  const detectedClassification = classifyVideoContent({
     title: asset.title,
     description: asset.description,
     transcriptText: options.transcriptText,
     ocrText: options.ocrText,
   });
+  const selectedProfile = asset.contentType ? resolveContentProfile(asset.contentType) : undefined;
+  const classification = asset.contentType
+    ? {
+        ...detectedClassification,
+        contentType: asset.contentType,
+        confidence: Math.max(detectedClassification.confidence, 0.85),
+        selectedProfileId: selectedProfile?.id ?? detectedClassification.selectedProfileId,
+        reasons: [`user selected content type: ${asset.contentType}`, ...detectedClassification.reasons],
+      }
+    : detectedClassification;
   const ffprobe = asset.storagePath
     ? await analyzeFfprobeMetadata(asset.storagePath).catch(() => null)
     : null;

@@ -55,6 +55,26 @@ describe("handleUpload", () => {
     );
   });
 
+  it("stores user-selected archive metadata on the video asset", async () => {
+    const formData = makeFormData("valorant.mp4", "video/mp4");
+    formData.set("contentType", "game");
+    formData.set("domainLabel", "Valorant");
+    formData.set("reuseScope", "domain");
+    formData.set("tags", "fps,clutch");
+
+    const res = await handleUpload(formData, makeDeps());
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.asset).toMatchObject({
+      contentType: "game",
+      domainKey: "game:valorant",
+      domainLabel: "Valorant",
+      reuseScope: "domain",
+      tags: ["fps", "clutch"],
+    });
+  });
+
   it("keeps upload working when media analysis is unavailable", async () => {
     const analyzeMedia = vi.fn().mockResolvedValue({
       signals: [],

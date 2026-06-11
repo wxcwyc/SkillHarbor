@@ -1,10 +1,15 @@
 import { createVideoAsset } from "./asset-store";
 import { classifyVideoUrl } from "./platform-classifier";
-import type { VideoSource } from "./types";
+import type { VideoAsset, VideoSource } from "./types";
 
 const RESTRICTED_URL_SOURCES = new Set<VideoSource>(["tiktok", "douyin", "xiaohongshu"]);
 
-export async function ingestVideoUrl(url: string) {
+type IngestArchiveInput = Pick<
+  VideoAsset,
+  "contentType" | "domainKey" | "domainLabel" | "reuseScope" | "tags"
+>;
+
+export async function ingestVideoUrl(url: string, archive: IngestArchiveInput = {}) {
   const classified = classifyVideoUrl(url);
   const platformMetadata = { normalizedUrl: classified.normalizedUrl };
 
@@ -17,6 +22,7 @@ export async function ingestVideoUrl(url: string) {
       ingestStatus: "failed",
       needsUpload: false,
       lastError: "Unsupported or invalid video URL",
+      ...archive,
     });
   }
 
@@ -30,6 +36,7 @@ export async function ingestVideoUrl(url: string) {
       ingestStatus: "needs_upload",
       needsUpload: true,
       lastError: "Upload the source video to continue analysis for this platform.",
+      ...archive,
     });
   }
 
@@ -44,6 +51,7 @@ export async function ingestVideoUrl(url: string) {
       },
       ingestStatus: "ready",
       needsUpload: false,
+      ...archive,
     });
   }
 
@@ -55,5 +63,6 @@ export async function ingestVideoUrl(url: string) {
     platformMetadata,
     ingestStatus: "ready",
     needsUpload: false,
+    ...archive,
   });
 }

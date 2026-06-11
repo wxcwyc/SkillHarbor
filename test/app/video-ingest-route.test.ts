@@ -29,6 +29,33 @@ describe("video ingest api route", () => {
     });
   });
 
+  test("stores archive metadata from the request payload", async () => {
+    const { POST } = await import("../../app/api/video/ingest/route");
+    const response = await POST(
+      new Request("http://localhost/api/video/ingest", {
+        method: "POST",
+        body: JSON.stringify({
+          url: "https://cdn.example.com/demo.mp4",
+          contentType: "game",
+          domainLabel: "Valorant",
+          reuseScope: "domain",
+          tags: "团战,douyin,growth",
+        }),
+      })
+    );
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(payload.asset).toMatchObject({
+      source: "direct",
+      contentType: "game",
+      domainKey: "game:valorant",
+      domainLabel: "Valorant",
+      reuseScope: "domain",
+      tags: ["团战", "douyin", "growth"],
+    });
+  });
+
   test("rejects missing URL input", async () => {
     const { POST } = await import("../../app/api/video/ingest/route");
     const response = await POST(

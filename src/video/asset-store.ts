@@ -11,7 +11,10 @@ const STORE_PATH = videoOpsStorePath("assets.json");
 let loaded = false;
 
 function cloneAsset(asset: VideoAsset) {
-  return { ...asset };
+  return {
+    ...asset,
+    tags: asset.tags ? [...asset.tags] : undefined,
+  };
 }
 
 function nowIso() {
@@ -61,9 +64,11 @@ export function getVideoAsset(id: string) {
   return asset ? cloneAsset(asset) : null;
 }
 
-export function listVideoAssets() {
+export function listVideoAssets(filter: { domainKey?: string; contentType?: string } = {}) {
   ensureLoaded();
   return [...assets.values()]
+    .filter((asset) => !filter.domainKey || asset.domainKey === filter.domainKey)
+    .filter((asset) => !filter.contentType || asset.contentType === filter.contentType)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .map(cloneAsset);
 }

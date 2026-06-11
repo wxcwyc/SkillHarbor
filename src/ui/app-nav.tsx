@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 const NAV_ITEMS = [
   { href: "/", label: "首页" },
   { href: "/clip", label: "剪辑" },
+  { href: "/clip/library", label: "素材库" },
   { href: "/search", label: "搜索" },
   { href: "/projects", label: "解析项目库" },
   { href: "/chat", label: "Chat" },
@@ -17,6 +18,9 @@ const NAV_ITEMS = [
 function isActive(pathname: string, href: string) {
   if (href === "/") {
     return pathname === "/";
+  }
+  if (href === "/clip") {
+    return pathname === "/clip" || (pathname.startsWith("/clip/") && !pathname.startsWith("/clip/library"));
   }
 
   return pathname === href || pathname.startsWith(`${href}/`);

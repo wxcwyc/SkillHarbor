@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React, { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { extractYoutubeVideoId } from "../../youtube/youtube-url";
@@ -110,6 +111,8 @@ export function ClipInputPanel() {
   const [ingestResult, setIngestResult] = useState<IngestResult | null>(null);
   const [objective, setObjective] = useState(OBJECTIVES[0].value);
   const [targetPlatform, setTargetPlatform] = useState(TARGET_PLATFORMS[0].value);
+  const [domainLabel, setDomainLabel] = useState("");
+  const [reuseScope, setReuseScope] = useState<"asset" | "domain" | "global">("domain");
 
   const [uploadState, setUploadState] = useState<UploadState>("idle");
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -143,6 +146,21 @@ export function ClipInputPanel() {
     return `/clip/${encodeURIComponent(videoId)}${qs ? `?${qs}` : ""}`;
   }
 
+  function domainPlaceholder() {
+    switch (selectedContent?.id) {
+      case "game":
+        return "例如：Valorant、王者荣耀、原神";
+      case "short_drama":
+        return "例如：剧名、账号名、人物线";
+      case "seeding":
+        return "例如：品牌/品类/产品名";
+      case "local_life":
+        return "例如：城市/店名/品类";
+      default:
+        return "例如：具体系列、主题、产品或账号";
+    }
+  }
+
   async function handleUrlSubmit() {
     setUrlError(null);
     setIngestResult(null);
@@ -157,7 +175,17 @@ export function ClipInputPanel() {
       const res = await fetch("/api/video/ingest", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url })
+        body: JSON.stringify({
+          url,
+          contentType: selectedContent?.id,
+          domainLabel: domainLabel.trim() || undefined,
+          reuseScope,
+          tags: [
+            ...(activeKeywords.length > 0 ? activeKeywords : (selectedContent?.keywords.slice(0, 3) ?? [])),
+            targetPlatform,
+            objective
+          ].join(",")
+        })
       });
       const body = (await res.json()) as { asset?: VideoIngestAsset; error?: string };
       if (!res.ok) throw new Error(body.error ?? "无法识别的视频链接，请检查后重试");
@@ -198,6 +226,21 @@ export function ClipInputPanel() {
     try {
       const form = new FormData();
       form.append("file", file);
+      if (selectedContent) {
+        form.append("contentType", selectedContent.id);
+      }
+      if (domainLabel.trim()) {
+        form.append("domainLabel", domainLabel.trim());
+      }
+      form.append("reuseScope", reuseScope);
+      const tags = [
+        ...(activeKeywords.length > 0 ? activeKeywords : (selectedContent?.keywords.slice(0, 3) ?? [])),
+        targetPlatform,
+        objective
+      ];
+      if (tags.length > 0) {
+        form.append("tags", tags.join(","));
+      }
       const res = await fetch("/api/youtube/local-upload", { method: "POST", body: form });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? "上传失败");
@@ -228,6 +271,7 @@ export function ClipInputPanel() {
         <div style={s.heroLabel}>VideoOps</div>
         <h1 style={s.heroTitle}>VideoOps 智能剪辑工作台</h1>
         <p style={s.heroSub}>粘贴平台链接或上传本地视频，先识别来源与内容类型，再生成面向传播、引流、种草的剪辑方案。</p>
+        <Link href="/clip/library" style={s.libraryLink}>查看素材库</Link>
       </div>
 
       <div style={s.platformBand}>
@@ -334,6 +378,39 @@ export function ClipInputPanel() {
           <p style={s.kwHint}>未选则使用该内容类型的默认关注点</p>
         </div>
       )}
+
+      <div style={s.archiveSection}>
+        <label style={s.sectionLabel} htmlFor="clip-domain-label">具体名称</label>
+        <input
+          id="clip-domain-label"
+          aria-label="具体名称"
+          type="text"
+          style={s.textInput}
+          placeholder={domainPlaceholder()}
+          value={domainLabel}
+          onChange={(event) => setDomainLabel(event.target.value)}
+        />
+        <div style={s.scopeRow} aria-label="复用范围">
+          {[
+            { label: "仅本视频", value: "asset" as const },
+            { label: "同类可复用", value: "domain" as const },
+            { label: "全局素材", value: "global" as const }
+          ].map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              style={{
+                ...s.scopeBtn,
+                ...(reuseScope === item.value ? s.scopeBtnActive : {})
+              }}
+              onClick={() => setReuseScope(item.value)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <p style={s.kwHint}>用于素材入库和复用边界；同一游戏、产品或系列内才会推荐复用。</p>
+      </div>
 
       {/* Input card */}
       <div style={s.inputCard}>
@@ -455,6 +532,14 @@ const s: Record<string, React.CSSProperties> = {
     lineHeight: 1.6,
     color: "var(--muted)"
   },
+  libraryLink: {
+    display: "inline-flex",
+    marginTop: 16,
+    color: "var(--accent)",
+    fontSize: 14,
+    fontWeight: 700,
+    textDecoration: "none"
+  },
   gameGrid: {
     display: "grid",
     gridTemplateColumns: "repeat(3, 1fr)",
@@ -557,6 +642,35 @@ const s: Record<string, React.CSSProperties> = {
     margin: 0,
     fontSize: 12,
     color: "var(--muted)"
+  },
+  archiveSection: {
+    width: "100%",
+    maxWidth: 840,
+    display: "flex",
+    flexDirection: "column",
+    gap: 10
+  },
+  scopeRow: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: 8
+  },
+  scopeBtn: {
+    height: 32,
+    padding: "0 14px",
+    borderRadius: 999,
+    border: "1px solid var(--line)",
+    background: "rgba(255,255,255,0.06)",
+    color: "var(--muted)",
+    cursor: "pointer",
+    fontFamily: "inherit",
+    fontSize: 12,
+    fontWeight: 600
+  },
+  scopeBtnActive: {
+    border: "1px solid var(--signal)",
+    background: "var(--signal)",
+    color: "#fff"
   },
   inputCard: {
     width: "100%",

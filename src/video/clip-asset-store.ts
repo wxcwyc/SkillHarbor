@@ -1,4 +1,5 @@
 import type { ClipAsset, VideoEditClipRole, VideoEditPlan } from "./types";
+import { getVideoAsset } from "./asset-store";
 import { attachVideoOpsJobRecords } from "./job-store";
 import {
   readJsonRecordFile,
@@ -37,6 +38,7 @@ function cloneClipAsset(asset: ClipAsset): ClipAsset {
     ...asset,
     evidence: [...asset.evidence],
     usedInPlanIds: [...asset.usedInPlanIds],
+    tags: asset.tags ? [...asset.tags] : undefined,
   };
 }
 
@@ -56,6 +58,7 @@ function persist() {
 export function createClipAssetsFromPlan(plan: VideoEditPlan, options: { jobId?: string } = {}) {
   ensureLoaded();
   const timestamp = nowIso();
+  const sourceAsset = getVideoAsset(plan.assetId);
   const created = plan.clips
     .filter((clip) => clip.enabled && clip.endMs > clip.startMs)
     .map((clip) => {
@@ -74,6 +77,10 @@ export function createClipAssetsFromPlan(plan: VideoEditPlan, options: { jobId?:
         contentType: plan.contentType,
         objective: plan.objective,
         targetPlatform: plan.targetPlatform,
+        domainKey: sourceAsset?.domainKey,
+        domainLabel: sourceAsset?.domainLabel,
+        reuseScope: sourceAsset?.reuseScope,
+        tags: sourceAsset?.tags ? [...sourceAsset.tags] : undefined,
         reason: clip.reason,
         evidence: [clip.reason, ...plan.storyline].filter(Boolean),
         hookScore: clamp01(scores.hookScore),
@@ -100,11 +107,13 @@ export function createClipAssetsFromPlan(plan: VideoEditPlan, options: { jobId?:
   return created;
 }
 
-export function listClipAssets(filter: { assetId?: string; jobId?: string } = {}) {
+export function listClipAssets(filter: { assetId?: string; jobId?: string; domainKey?: string; contentType?: string } = {}) {
   ensureLoaded();
   return [...clipAssets.values()]
     .filter((asset) => !filter.assetId || asset.sourceAssetId === filter.assetId)
     .filter((asset) => !filter.jobId || asset.generatedFromJobId === filter.jobId)
+    .filter((asset) => !filter.domainKey || asset.domainKey === filter.domainKey)
+    .filter((asset) => !filter.contentType || asset.contentType === filter.contentType)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .map(cloneClipAsset);
 }
