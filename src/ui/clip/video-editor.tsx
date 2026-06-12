@@ -100,14 +100,15 @@ export function VideoEditor({
   const isGenericAsset = sourceMode === "video-asset";
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const playerRef = useRef<YTPlayer | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const clipStopRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [durationMs, setDurationMs] = useState(0);
   const [currentMs, setCurrentMs] = useState(0);
-  const [tab, setTab] = useState<Tab>(initialKeywords ? "keywords" : "clips");
   const [contentType] = useState(initialContentType ?? "auto");
   const [objective] = useState(initialObjective ?? "growth");
   const [targetPlatform] = useState(initialTargetPlatform ?? "douyin");
@@ -193,6 +194,14 @@ export function VideoEditor({
       playerRef.current = null;
     };
   }, [isYoutubeSource, videoId]);
+
+  useEffect(() => {
+    return () => {
+      if (clipStopRef.current) {
+        clearInterval(clipStopRef.current);
+      }
+    };
+  }, []);
 
   // Load existing timeline
   useEffect(() => {
@@ -377,16 +386,67 @@ export function VideoEditor({
   const handleSeek = useCallback((ms: number) => {
     setCurrentMs(ms);
     playerRef.current?.seekTo(ms / 1000, true);
+    if (videoRef.current) {
+      videoRef.current.currentTime = ms / 1000;
+    }
   }, []);
 
   const handleSelectClip = useCallback((clip: TimelineClip) => {
     setSelectedClipId(clip.id);
-    playerRef.current?.seekTo(clip.startMs / 1000, true);
+    setCurrentMs(clip.startMs);
+    if (clipStopRef.current) {
+      clearInterval(clipStopRef.current);
+    }
+    if (playerRef.current) {
+      playerRef.current.seekTo(clip.startMs / 1000, true);
+      playerRef.current.playVideo();
+      clipStopRef.current = setInterval(() => {
+        const current = Math.round((playerRef.current?.getCurrentTime() ?? 0) * 1000);
+        setCurrentMs(current);
+        if (current >= clip.endMs) {
+          playerRef.current?.pauseVideo();
+          if (clipStopRef.current) clearInterval(clipStopRef.current);
+        }
+      }, 160);
+      return;
+    }
+    if (videoRef.current) {
+      videoRef.current.currentTime = clip.startMs / 1000;
+      void videoRef.current.play().catch(() => {});
+      clipStopRef.current = setInterval(() => {
+        const current = Math.round((videoRef.current?.currentTime ?? 0) * 1000);
+        setCurrentMs(current);
+        if (current >= clip.endMs) {
+          videoRef.current?.pause();
+          if (clipStopRef.current) clearInterval(clipStopRef.current);
+        }
+      }, 160);
+    }
   }, []);
 
   const toggleClip = useCallback((id: string) => {
     setClips((prev) => prev.map((c) => (c.id === id ? { ...c, enabled: !c.enabled } : c)));
   }, []);
+
+  const updateClipRange = useCallback((clipId: string, update: { startMs?: number; endMs?: number }) => {
+    setClips((prev) => prev.map((clip) => {
+      if (clip.id !== clipId) return clip;
+      const nextStart = Math.max(0, update.startMs ?? clip.startMs);
+      const nextEnd = Math.min(durationMs || Number.MAX_SAFE_INTEGER, update.endMs ?? clip.endMs);
+      if (nextEnd - nextStart < 500) return clip;
+      return { ...clip, startMs: nextStart, endMs: nextEnd };
+    }));
+  }, [durationMs]);
+
+  const updateBgmRange = useCallback((update: { startMs?: number; endMs?: number }) => {
+    setBgmTrack((current) => {
+      if (!current) return current;
+      const nextStart = Math.max(0, update.startMs ?? current.startMs);
+      const nextEnd = Math.min(durationMs || Number.MAX_SAFE_INTEGER, update.endMs ?? current.endMs);
+      if (nextEnd - nextStart < 500) return current;
+      return { ...current, startMs: nextStart, endMs: nextEnd };
+    });
+  }, [durationMs]);
 
   const applyBgm = useCallback(() => {
     if (!bgmUrl.trim() || !durationMs) return;
@@ -480,16 +540,21 @@ export function VideoEditor({
     enabledClips.reduce((sum, c) => sum + (c.endMs - c.startMs), 0) / 1000
   );
 
+  const selectedClip = clips.find((clip) => clip.id === selectedClipId) ?? enabledClips[0] ?? clips[0] ?? null;
   const timelineH = 28 + 52 * 3;
-  const generateLabel = isGenericAsset ? "生成剪辑方案" : "✦ 一键生成高光";
-  const regenerateLabel = isGenericAsset ? "重新规划" : "↺ 重新生成";
+  const generateLabel = isGenericAsset ? "生成方案" : "生成高光";
+  const regenerateLabel = isGenericAsset ? "重新生成方案" : "重新生成高光";
 
   return (
     <div style={s.root}>
-      {/* Header */}
       <div style={s.header}>
-        <Link href="/clip" style={s.backBtn}>← 返回</Link>
-        <span style={s.headerTitle}>{videoId}</span>
+        <Link href="/clip/library" style={s.backBtn}>素材库</Link>
+        <div style={s.headerMeta}>
+          <span style={s.headerTitle}>{videoId}</span>
+          <span style={s.headerSub}>
+            {contentType} / {objective} / {targetPlatform} / {enabledClips.length} 个启用片段 / {totalEnabledSec}s
+          </span>
+        </div>
         <button
           style={{
             ...s.generateBtn,
@@ -506,7 +571,6 @@ export function VideoEditor({
             ...s.generateBtn,
             background: "rgba(120,120,140,0.18)",
             color: "#aaa",
-            marginLeft: 6,
             fontSize: 11,
             opacity: generating ? 0.4 : 1,
             cursor: generating ? "not-allowed" : "pointer"
@@ -517,327 +581,278 @@ export function VideoEditor({
         >
           {regenerateLabel}
         </button>
+        <button
+          style={{
+            ...s.headerSecondaryBtn,
+            opacity: enabledClips.length && saveState === "idle" ? 1 : 0.45,
+            cursor: enabledClips.length && saveState === "idle" ? "pointer" : "not-allowed"
+          }}
+          onClick={handleSave}
+          disabled={!enabledClips.length || saveState !== "idle"}
+        >
+          {saveState === "saving" ? "保存中..." : saveState === "saved" ? "已保存" : "保存方案"}
+        </button>
+        <button
+          style={{
+            ...s.headerSecondaryBtn,
+            opacity: enabledClips.length && renderState === "idle" ? 1 : 0.45,
+            cursor: enabledClips.length && renderState === "idle" ? "pointer" : "not-allowed"
+          }}
+          onClick={handleRender}
+          disabled={!enabledClips.length || renderState === "saving"}
+        >
+          {renderState === "saving" ? "导出中..." : renderState === "saved" ? "已导出" : "导出 MP4"}
+        </button>
       </div>
 
-      {/* Workspace */}
       <div style={s.workspace}>
-        {/* Player */}
-        <div style={s.playerWrap}>
+        <aside style={s.leftPanel} aria-label="剪辑片段">
+          <div style={s.panelHeader}>
+            <strong>剪辑片段</strong>
+            <span>{enabledClips.length}/{clips.length}</span>
+          </div>
+          {clips.length === 0 ? (
+            <div style={s.emptyState}>
+              <p style={s.emptyHint}>{isGenericAsset ? "暂无剪辑候选片段" : "暂无高光片段"}</p>
+              <p style={s.hintText}>点击顶部“{generateLabel}”后，候选片段会出现在这里和下方时间轴。</p>
+            </div>
+          ) : (
+            <div style={s.clipList}>
+              {clips.map((clip) => (
+                <div
+                  key={clip.id}
+                  role="button"
+                  tabIndex={0}
+                  style={{
+                    ...s.clipRow,
+                    opacity: clip.enabled ? 1 : 0.42,
+                    background: clip.id === selectedClipId ? "rgba(191,90,54,0.16)" : "transparent"
+                  }}
+                  onClick={() => handleSelectClip(clip)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      handleSelectClip(clip);
+                    }
+                  }}
+                >
+                  <span style={{ ...s.clipColorBar, background: clip.color }} />
+                  <span style={s.clipMeta}>
+                    <span style={s.clipTitle}>{clip.title}</span>
+                    <span style={s.clipTime}>{fmtMs(clip.startMs)} - {fmtMs(clip.endMs)}</span>
+                  </span>
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    style={s.toggleBtn}
+                    onClick={(e) => { e.stopPropagation(); toggleClip(clip.id); }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        toggleClip(clip.id);
+                      }
+                    }}
+                    title={clip.enabled ? "禁用" : "启用"}
+                  >
+                    {clip.enabled ? "开" : "关"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          {isGenericAsset && storedClipAssets.length > 0 && (
+            <section style={s.assetMemoryPanel} aria-label="已沉淀素材">
+              <label style={s.label}>已沉淀素材</label>
+              {storedClipAssets.slice(0, 4).map((asset) => (
+                <div key={asset.id} style={s.assetMemoryCard}>
+                  <strong>{asset.title}</strong>
+                  <span>{asset.role} · {fmtMs(asset.startMs ?? 0)} - {fmtMs(asset.endMs ?? 0)}</span>
+                  {asset.reason ? <p>{asset.reason}</p> : null}
+                </div>
+              ))}
+            </section>
+          )}
+        </aside>
+
+        <main style={s.playerWrap}>
           {generateError && (
             <div style={s.generateError}>{generateError}</div>
           )}
-          {isGenericAsset && (
-            <div style={s.opsRail} aria-label="VideoOps 流程">
-              {["导入", "分类", "分析", "编排", "导出"].map((step, index) => (
-                <span key={step} style={{ ...s.opsStep, ...(index < 3 ? s.opsStepReady : {}) }}>
-                  {step}
+          <div style={s.previewFrame}>
+            {isYoutubeSource ? (
+              <div ref={containerRef} style={s.playerContainer} />
+            ) : assetPreviewUrl ? (
+              <VideoPreview
+                src={assetPreviewUrl}
+                label="视频预览"
+                title={videoId}
+                videoRef={videoRef}
+                onTimeUpdate={setCurrentMs}
+              />
+            ) : (
+              <div style={s.assetPreview}>
+                <span style={s.assetPreviewLabel}>
+                  {sourceMode === "video-asset" ? "通用视频资产" : "本地视频资产"}
                 </span>
-              ))}
-              <span style={s.opsAssetCount}>素材 {storedClipAssets.length}</span>
-            </div>
-          )}
-          {isYoutubeSource ? (
-            <div ref={containerRef} style={s.playerContainer} />
-          ) : assetPreviewUrl ? (
-            <VideoPreview
-              src={assetPreviewUrl}
-              label="视频预览"
-              title={videoId}
-              hint="该 URL 可直接作为媒体源播放；平台页面链接无法直接播放时会显示资产占位。"
-            />
-          ) : (
-            <div style={s.assetPreview}>
-              <span style={s.assetPreviewLabel}>
-                {sourceMode === "video-asset" ? "通用视频资产" : "本地视频资产"}
-              </span>
-              <strong style={s.assetPreviewTitle}>{videoId}</strong>
-              <p style={s.assetPreviewHint}>
-                当前页面按 VideoOps 资产处理，不加载 YouTube 播放器。内容类型：
-                {contentType}
-                {" / 目标："}
-                {objective}
-                {" / 平台："}
-                {targetPlatform}
-              </p>
-            </div>
-          )}
-        </div>
-
-        {/* Right panel */}
-        <div style={s.rightPanel}>
-          <div style={s.tabs}>
-            {(["clips", "keywords", "bgm", "export"] as Tab[]).map((t) => (
-              <button
-                key={t}
-                style={{ ...s.tabBtn, ...(tab === t ? s.tabBtnActive : {}) }}
-                onClick={() => setTab(t)}
-              >
-                {t === "clips" ? "片段" : t === "keywords" ? "关键词" : t === "bgm" ? "BGM" : "导出"}
-              </button>
-            ))}
-          </div>
-
-          <div style={s.tabBody}>
-            {/* Clips tab */}
-            {tab === "clips" && (
-              <div style={s.clipList}>
-                {clips.length === 0 ? (
-                  <div style={s.emptyState}>
-                    <p style={s.emptyHint}>{isGenericAsset ? "暂无剪辑候选片段" : "暂无高光片段"}</p>
-                    <button style={s.primaryBtn} onClick={() => handleGenerateHighlights()} disabled={generating}>
-                      {generating ? "生成中…" : isGenericAsset ? "生成剪辑方案" : "一键生成高光"}
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    {clips.map((clip) => (
-                      <div
-                        key={clip.id}
-                        style={{
-                          ...s.clipRow,
-                          opacity: clip.enabled ? 1 : 0.4,
-                          background: clip.id === selectedClipId ? "rgba(191,90,54,0.1)" : "transparent"
-                        }}
-                        onClick={() => handleSelectClip(clip)}
-                      >
-                        <div style={{ ...s.clipColorBar, background: clip.color }} />
-                        <div style={s.clipMeta}>
-                          <span style={s.clipTitle}>{clip.title}</span>
-                          <span style={s.clipTime}>{fmtMs(clip.startMs)} – {fmtMs(clip.endMs)}</span>
-                        </div>
-                        <button
-                          style={s.toggleBtn}
-                          onClick={(e) => { e.stopPropagation(); toggleClip(clip.id); }}
-                          title={clip.enabled ? "禁用" : "启用"}
-                        >
-                          {clip.enabled ? "✓" : "○"}
-                        </button>
-                      </div>
-                    ))}
-                    {isGenericAsset && storedClipAssets.length > 0 && (
-                      <section style={s.assetMemoryPanel} aria-label="已沉淀素材">
-                        <label style={s.label}>已沉淀素材</label>
-                        {storedClipAssets.slice(0, 4).map((asset) => (
-                          <div key={asset.id} style={s.assetMemoryCard}>
-                            <strong>{asset.title}</strong>
-                            <span>{asset.role} · {fmtMs(asset.startMs ?? 0)} – {fmtMs(asset.endMs ?? 0)}</span>
-                            {asset.reason ? <p>{asset.reason}</p> : null}
-                          </div>
-                        ))}
-                      </section>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-
-            {/* Keywords generation tab */}
-            {tab === "keywords" && (
-              <div style={s.tabSection}>
-                <label style={s.label}>{isGenericAsset ? "剪辑关注点" : "关键词定向生成高光"}</label>
-                <p style={{ ...s.hintText, marginBottom: 6 }}>
-                  {isGenericAsset
-                    ? "输入关注点后，系统会围绕运营目标生成候选片段和剪辑结构。"
-                    : "输入关键词，AI 将专注于视频中与之相关的片段生成高光。不同关键词生成独立的高光集并保存到数据库。"}
+                <strong style={s.assetPreviewTitle}>{videoId}</strong>
+                <p style={s.assetPreviewHint}>
+                  当前页面按 VideoOps 资产处理。内容类型：{contentType} / 目标：{objective} / 平台：{targetPlatform}
                 </p>
-                <input
-                  style={s.input}
-                  type="text"
-                  placeholder="例如：痛点、反转、实测、关键时刻"
-                  value={keywordInput}
-                  onChange={(e) => setKeywordInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && keywordInput.trim()) {
-                      void handleGenerateHighlights({ keywords: keywordInput.trim(), force: false });
-                    }
-                  }}
-                />
-                <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-                  <button
-                    style={{ ...s.primaryBtn, flex: 1, opacity: (generating || !keywordInput.trim()) ? 0.45 : 1, cursor: (generating || !keywordInput.trim()) ? "not-allowed" : "pointer" }}
-                    onClick={() => handleGenerateHighlights({ keywords: keywordInput.trim(), force: false })}
-                    disabled={generating || !keywordInput.trim()}
-                  >
-                    {generating ? "生成中…" : isGenericAsset ? "生成方案" : "生成"}
-                  </button>
-                  {!isGenericAsset && (
-                    <button
-                      style={{ ...s.secondaryBtn, flex: 1, opacity: (generating || !keywordInput.trim()) ? 0.45 : 1, cursor: (generating || !keywordInput.trim()) ? "not-allowed" : "pointer" }}
-                      onClick={() => handleGenerateHighlights({ keywords: keywordInput.trim(), force: true })}
-                      disabled={generating || !keywordInput.trim()}
-                      title="强制重新生成，忽略缓存"
-                    >
-                      ↺ 强制重新生成
-                    </button>
-                  )}
-                </div>
-
-                {!isGenericAsset && (
-                  <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", marginTop: 14, paddingTop: 10 }}>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-                      <label style={s.label}>已保存的高光</label>
-                      <button style={{ ...s.secondaryBtn, padding: "2px 8px", fontSize: 11 }} onClick={loadKeywordHistory} disabled={loadingHistory}>
-                        {loadingHistory ? "…" : "刷新"}
-                      </button>
-                    </div>
-                    {keywordSessions.length === 0 ? (
-                      <p style={s.emptyHint}>暂无保存的高光记录，生成后自动出现</p>
-                    ) : (() => {
-                      const kwSessions = keywordSessions.filter((s) => s.keywords);
-                      const defaultSessions = keywordSessions.filter((s) => !s.keywords);
-                      // Build flat option list with encoded value: "session:<id>" or "item:<id>:<itemIndex>"
-                      return (
-                        <select
-                          style={{ ...s.input, cursor: "pointer" }}
-                          value=""
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            if (!val) return;
-                            if (val.startsWith("session:")) {
-                              const id = val.slice("session:".length);
-                              const session = keywordSessions.find((s) => s.id === id);
-                              if (session) { setClips(applyPalette(session.items)); setTab("clips"); }
-                            } else if (val.startsWith("item:")) {
-                              const [, id, idxStr] = val.split(":");
-                              const session = keywordSessions.find((s) => s.id === id);
-                              const item = session?.items[Number(idxStr)];
-                              if (item) { setClips(applyPalette([item])); setTab("clips"); }
-                            }
-                          }}
-                        >
-                          <option value="" disabled>— 选择关键词加载片段 —</option>
-                          {kwSessions.length > 0 && (
-                            <optgroup label="关键词生成">
-                              {kwSessions.map((session) => (
-                                <option key={session.id} value={`session:${session.id}`}>
-                                  {session.keywords} ({session.itemCount} 个片段)
-                                </option>
-                              ))}
-                            </optgroup>
-                          )}
-                          {defaultSessions.length > 0 && (
-                            <optgroup label="默认生成">
-                              {defaultSessions.map((session) => (
-                                <option key={session.id} value={`session:${session.id}`}>
-                                  默认生成 ({session.itemCount} 个片段)
-                                </option>
-                              ))}
-                            </optgroup>
-                          )}
-                        </select>
-                      );
-                    })()
-                    }
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* BGM tab */}
-            {tab === "bgm" && (
-              <div style={s.tabSection}>
-                <label style={s.label}>背景音乐 URL</label>
-                <input
-                  style={s.input}
-                  type="text"
-                  placeholder="https://…/music.mp3"
-                  value={bgmUrl}
-                  onChange={(e) => setBgmUrl(e.target.value)}
-                />
-                <button
-                  style={{ ...s.primaryBtn, opacity: bgmUrl.trim() ? 1 : 0.45, cursor: bgmUrl.trim() ? "pointer" : "not-allowed" }}
-                  onClick={applyBgm}
-                  disabled={!bgmUrl.trim()}
-                >
-                  应用到时间轴
-                </button>
-                {bgmTrack && <p style={s.hintText}>✓ BGM 已添加，全程覆盖</p>}
-                {bgmTrack && (
-                  <button style={{ ...s.secondaryBtn, marginTop: 4 }} onClick={() => setBgmTrack(null)}>
-                    移除 BGM
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Export tab */}
-            {tab === "export" && (
-              <div style={s.tabSection}>
-                <div style={s.statRow}>
-                  <span style={s.statLabel}>已启用片段</span>
-                  <span style={s.statVal}>{enabledClips.length} / {clips.length}</span>
-                </div>
-                <div style={s.statRow}>
-                  <span style={s.statLabel}>预计时长</span>
-                  <span style={s.statVal}>{totalEnabledSec}s</span>
-                </div>
-
-                <label style={{ ...s.label, marginTop: 12 }}>画幅比例</label>
-                <div style={s.segControl}>
-                  {(["16:9", "9:16", "1:1"] as const).map((r) => (
-                    <button
-                      key={r}
-                      style={{ ...s.segBtn, ...(aspectRatio === r ? s.segBtnActive : {}) }}
-                      onClick={() => setAspectRatio(r)}
-                    >
-                      {r}
-                    </button>
-                  ))}
-                </div>
-
-                <label style={{ ...s.label, marginTop: 12 }}>发布平台</label>
-                <div style={s.segControl}>
-                  {(["local", "youtube", "tiktok"] as const).map((t) => (
-                    <button
-                      key={t}
-                      style={{ ...s.segBtn, ...(exportTarget === t ? s.segBtnActive : {}) }}
-                      onClick={() => setExportTarget(t)}
-                    >
-                      {t === "local" ? "本地" : t === "youtube" ? "YouTube" : "TikTok"}
-                    </button>
-                  ))}
-                </div>
-
-                <button
-                  style={{
-                    ...s.primaryBtn,
-                    marginTop: 16,
-                    opacity: enabledClips.length && saveState === "idle" ? 1 : 0.5,
-                    cursor: enabledClips.length && saveState === "idle" ? "pointer" : "not-allowed"
-                  }}
-                  onClick={handleSave}
-                  disabled={!enabledClips.length || saveState !== "idle"}
-                >
-                  {saveState === "saving" ? "保存中…" : saveState === "saved" ? "✓ 已保存" : saveState === "error" ? "保存失败，重试" : "保存合成方案"}
-                </button>
-                <button
-                  style={{
-                    ...s.secondaryBtn,
-                    marginTop: 8,
-                    opacity: enabledClips.length && renderState === "idle" ? 1 : 0.5,
-                    cursor: enabledClips.length && renderState === "idle" ? "pointer" : "not-allowed"
-                  }}
-                  onClick={handleRender}
-                  disabled={!enabledClips.length || renderState === "saving"}
-                >
-                  {renderState === "saving" ? "渲染中…" : renderState === "saved" ? "✓ 已渲染" : renderState === "error" ? "渲染失败，重试" : "渲染 MP4"}
-                </button>
-                {renderMessage ? <p style={renderState === "error" ? s.errorText : s.hintText}>{renderMessage}</p> : null}
-                {isGenericAsset && (
-                  <div style={s.exportMemory}>
-                    <span>历史方案</span>
-                    <b>{storedPlans.length}</b>
-                    <small>{latestPlan?.id ?? "暂无已保存计划"}</small>
-                  </div>
-                )}
-                <p style={s.hintText}>本地可解析源可直接渲染 MP4；远程平台链接需要先上传源视频。</p>
               </div>
             )}
           </div>
-        </div>
+          <div style={s.previewFooter}>
+            <div>
+              <span style={s.previewLabel}>当前片段</span>
+              <strong style={s.previewTitle}>{selectedClip?.title ?? "未选择片段"}</strong>
+            </div>
+            <div style={s.previewTime}>
+              {selectedClip ? `${fmtMs(selectedClip.startMs)} - ${fmtMs(selectedClip.endMs)}` : fmtMs(currentMs)}
+            </div>
+          </div>
+        </main>
+
+        <aside style={s.rightPanel} aria-label="剪辑设置">
+          <section style={s.tabSection}>
+            <div style={s.panelHeader}>
+              <strong>方案设置</strong>
+              <span>{latestPlan?.id ? "已生成" : "未生成"}</span>
+            </div>
+            <div style={s.statRow}>
+              <span style={s.statLabel}>预计时长</span>
+              <span style={s.statVal}>{totalEnabledSec}s</span>
+            </div>
+            <div style={s.statRow}>
+              <span style={s.statLabel}>历史方案</span>
+              <span style={s.statVal}>{storedPlans.length}</span>
+            </div>
+            <label style={s.label}>{isGenericAsset ? "剪辑关注点" : "关键词定向"}</label>
+            <input
+              style={s.input}
+              type="text"
+              placeholder="例如：痛点、反转、实测、关键时刻"
+              value={keywordInput}
+              onChange={(e) => setKeywordInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && keywordInput.trim()) {
+                  void handleGenerateHighlights({ keywords: keywordInput.trim(), force: false });
+                }
+              }}
+            />
+            {!isGenericAsset && (
+              <div style={s.savedHighlights}>
+                <div style={s.inlineHeader}>
+                  <label style={s.label}>已保存高光</label>
+                  <button style={s.miniBtn} onClick={loadKeywordHistory} disabled={loadingHistory}>
+                    {loadingHistory ? "..." : "刷新"}
+                  </button>
+                </div>
+                {keywordSessions.length === 0 ? (
+                  <p style={s.emptyHint}>暂无保存记录</p>
+                ) : (() => {
+                  const kwSessions = keywordSessions.filter((session) => session.keywords);
+                  const defaultSessions = keywordSessions.filter((session) => !session.keywords);
+                  return (
+                    <select
+                      style={{ ...s.input, cursor: "pointer" }}
+                      value=""
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) return;
+                        if (val.startsWith("session:")) {
+                          const id = val.slice("session:".length);
+                          const session = keywordSessions.find((item) => item.id === id);
+                          if (session) setClips(applyPalette(session.items));
+                        } else if (val.startsWith("item:")) {
+                          const [, id, idxStr] = val.split(":");
+                          const session = keywordSessions.find((item) => item.id === id);
+                          const item = session?.items[Number(idxStr)];
+                          if (item) setClips(applyPalette([item]));
+                        }
+                      }}
+                    >
+                      <option value="" disabled>选择高光记录</option>
+                      {kwSessions.length > 0 && (
+                        <optgroup label="关键词生成">
+                          {kwSessions.map((session) => (
+                            <option key={session.id} value={`session:${session.id}`}>
+                              {session.keywords} ({session.itemCount})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {defaultSessions.length > 0 && (
+                        <optgroup label="默认生成">
+                          {defaultSessions.map((session) => (
+                            <option key={session.id} value={`session:${session.id}`}>
+                              默认生成 ({session.itemCount})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  );
+                })()}
+              </div>
+            )}
+          </section>
+
+          <section style={s.tabSection}>
+            <label style={s.label}>背景音乐 URL</label>
+            <input
+              style={s.input}
+              type="text"
+              placeholder="https://.../music.mp3"
+              value={bgmUrl}
+              onChange={(e) => setBgmUrl(e.target.value)}
+            />
+            <div style={s.inlineActions}>
+              <button
+                style={{ ...s.secondaryBtn, opacity: bgmUrl.trim() ? 1 : 0.45 }}
+                onClick={applyBgm}
+                disabled={!bgmUrl.trim()}
+              >
+                应用 BGM
+              </button>
+              <button style={s.secondaryBtn} onClick={() => setBgmTrack(null)} disabled={!bgmTrack}>
+                移除
+              </button>
+            </div>
+            {bgmTrack ? <p style={s.hintText}>BGM 已添加，可在底部轨道拖动两端调整范围。</p> : null}
+          </section>
+
+          <section style={s.tabSection}>
+            <label style={s.label}>画幅比例</label>
+            <div style={s.segControl}>
+              {(["16:9", "9:16", "1:1"] as const).map((r) => (
+                <button
+                  key={r}
+                  style={{ ...s.segBtn, ...(aspectRatio === r ? s.segBtnActive : {}) }}
+                  onClick={() => setAspectRatio(r)}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+
+            <label style={s.label}>发布平台</label>
+            <div style={s.segControl}>
+              {(["local", "youtube", "tiktok"] as const).map((t) => (
+                <button
+                  key={t}
+                  style={{ ...s.segBtn, ...(exportTarget === t ? s.segBtnActive : {}) }}
+                  onClick={() => setExportTarget(t)}
+                >
+                  {t === "local" ? "本地" : t === "youtube" ? "YouTube" : "TikTok"}
+                </button>
+              ))}
+            </div>
+            {renderMessage ? <p style={renderState === "error" ? s.errorText : s.hintText}>{renderMessage}</p> : null}
+            <p style={s.hintText}>本地可解析源可直接渲染 MP4；远程平台链接需要先上传源视频。</p>
+          </section>
+        </aside>
       </div>
 
-      {/* Timeline */}
       <div style={{ height: timelineH, flexShrink: 0 }}>
         <EditorTimeline
           durationMs={durationMs}
@@ -847,6 +862,8 @@ export function VideoEditor({
           selectedClipId={selectedClipId}
           onSeek={handleSeek}
           onSelectClip={handleSelectClip}
+          onUpdateClip={updateClipRange}
+          onUpdateBgm={updateBgmRange}
         />
       </div>
     </div>
@@ -874,7 +891,7 @@ const s: Record<string, React.CSSProperties> = {
     display: "flex",
     alignItems: "center",
     gap: 12,
-    height: 48,
+    minHeight: 56,
     padding: "0 16px",
     background: "#18120f",
     borderBottom: "1px solid rgba(255,255,255,0.07)",
@@ -887,11 +904,24 @@ const s: Record<string, React.CSSProperties> = {
     padding: "4px 8px",
     borderRadius: 4
   },
-  headerTitle: {
+  headerMeta: {
     flex: 1,
+    minWidth: 0,
+    display: "flex",
+    flexDirection: "column",
+    gap: 3
+  },
+  headerTitle: {
     fontSize: 13,
-    color: "rgba(255,255,255,0.3)",
+    color: "rgba(255,255,255,0.76)",
     fontFamily: "monospace",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap"
+  },
+  headerSub: {
+    fontSize: 11,
+    color: "rgba(255,255,255,0.36)",
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap"
@@ -907,38 +937,41 @@ const s: Record<string, React.CSSProperties> = {
     borderRadius: 6,
     fontFamily: "inherit"
   },
-  opsRail: {
-    display: "flex",
-    gap: 8,
-    marginBottom: 10,
-    flexWrap: "wrap"
-  },
-  opsStep: {
+  headerSecondaryBtn: {
+    height: 32,
+    padding: "0 12px",
     fontSize: 12,
-    color: "rgba(255,255,255,0.48)",
+    fontWeight: 600,
+    color: "rgba(255,255,255,0.72)",
+    background: "rgba(255,255,255,0.06)",
     border: "1px solid rgba(255,255,255,0.12)",
-    borderRadius: 999,
-    padding: "5px 10px",
-    background: "rgba(255,255,255,0.04)"
-  },
-  opsStepReady: {
-    color: "#f0ebe6",
-    borderColor: "rgba(191,90,54,0.5)",
-    background: "rgba(191,90,54,0.14)"
-  },
-  opsAssetCount: {
-    fontSize: 12,
-    color: "#f0ebe6",
-    border: "1px solid rgba(77,168,128,0.5)",
-    borderRadius: 999,
-    padding: "5px 10px",
-    background: "rgba(77,168,128,0.14)"
+    borderRadius: 6,
+    fontFamily: "inherit"
   },
   workspace: {
     flex: 1,
     display: "flex",
     overflow: "hidden",
     minHeight: 0
+  },
+  leftPanel: {
+    width: 300,
+    flexShrink: 0,
+    display: "flex",
+    flexDirection: "column",
+    background: "#15100d",
+    borderRight: "1px solid rgba(255,255,255,0.07)",
+    overflow: "auto"
+  },
+  panelHeader: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    padding: "12px 14px",
+    borderBottom: "1px solid rgba(255,255,255,0.07)",
+    color: "rgba(255,255,255,0.78)",
+    fontSize: 13
   },
   playerWrap: {
     flex: 1,
@@ -965,8 +998,50 @@ const s: Record<string, React.CSSProperties> = {
   },
   playerContainer: {
     width: "100%",
-    maxWidth: 854,
+    maxWidth: 760,
     aspectRatio: "16/9"
+  },
+  previewFrame: {
+    width: "calc(100% - 64px)",
+    maxWidth: 820,
+    maxHeight: "calc(100% - 88px)",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  previewFooter: {
+    width: "calc(100% - 64px)",
+    maxWidth: 820,
+    marginTop: 14,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 16,
+    padding: "10px 12px",
+    border: "1px solid rgba(255,255,255,0.08)",
+    borderRadius: 8,
+    background: "rgba(255,255,255,0.04)"
+  },
+  previewLabel: {
+    display: "block",
+    marginBottom: 3,
+    color: "rgba(255,255,255,0.36)",
+    fontSize: 11
+  },
+  previewTitle: {
+    display: "block",
+    maxWidth: 520,
+    color: "rgba(255,255,255,0.82)",
+    fontSize: 13,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap"
+  },
+  previewTime: {
+    color: "rgba(255,255,255,0.62)",
+    fontFamily: "monospace",
+    fontSize: 13,
+    flexShrink: 0
   },
   assetPreview: {
     width: "min(720px, calc(100% - 48px))",
@@ -1007,37 +1082,12 @@ const s: Record<string, React.CSSProperties> = {
     lineHeight: 1.55
   },
   rightPanel: {
-    width: 268,
+    width: 316,
     flexShrink: 0,
     display: "flex",
     flexDirection: "column",
     background: "#18120f",
-    borderLeft: "1px solid rgba(255,255,255,0.07)"
-  },
-  tabs: {
-    display: "flex",
-    borderBottom: "1px solid rgba(255,255,255,0.07)",
-    flexShrink: 0
-  },
-  tabBtn: {
-    flex: 1,
-    height: 38,
-    borderTop: "none",
-    borderRight: "none",
-    borderBottom: "2px solid transparent",
-    borderLeft: "none",
-    background: "none",
-    color: "rgba(255,255,255,0.4)",
-    fontSize: 12,
-    fontWeight: 600,
-    cursor: "pointer"
-  },
-  tabBtnActive: {
-    color: "#bf5a36",
-    borderBottom: "2px solid #bf5a36"
-  },
-  tabBody: {
-    flex: 1,
+    borderLeft: "1px solid rgba(255,255,255,0.07)",
     overflow: "auto"
   },
   clipList: {
@@ -1048,10 +1098,11 @@ const s: Record<string, React.CSSProperties> = {
     display: "flex",
     alignItems: "center",
     gap: 8,
-    padding: "7px 12px",
+    padding: "9px 12px",
     cursor: "pointer",
     borderBottom: "1px solid rgba(255,255,255,0.04)",
-    transition: "background 0.1s"
+    transition: "background 0.1s",
+    textAlign: "left"
   },
   clipColorBar: {
     width: 4,
@@ -1080,13 +1131,13 @@ const s: Record<string, React.CSSProperties> = {
     fontFamily: "monospace"
   },
   toggleBtn: {
-    width: 22,
+    width: 32,
     height: 22,
     border: "1px solid rgba(255,255,255,0.15)",
     borderRadius: 4,
     background: "none",
     color: "rgba(255,255,255,0.45)",
-    fontSize: 11,
+    fontSize: 10,
     cursor: "pointer",
     flexShrink: 0,
     display: "flex",
@@ -1145,8 +1196,9 @@ const s: Record<string, React.CSSProperties> = {
   tabSection: {
     display: "flex",
     flexDirection: "column",
-    gap: 8,
-    padding: 14
+    gap: 10,
+    padding: 14,
+    borderBottom: "1px solid rgba(255,255,255,0.07)"
   },
   label: {
     fontSize: 12,
@@ -1188,6 +1240,34 @@ const s: Record<string, React.CSSProperties> = {
     cursor: "pointer",
     fontFamily: "inherit",
     width: "100%"
+  },
+  inlineActions: {
+    display: "grid",
+    gridTemplateColumns: "1fr 86px",
+    gap: 8
+  },
+  inlineHeader: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8
+  },
+  miniBtn: {
+    height: 24,
+    padding: "0 9px",
+    border: "1px solid rgba(255,255,255,0.12)",
+    borderRadius: 5,
+    background: "rgba(255,255,255,0.04)",
+    color: "rgba(255,255,255,0.46)",
+    fontSize: 11,
+    cursor: "pointer"
+  },
+  savedHighlights: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 8,
+    paddingTop: 8,
+    borderTop: "1px solid rgba(255,255,255,0.07)"
   },
   hintText: {
     margin: 0,

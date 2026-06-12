@@ -26,6 +26,8 @@ type Props = {
   selectedClipId?: string | null;
   onSeek: (ms: number) => void;
   onSelectClip: (clip: TimelineClip) => void;
+  onUpdateClip?: (clipId: string, update: { startMs?: number; endMs?: number }) => void;
+  onUpdateBgm?: (update: { startMs?: number; endMs?: number }) => void;
 };
 
 const TRACK_H = 52;
@@ -54,8 +56,19 @@ function buildDensityHeatmap(clips: TimelineClip[], durationMs: number, buckets 
   return density.map((d) => d / max);
 }
 
-export function EditorTimeline({ durationMs, currentMs, clips, bgm, selectedClipId, onSeek, onSelectClip }: Props) {
+export function EditorTimeline({
+  durationMs,
+  currentMs,
+  clips,
+  bgm,
+  selectedClipId,
+  onSeek,
+  onSelectClip,
+  onUpdateClip,
+  onUpdateBgm
+}: Props) {
   const railRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
 
   const handleRailClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
@@ -70,6 +83,63 @@ export function EditorTimeline({ durationMs, currentMs, clips, bgm, selectedClip
   const density = buildDensityHeatmap(clips, durationMs);
 
   const pct = (ms: number) => `${((ms / durationMs) * 100).toFixed(3)}%`;
+
+  const msFromClientX = useCallback((clientX: number) => {
+    if (!trackRef.current || !durationMs) return 0;
+    const rect = trackRef.current.getBoundingClientRect();
+    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    return Math.round(pct * durationMs);
+  }, [durationMs]);
+
+  const startTrim = useCallback((
+    event: React.PointerEvent<HTMLButtonElement>,
+    clip: TimelineClip,
+    edge: "start" | "end"
+  ) => {
+    if (!onUpdateClip || !durationMs) return;
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    onSelectClip(clip);
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      const nextMs = msFromClientX(moveEvent.clientX);
+      if (edge === "start") {
+        onUpdateClip(clip.id, { startMs: Math.min(nextMs, clip.endMs - 500) });
+      } else {
+        onUpdateClip(clip.id, { endMs: Math.max(nextMs, clip.startMs + 500) });
+      }
+    };
+    const handleUp = () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+    };
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+  }, [durationMs, msFromClientX, onSelectClip, onUpdateClip]);
+
+  const startBgmTrim = useCallback((
+    event: React.PointerEvent<HTMLButtonElement>,
+    edge: "start" | "end"
+  ) => {
+    if (!onUpdateBgm || !bgm || !durationMs) return;
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      const nextMs = msFromClientX(moveEvent.clientX);
+      if (edge === "start") {
+        onUpdateBgm({ startMs: Math.min(nextMs, bgm.endMs - 500) });
+      } else {
+        onUpdateBgm({ endMs: Math.max(nextMs, bgm.startMs + 500) });
+      }
+    };
+    const handleUp = () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+    };
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+  }, [bgm, durationMs, msFromClientX, onUpdateBgm]);
 
   // Build ruler ticks
   const rulerTicks: { ms: number; label: string }[] = [];
@@ -118,7 +188,7 @@ export function EditorTimeline({ durationMs, currentMs, clips, bgm, selectedClip
         )}
 
         {/* Track 1: Highlight clips */}
-        <div style={s.track} onClick={handleRailClick}>
+        <div style={s.track} onClick={handleRailClick} ref={trackRef} data-testid="clip-timeline-track">
           {/* Density heatmap bg */}
           <div style={s.heatmapRow}>
             {density.map((d, i) => (
@@ -154,9 +224,21 @@ export function EditorTimeline({ durationMs, currentMs, clips, bgm, selectedClip
                 onClick={(e) => { e.stopPropagation(); onSelectClip(clip); }}
                 title={clip.title}
               >
+                <button
+                  type="button"
+                  aria-label={`调整 ${clip.title} 开始时间`}
+                  style={{ ...s.trimHandle, left: 0 }}
+                  onPointerDown={(event) => startTrim(event, clip, "start")}
+                />
                 {width > 4 && (
                   <span style={s.segmentLabel}>{clip.title}</span>
                 )}
+                <button
+                  type="button"
+                  aria-label={`调整 ${clip.title} 结束时间`}
+                  style={{ ...s.trimHandle, right: 0 }}
+                  onPointerDown={(event) => startTrim(event, clip, "end")}
+                />
               </div>
             );
           })}
@@ -172,7 +254,19 @@ export function EditorTimeline({ durationMs, currentMs, clips, bgm, selectedClip
                 width: pct(bgm.endMs - bgm.startMs)
               }}
             >
+              <button
+                type="button"
+                aria-label="调整 BGM 开始时间"
+                style={{ ...s.trimHandle, left: 0 }}
+                onPointerDown={(event) => startBgmTrim(event, "start")}
+              />
               <span style={s.segmentLabel}>♪ 背景音乐</span>
+              <button
+                type="button"
+                aria-label="调整 BGM 结束时间"
+                style={{ ...s.trimHandle, right: 0 }}
+                onPointerDown={(event) => startBgmTrim(event, "end")}
+              />
             </div>
           ) : (
             <span style={s.emptyHint}>+ 添加背景音乐</span>
@@ -280,8 +374,20 @@ const s: Record<string, React.CSSProperties> = {
     overflow: "hidden",
     display: "flex",
     alignItems: "center",
-    paddingLeft: 6,
+    paddingLeft: 12,
+    paddingRight: 12,
     transition: "opacity 0.12s, outline 0.12s"
+  },
+  trimHandle: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    width: 8,
+    border: "none",
+    background: "rgba(255,255,255,0.72)",
+    cursor: "ew-resize",
+    padding: 0,
+    opacity: 0.82
   },
   segmentLabel: {
     fontSize: 11,

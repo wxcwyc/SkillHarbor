@@ -119,9 +119,12 @@ describe("VideoEditor", () => {
       "src",
       "https://cdn.example.com/demo.mp4"
     );
-    expect(await screen.findByText("素材 1")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "素材库" })).toHaveAttribute("href", "/clip/library");
+    expect(screen.getByRole("complementary", { name: "剪辑片段" })).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "剪辑设置" })).toBeInTheDocument();
+    expect(await screen.findByText("历史沉淀片段")).toBeInTheDocument();
 
-    fireEvent.click(screen.getAllByRole("button", { name: "生成剪辑方案" })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "生成方案" }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -151,9 +154,8 @@ describe("VideoEditor", () => {
     expect(screen.getByText("已沉淀素材")).toBeInTheDocument();
     expect(screen.getAllByText("通用视频片段 1").length).toBeGreaterThan(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "导出" }));
     expect(screen.getByText("历史方案")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "渲染 MP4" }));
+    fireEvent.click(screen.getByRole("button", { name: "导出 MP4" }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/video/render",
