@@ -2,7 +2,7 @@
 
 **日期：** 2026-07-15
 **依赖方案：** `docs/plans/2026-07-15-videoops-content-to-campaign-system-design.md`
-**目标：** 在不破坏现有本地上传、YouTube 分析、VideoOps 计划和 FFmpeg 渲染能力的前提下，分阶段完成“输入 -> 分析与可信资料 -> 视频画像 -> 运营目标/策略 -> 按画像切片 -> 组合新视频 -> 编辑与成片”的产品闭环。
+**目标：** 在不破坏现有本地上传、YouTube 分析、VideoOps 计划和 FFmpeg 渲染能力的前提下，分阶段完成“输入 -> 分析与可信资料 -> 对象知识与术语 -> 视频画像 -> 运营目标/策略 -> 按画像切片 -> 组合新视频 -> 编辑与成片”的产品闭环。
 
 ## 1. 实施约束
 
@@ -23,6 +23,7 @@
 - `VideoAnalysisBundle` 有独立 ID、版本、持久化记录和分阶段质量状态。
 - 系统能自动接入可用的字幕/ASR、FFmpeg 信号、抽帧、OCR/视觉摘要，并允许降级。
 - 用户可查看和修正分类/实体，可添加文本、URL、文件形式的可信资料和事实修正。
+- 实体长期知识画像、作用域术语和当前视频画像分开持久化；人工确认知识只通过带证据建议演进。
 - 系统把分析、证据、可信资料和用户修正生成独立的 `VideoPortrait`，并支持持久化、版本和确认。
 - 用户在画像确认后配置运营目标与策略，形成只描述运营意图的 `CreativeBrief`。
 - 系统只基于 `VideoPortrait + CreativeBrief` 生成切片，并组合成 1 到多个有实质差异的新视频方案。
@@ -81,7 +82,7 @@
 | Phase 0 | 锁定兼容契约和真实基线 | 无 |
 | Phase 1 | 统一输入、来源状态和简化首页 | Phase 0 |
 | Phase 2 | 可持久化、可恢复的多模态分析 | Phase 1 |
-| Phase 3 | 实体确认、可信资料和用户上下文 | Phase 2 |
+| Phase 3 | 实体确认、可信资料、对象知识画像和术语 | Phase 2 |
 | Phase 4 | 生成、确认和持久化视频画像 | Phase 3 |
 | Phase 5 | 运营策略、画像驱动切片和多输出 CampaignPlan | Phase 4 |
 | Phase 6 | R2 同对象跨资产素材检索与多源编排（后续） | Phase 5 稳定后 |
@@ -249,7 +250,7 @@ API 只接收 `assetId` 和可选强制重跑参数；前端不再传回 bundle�
 - OCR/视觉/ASR 不可用时流程可继续，但不会伪装完整分析。
 - 无可信候选时不自动生成“关键片段”。
 
-## 8. Phase 3：实体与可信资料
+## 8. Phase 3：实体、可信资料、对象知识画像与术语
 
 ### Task 3.1：实体候选与确认
 
@@ -297,12 +298,43 @@ API 只接收 `assetId` 和可选强制重跑参数；前端不再传回 bundle�
 
 支持文本、URL 和文件；支持事实补充、事实修正、背景说明和资料停用。资料位置在分析结果之后，不回到首页；必须表达、禁止表达和目标受众留到画像生成后的运营策略阶段。
 
+### Task 3.5：对象知识画像
+
+**新增：**
+
+- `src/video/knowledge/entity-profile-types.ts`
+- `src/video/knowledge/entity-profile-store.ts`
+- `src/video/knowledge/entity-profile-service.ts`
+- `src/video/knowledge/suggestion-store.ts`
+- `app/api/video/entities/[entityId]/knowledge/route.ts`
+- `test/video/entity-knowledge-profile.test.ts`
+
+以已确认 `entityId` 为作用域，从官方/用户 evidence 和当前分析生成 `EntityKnowledgeProfile`。首期字段限定为解释指引、推荐/规避元素、可观察信号、卖点、适合/不适合策略、风险和置信度。人工确认后，自动分析只能写带 evidence 的 `KnowledgeSuggestion`，接受后才生成新版本。
+
+### Task 3.6：作用域术语与归一
+
+**新增：**
+
+- `src/video/knowledge/term-types.ts`
+- `src/video/knowledge/term-store.ts`
+- `src/video/knowledge/term-service.ts`
+- `src/video/knowledge/term-matcher.ts`
+- `app/api/video/knowledge-terms/route.ts`
+- `test/video/knowledge-term-scope.test.ts`
+- `test/video/knowledge-term-matcher.test.ts`
+
+实现 global/content_type/entity 三种作用域和严格优先级。术语包含 canonical key、双语标签、别名、定义、可检测/负向信号、剪辑提示、角色映射、置信规则和 evidence。首期使用小规模内置词条加当前实体 reviewed 词条，不建设独立管理后台；模型建议词条保持 draft。禁止 publisher scope 扩大注入，禁止把规避词重新作为正向候选。
+
 **Phase 3 验收：**
 
 - 用户能看到系统为何判断为某个游戏/产品/主题并确认或修正。
 - 自动资料有来源 URL 和信任等级。
 - 用户资料能被保存、停用并关联到后续视频画像。
 - 低置信度实体默认只允许当前视频复用。
+- 同名术语不会跨实体污染；只有通用 reviewed 词条可跨实体生效。
+- 术语命中能追溯到 term ID、检测信号和 evidence，不是裸字符串标签。
+- 已确认对象知识不会被新分析自动覆盖，变更进入待审建议。
+- 对象知识和术语只辅助当前任务理解，不会触发历史视频片段召回。
 
 ## 9. Phase 4：生成并确认视频画像
 
@@ -324,7 +356,7 @@ API 只接收 `assetId` 和可选强制重跑参数；前端不再传回 bundle�
 - `src/video/portrait/schema.ts`
 - `test/video/video-portrait-service.test.ts`
 
-服务输入只能是已保存的 AnalysisBundle、有效 EvidenceRecord 和用户确认结果，输出包括内容身份、摘要、结构、时间单元、价值地图、可剪机会、完整性约束、风险和质量。LLM 可负责语义聚合，确定性校验器负责来源、时间边界和 evidence 引用；LLM 不可用时生成结构化降级画像并记录 `degradedReasons`，仍允许用户审查和确认。
+服务输入只能是已保存的 AnalysisBundle、有效 EvidenceRecord、可用的 confirmed EntityKnowledgeProfile、有效 KnowledgeTerm 和用户确认结果，输出包括内容身份、摘要、结构、时间单元、价值地图、可剪机会、完整性约束、风险和质量。没有已确认对象画像时允许仅基于当前任务证据继续，但必须记录知识缺口。对象知识与术语只能提供解释和约束，不能证明视频中出现某内容；LLM 可负责语义聚合，确定性校验器负责来源、时间边界、term refs 和 evidence 引用。LLM 不可用时生成结构化降级画像并记录 `degradedReasons`，仍允许用户审查和确认。
 
 ### Task 4.3：用 ContentProfile 辅助画像生成
 
@@ -333,7 +365,7 @@ API 只接收 `assetId` 和可选强制重跑参数；前端不再传回 bundle�
 - `src/video/content-profiles.ts`
 - 新增 portrait profile schema/tests
 
-为每类补充画像结构提示、实体类型、时间单元角色、价值维度、完整性约束和风险规则。`ContentProfile` 是系统模板，`VideoPortrait` 是具体视频实例，二者不得共用同一个持久化类型。
+为每类补充画像结构提示、实体类型、时间单元角色、价值维度、完整性约束和风险规则。`ContentProfile` 是系统模板，`EntityKnowledgeProfile` 是长期对象知识，`KnowledgeTerm` 是可检测术语，`VideoPortrait` 是具体视频实例，四者不得共用同一个持久化类型。
 
 ### Task 4.4：画像 API、确认与失效传播
 

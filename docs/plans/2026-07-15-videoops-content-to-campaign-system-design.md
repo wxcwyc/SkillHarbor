@@ -13,6 +13,7 @@
   -> 来源与基础信息
   -> 多模态内容理解
   -> 可信资料与用户上下文
+  -> 确认对象知识画像与术语
   -> 生成并确认视频画像
   -> 确认运营目标与策略
   -> 按画像切片（首期仅使用本任务源视频）
@@ -68,7 +69,26 @@
 
 `2026-06-08-videoops-general-video-pipeline*` 已经建立通用 VideoOps 领域和 API 骨架；后续不应覆盖重写，而应在 `AnalysisBundle` 与剪辑计划之间补上视频画像，再补齐可信上下文、检索和多输出层。
 
-### 3.3 当前最需要纠正的产品行为
+### 3.3 noiz-clip 项目画像、知识库与术语的借鉴边界
+
+参考实现：
+
+- `~/projects/noiz-clip/server/src/models/ProjectKnowledge.js`
+- `~/projects/noiz-clip/server/src/models/KnowledgeTerm.js`
+- `~/projects/noiz-clip/server/src/models/ProjectKnowledgeSuggestion.js`
+- `~/projects/noiz-clip/server/src/utils/knowledgeTermRuntime.js`
+- `~/projects/noiz-clip/docs/plans/2026-07-02-knowledge-governance-and-evolution-plan.md`
+
+直接借鉴四项经过实际链路验证的原则：
+
+1. 项目/对象整体画像、可检测术语、单条视频/片段事实必须分层，不能把自然语言画像直接当素材命中证据。
+2. 术语需要 canonical key、别名、作用域、可检测信号、负向信号和置信规则，并在分析、Brief 和候选解释中保留 term refs。
+3. 人工确认画像不可被切片反补或成片反馈自动覆盖；自动学习只能进入有 evidence 的建议队列。
+4. 负向元素只能排除或降权，不能在 prompt 拼接后重新变成正向 hard condition。
+
+不直接照搬其多用户素材库、Mongo 模型和游戏专用字段。SkillHarbor 使用 `entityId` 代替 `libraryId` 作为知识作用域，保留一个明确的 profile 状态，不复制 `status/profileStatus` 双状态；发行商相同不能扩大术语作用域。首期也不建设独立知识库后台，只在视频处理流程中展示、确认与修正当前对象知识。
+
+### 3.4 当前最需要纠正的产品行为
 
 - `/clip` 首页提前要求内容类型、固定关注点、具体名称和复用范围。
 - 用户输入会写入 `VideoAsset.contentType`，分析时覆盖自动分类，并把置信度提高到至少 `0.85`。
@@ -146,6 +166,13 @@
 - 每条资料的来源类型、更新时间、采用状态和引用位置。
 
 系统自动找到的资料必须让用户看到来源；用户可以移除错误资料或把资料标记为强约束。
+
+实体确认后，系统还应把当前视频、官方/用户资料和术语归一结果整理为两类可复用知识，但它们不能与视频画像混为一体：
+
+- `EntityKnowledgeProfile`：某个游戏、产品、人物、系列或主题的长期对象知识画像，回答“这个对象通常应如何理解、重点观察什么、哪些策略适合或不适合”。
+- `KnowledgeTerm`：带作用域的术语条目，回答“这个词是什么、有哪些别名、在字幕/OCR/画面中如何检测、哪些信号会否定匹配”。
+
+首期知识只用于提升当前任务的分类、术语归一、视频画像生成和策略建议，不会检索或编入历史视频片段。已确认的对象知识画像不能被后续分析直接覆盖；新视频只能产生带 evidence 的变更建议，由用户接受后生成新版本。
 
 ### 阶段 D：生成并确认视频画像
 
@@ -296,6 +323,8 @@ Application Services
   IngestCoordinator
   AnalysisCoordinator
   EvidenceEnrichmentService
+  EntityKnowledgeService
+  TerminologyService
   VideoPortraitService
   BriefService
   CandidateService
@@ -305,6 +334,7 @@ Application Services
 
 Domain
   VideoAsset / SourceSnapshot / AnalysisBundle / EvidenceRecord
+  EntityProfile / EntityKnowledgeProfile / KnowledgeTerm / KnowledgeSuggestion
   VideoPortrait / CreativeBrief / SemanticSegment / ClipAsset
   CampaignPlan / OutputPlan / Timeline / RenderJob / RenderArtifact
 
@@ -423,7 +453,53 @@ type EvidenceRecord = {
 
 `domainKey` 应由确认后的实体 ID 生成，而不是由用户上传前输入的自由文本直接生成。
 
-### 6.4 VideoPortrait
+### 6.4 EntityKnowledgeProfile
+
+`EntityKnowledgeProfile` 借鉴 noiz-clip 的 `ProjectKnowledge`，但作用域绑定已确认的 `entityId`，不引入素材库或重型项目概念。它描述长期对象知识，而不是某条视频中实际发生的内容：
+
+- `id`, `entityId`, `version`, `status`: draft/needs_confirmation/confirmed/stale
+- `contentType`, `contentSubtype`
+- `sourceEvidenceIds`, `sourceAssetIds`
+- `interpretationGuidance`
+- `recommendedElements`, `discouragedElements`, `avoidSignals`
+- `observableSignals`, `termIds`
+- `sellingPoints`, `supportedStrategies`, `unsuitableStrategies`
+- `facts`, `uncertainties`, `riskBoundaries`
+- `confidence`, `quality`, `createdAt`, `confirmedAt`
+
+所有事实、卖点和限制必须引用 evidence。游戏玩法、短剧关系、产品卖点等类型差异放在受 schema 约束的扩展字段中，避免把 `gameplayProfile` 等游戏字段硬编码到所有内容根模型。
+
+对象知识画像可由官方/用户资料和当前视频分析生成初稿。确认后，新的分析结果只能创建 `KnowledgeSuggestion`，包含目标字段、旧值、新值、来源 evidence、置信度和 pending/accepted/rejected 状态；接受建议才生成新版本，不能静默覆盖人工确认内容。
+
+### 6.5 KnowledgeTerm
+
+`KnowledgeTerm` 不是标签字符串，而是可归一、可检测、可解释的术语：
+
+- `id`, `canonicalKey`, `labels`, `aliases`
+- `scope`: global/content_type/entity，及对应 `scopeId`
+- `category`: entity/event/scene/ui_signal/edit_role/operation_goal/value/risk
+- `definition`, `positiveExamples`
+- `detectableSignals`, `negativeSignals`
+- `editingHints`, `roleMappings`
+- `priorityWeight`, `confidenceRule`
+- `sourceEvidenceIds`, `source`, `status`: draft/reviewed/retired
+
+首期只需要系统内置通用词条、内容类型词条和当前实体词条，不建设完整知识库管理后台。模型或视频分析建议的新实体词条默认是 draft，用户确认后才能提高候选权重；术语命中必须保存 term ID、命中信号和 evidence，不能只保存中文标签。
+
+运行时作用域与优先级：
+
+```text
+当前视频可定位证据与用户事实修正
+  > 已确认 EntityKnowledgeProfile
+  > 当前实体 reviewed KnowledgeTerm
+  > 内容类型 reviewed KnowledgeTerm
+  > 全局 reviewed KnowledgeTerm
+  > ContentProfile 默认规则
+```
+
+上层和下层冲突时必须记录冲突并要求确认，不能用对象知识覆盖当前视频事实。`discouragedElements`、`avoidSignals` 和 `negativeSignals` 只能作为负向约束，禁止重新注入正向召回词。发行方相同不代表对象相同，不能像宽泛 publisher scope 一样自动共享实体术语。
+
+### 6.6 VideoPortrait
 
 `VideoPortrait` 是分析准备工作的最终产物，也是切片的直接内容依据：
 
@@ -453,7 +529,7 @@ type EvidenceRecord = {
 
 画像状态为 `draft -> needs_confirmation -> confirmed -> stale`。只有 `confirmed` 画像可以进入正式切片；允许用户生成未确认预览，但必须明确标记为低置信度草稿。
 
-### 6.5 CreativeBrief
+### 6.7 CreativeBrief
 
 - `id`, `jobId`, `version`
 - `sourceAssetIds`
@@ -473,11 +549,12 @@ type EvidenceRecord = {
 
 `CreativeBrief` 不重复保存画像事实，只保存运营目标、策略和用户约束。
 
-### 6.6 ClipAsset
+### 6.8 ClipAsset
 
 保留现有 `ClipAsset`，补充：
 
 - `semanticSegmentIds`, `evidenceIds`
+- `termRefs`: term ID、命中信号、置信度和 evidence IDs
 - `entityIds`, `topicTags`
 - `technicalQuality`
 - `rightsStatus`, `privacyStatus`
@@ -487,7 +564,7 @@ type EvidenceRecord = {
 
 ClipAsset 初期仍可只保存源区间，不必物理切出独立文件；但必须确保原媒体的持久保存和可访问性。
 
-### 6.7 CampaignPlan 与 OutputPlan
+### 6.9 CampaignPlan 与 OutputPlan
 
 现有单个 `VideoEditPlan` 演进为：
 
@@ -506,7 +583,7 @@ OutputPlan
 
 时间线中的每个片段必须保留真实 `sourceAssetId`，渲染层按它解析媒体路径。
 
-### 6.8 RenderJob 与 RenderArtifact
+### 6.10 RenderJob 与 RenderArtifact
 
 - `RenderJob`: outputPlanId、planVersion、status、progress、error、startedAt、finishedAt。
 - `RenderArtifact`: filePath/storageKey、mimeType、size、duration、checksum、download URL、retentionUntil。
@@ -516,7 +593,12 @@ OutputPlan
 需要明确区分两个容易混淆的概念：
 
 - `ContentProfile`：系统内置的分类剪辑规则模板，例如游戏、短剧、教程；它不是某条视频的画像。
+- `EntityKnowledgeProfile`：某个已确认游戏、产品、人物、系列或主题的长期知识与策略约束，可被多个视频分析参考，但不包含某条视频的时间轴事实。
+- `KnowledgeTerm`：按全局、内容类型或实体作用域管理的术语、别名和检测规则。
 - `VideoPortrait`：基于某个任务实际视频、证据和用户修正生成的实例化画像。
+- `CreativeBrief`：基于已确认视频画像形成的本次运营目标和策略。
+
+这五层不能互相代替。尤其不能把对象画像中的“推荐元素”当作视频已经出现该内容，也不能因术语存在就把它升级为切片 hard 条件；只有当前视频 evidence 能证明候选片段。
 
 现有 9 个 `ContentProfile` 可以保留，但要从静态文案升级为生成画像和执行切片时使用的规则模板：
 
@@ -550,7 +632,7 @@ OutputPlan
 使用真实可点击阶段，而不是装饰性步骤：
 
 1. **来源**：源视频列表、添加 URL/上传、预览、平台元数据、媒体可用性。
-2. **分析与资料**：进度、字幕、语义段、可信来源、用户资料和风险。
+2. **分析与资料**：进度、字幕、语义段、可信来源、用户资料、对象知识摘要、术语命中和风险。
 3. **视频画像**：内容身份、结构、时间单元、传播价值、可剪机会、限制和确认状态。
 4. **运营策略**：目标、受众、平台、数量、关注点、同源重复度规则和 CreativeBrief。
 5. **切片与组合**：当前任务源视频的候选片段、采用理由和多输出结构。
@@ -586,6 +668,9 @@ OutputPlan
 | `GET /api/video/analyses/:id` | 返回分阶段进度和 bundle |
 | `PATCH /api/video/analyses/:id/confirmation` | 确认分类、实体和事实修正 |
 | `POST /api/video/evidence` | 添加用户文本、URL 或文件资料 |
+| `GET /api/video/entities/:id/knowledge` | 返回对象知识画像、版本、完整度和待审建议 |
+| `PATCH /api/video/entities/:id/knowledge` | 修正或确认对象知识画像，接受/拒绝建议 |
+| `GET /api/video/knowledge-terms` | 按 global/content_type/entity 作用域返回有效术语 |
 | `POST /api/video/portraits` | 从分析、证据和用户修正生成视频画像 |
 | `GET /api/video/portraits/:id` | 返回画像版本、质量和确认状态 |
 | `PATCH /api/video/portraits/:id` | 修正或确认视频画像 |
@@ -655,6 +740,7 @@ OutputPlan
 - 重建 noiz-clip 的多人、项目、复杂素材管理体系。
 - 第一阶段就引入向量数据库、分布式队列或大规模云转码。
 - 用 LLM 生成视频中不存在的事实、镜头或用户背书。
+- 首期建设独立的全量知识库管理后台；对象知识和术语先在分析工作台内确认。
 - 自动检索或编入任务外的历史片段（R2）。
 - 基于相似/互补视频的跨源自动合成（R3）。
 - 基于历史画像自动生成全新脚本、旁白或视觉素材（R4）。
@@ -666,10 +752,11 @@ OutputPlan
 1. 一个本地视频和一个受支持 URL 都能建档、预览并显示来源能力。
 2. 分析结果可持久化、可恢复、可展示来源和质量降级。
 3. 用户可以在分析后确认分类/实体，添加可信资料和事实修正。
-4. 系统基于分析、可信资料和用户确认生成可持久化、可版本化、可确认的视频画像。
-5. 用户确认运营目标或策略后，系统以 `VideoPortrait + CreativeBrief` 为输入生成有证据的切片候选。
-6. 系统把候选片段组合成至少 1 个新视频；请求多输出时，各输出有明确策略差异。
-7. 同一源视频可在不重复分析的情况下，为不同平台或运营策略生成新 Brief 和 CampaignPlan；首期不会推荐或使用任务外历史素材。
-8. 编辑器保留每个时间线片段的真实源资产，修改可保存。
-9. 渲染产物真实包含画幅、字幕、原声/BGM 策略并可下载。
-10. 所有画像事实和片段选择有可追溯证据，低置信度场景会要求确认而不是伪造完成。
+4. 系统能把对象长期知识、术语规则和当前视频事实分开保存；人工确认的对象知识不会被自动分析覆盖。
+5. 系统基于分析、可信资料、对象知识和用户确认生成可持久化、可版本化、可确认的视频画像。
+6. 用户确认运营目标或策略后，系统以 `VideoPortrait + CreativeBrief` 为输入生成有证据的切片候选。
+7. 系统把候选片段组合成至少 1 个新视频；请求多输出时，各输出有明确策略差异。
+8. 同一源视频可在不重复分析的情况下，为不同平台或运营策略生成新 Brief 和 CampaignPlan；首期不会推荐或使用任务外历史素材。
+9. 编辑器保留每个时间线片段的真实源资产，修改可保存。
+10. 渲染产物真实包含画幅、字幕、原声/BGM 策略并可下载。
+11. 所有画像事实和片段选择有可追溯证据，低置信度场景会要求确认而不是伪造完成。
