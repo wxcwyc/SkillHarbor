@@ -2,7 +2,7 @@
 
 **日期：** 2026-07-15
 **状态：** 方案草案，基于当前仓库实现盘点
-**目标：** 用户提供一个或多个视频链接或本地文件后，系统获取合规可用的来源信息，理解视频内容，结合可信资料与用户补充，围绕运营目标生成并导出 1 到多个可编辑、可解释、可追溯的有效视频。
+**目标：** 用户提供一个或多个视频链接或本地文件后，系统获取合规可用的来源信息，理解视频内容，结合可信资料与用户补充生成可确认的视频画像，再根据视频画像和运营目标进行切片、组合，生成并导出 1 到多个可编辑、可解释、可追溯的新视频。
 
 ## 1. 产品定位
 
@@ -13,9 +13,10 @@
   -> 来源与基础信息
   -> 多模态内容理解
   -> 可信资料与用户上下文
-  -> 用户确认运营 Brief
-  -> 关键内容与可复用素材检索
-  -> 1 到多个成片方案
+  -> 生成并确认视频画像
+  -> 确认运营目标与策略
+  -> 按画像切片与素材检索
+  -> 组合成 1 到多个新视频
   -> 基础编辑与渲染交付
 ```
 
@@ -25,12 +26,14 @@
 
 1. **先理解，后配置。** 首页只负责输入。内容类型、具体对象、剪辑关注点和复用范围应在分析后确认，不应在上传前强迫用户猜测。
 2. **事实与创意分层。** 平台元数据、视频内证据、官方资料、用户资料和模型推断必须标记来源，不能混成一段不可追溯的 AI 文案。
-3. **确定性信号与大模型协作。** FFmpeg、字幕时间轴、OCR、镜头边界负责可定位事实；LLM 负责分类、实体理解、语义聚合、策略和重排。
-4. **先候选，后生成。** LLM 不能凭空制造片段时间点，只能在有时间定位的信号、语义段和用户标记上选择与编排。
-5. **默认保守复用。** 未确认具体对象和版权/复用边界时，只使用当前视频；确认后才检索同对象或用户明确允许的素材。
-6. **多输出不是简单改比例。** 每个输出应有独立目标、钩子、结构、长度和平台表达，而不是复制同一时间线。
-7. **兼容演进。** 保留现有 `/api/video/*`、YouTube 字幕/高光和 FFmpeg 模块，通过适配层逐步收敛，不重写已验证能力。
-8. **不绕过平台限制。** 不规避登录、反爬、版权或水印限制。无法合法取得媒体时明确返回 `needs_upload`。
+3. **分析先沉淀为视频画像。** 来源信息、视频内证据、可信资料和用户修正先形成版本化视频画像；后续切片不能绕过画像直接消费零散分析输入。
+4. **确定性信号与大模型协作。** FFmpeg、字幕时间轴、OCR、镜头边界负责可定位事实；LLM 负责把证据组织为视频画像，并在画像和运营策略约束下进行候选重排与编排。
+5. **画像与策略分离。** 视频画像回答“这个视频是什么、讲了什么、哪里发生了什么、有什么价值和风险”；运营 Brief 回答“面向谁、在哪个平台、为了什么、生成几个什么版本”。
+6. **先画像，后切片。** LLM 不能凭空制造片段时间点，只能从画像中的时间单元、证据和用户标记中选择与编排。
+7. **默认保守复用。** 未确认具体对象和版权/复用边界时，只使用当前视频；确认后才检索同对象或用户明确允许的素材。
+8. **多输出不是简单改比例。** 每个输出应有独立目标、钩子、结构、长度和平台表达，而不是复制同一时间线。
+9. **兼容演进。** 保留现有 `/api/video/*`、YouTube 字幕/高光和 FFmpeg 模块，通过适配层逐步收敛，不重写已验证能力。
+10. **不绕过平台限制。** 不规避登录、反爬、版权或水印限制。无法合法取得媒体时明确返回 `needs_upload`。
 
 ## 3. 当前实现盘点
 
@@ -50,6 +53,7 @@
 | 编辑器 | 基础交互已实现 | 视频预览、点击播放片段、时间线 seek、片段/BGM trim | 字幕轨是占位；时间线修改未回写计划；没有跨源片段和多输出视图 |
 | MP4 渲染 | 本地裁切拼接可运行 | FFmpeg 逐段转码、concat、同步执行 | 没有真实画幅处理、字幕、BGM 混音、RenderResult、下载接口和异步状态 |
 | 可信资料 | 未实现 | 项目其他模块有公共页面检索能力可参考 | VideoOps 没有资料来源模型、官方源路由、引用或用户资料入口 |
+| 视频画像 | 未实现 | 已有 `VideoAnalysisBundle`、分类和 Profile 类型可作为输入 | 没有独立、持久化、可确认的画像产物；当前代码直接从 analysis bundle 生成剪辑计划 |
 
 ### 3.2 既有迁移的真实价值
 
@@ -62,7 +66,7 @@
 - FFmpeg 裁切与 concat 命令计划和执行器。
 - 剧情 story unit 的独立起点。
 
-`2026-06-08-videoops-general-video-pipeline*` 已经建立通用 VideoOps 领域和 API 骨架；后续不应覆盖重写，而应补上缺失的分析快照、可信上下文、检索和多输出层。
+`2026-06-08-videoops-general-video-pipeline*` 已经建立通用 VideoOps 领域和 API 骨架；后续不应覆盖重写，而应在 `AnalysisBundle` 与剪辑计划之间补上视频画像，再补齐可信上下文、检索和多输出层。
 
 ### 3.3 当前最需要纠正的产品行为
 
@@ -113,9 +117,9 @@
 重要证据：HUD OCR、字幕关键词、画面角色、音频峰值
 ```
 
-### 阶段 C：可信资料补充
+### 阶段 C：确认分类/实体并补充可信资料
 
-系统根据已识别的具体对象决定是否需要外部资料，而不是对所有视频盲目搜索。
+用户先查看初步分类和实体候选，确认或修正具体游戏、产品、人物、地点、系列或主题。系统再根据已确认实体决定是否需要外部资料，而不是对所有视频盲目搜索；低置信度且未确认的实体不自动触发定向资料检索。
 
 资料优先级：
 
@@ -138,36 +142,54 @@
 - 资料文本输入区。
 - URL 添加区。
 - 文件上传区，支持说明书、脚本、产品资料等。
-- “必须表达”“禁止表达”“事实修正”“目标受众”四类用户约束。
+- “事实补充”“事实修正”“背景说明”“无效资料”四类资料处理。
 - 每条资料的来源类型、更新时间、采用状态和引用位置。
 
 系统自动找到的资料必须让用户看到来源；用户可以移除错误资料或把资料标记为强约束。
 
-### 阶段 D：确认运营 Brief
+### 阶段 D：生成并确认视频画像
 
-内容理解完成后，用户确认或修改：
+前面的来源获取、视频分析、分类/实体确认、可信资料和用户修正都服务于一个明确产物：`VideoPortrait`。
 
-- 内容类型和具体对象。
-- 目标受众。
+视频画像必须回答：
+
+- 这是什么视频：内容类型、子类型、具体对象、人物/产品/地点和主题。
+- 视频讲了什么：核心内容摘要、事实、观点、剧情或操作过程。
+- 视频怎样展开：开场、上下文、冲突/问题、过程、转折、证据、结果和结尾。
+- 什么时候发生：每个内容单元有 `sourceAssetId`、`startMs`、`endMs` 和 evidence IDs。
+- 有什么可传播价值：知识价值、情绪价值、娱乐价值、实用价值、商业价值及其依据。
+- 有什么可剪机会：完整事件、关键表达、视觉高点、证据段、反转、结果和可作钩子的内容。
+- 有什么限制：事实不确定项、对白/步骤完整性、版权、隐私和表达风险。
+- 画像质量如何：覆盖率、置信度、降级原因和仍缺少的资料。
+
+用户在画像页确认或修改分类、实体、事实修正和关键内容单元。确认后的画像成为切片的事实合同；分析或资料发生变化时生成新版本，旧画像以及依赖它的策略和方案标记为 stale。
+
+### 阶段 E：确认运营目标与策略
+
+视频画像确认后，用户配置：
+
+- 目标受众，系统可根据画像建议。
 - 运营目标：涨粉、互动、种草、转化、教育、品牌、娱乐。
 - 目标平台和希望生成的数量。
 - 每个输出的期望长度或自动长度。
-- 关键关注点，由系统基于视频内容推荐，用户可多选或补充。
+- 关键关注点，由系统从画像的传播价值和可剪机会中推荐，用户可多选或补充。
 - 复用边界：仅本视频、同对象素材、手动选择素材。
-- CTA、品牌语气、禁用内容和合规限制。
+- 必须表达、禁止表达、CTA、品牌语气和合规限制。
 
-这份 `CreativeBrief` 是后续策略、检索和生成的唯一配置入口。未确认的低置信度分类不得自动扩大素材复用范围。
+简单模式下，用户只需选择运营目标和目标平台，系统根据视频画像生成建议策略；高级模式允许用户直接提供完整策略。两种模式最终都保存为 `CreativeBrief`，并记录策略来自用户还是系统建议。
 
-### 阶段 E：关键内容发现与素材检索
+这份 `CreativeBrief` 只描述运营目标和策略，并必须引用一个已确认的 `VideoPortrait` 版本。后续切片的完整输入是 `VideoPortrait + CreativeBrief`；二者任何一方变化都要重新评估候选和方案。未确认的低置信度实体不得自动扩大素材复用范围。
 
-系统先为当前视频生成 `SemanticSegment` 和 `ClipCandidate`：
+### 阶段 F：根据画像切片与素材检索
+
+系统从画像中的时间单元和可剪机会生成 `ClipCandidate`，而不是重新从零解释原视频：
 
 - 有明确时间边界。
 - 关联字幕、OCR、画面、音频和来源证据。
 - 有内容角色，如 hook、context、conflict、proof、turning_point、payoff、cta。
 - 有运营价值分、完整性分、画面质量分、风险分和理由。
 
-只有在 Brief 允许时，才检索历史 `ClipAsset`。复用采用两层规则：
+候选评分同时读取画像的内容价值、完整性/风险约束和 Brief 的运营目标。只有在 Brief 允许时，才检索历史 `ClipAsset`。复用采用两层规则：
 
 **硬门槛：**
 
@@ -192,7 +214,7 @@
 
 第一版不需要先上向量数据库。可用结构化标签、实体 ID、角色、目标和文本相似度完成候选召回；数据量增长后再引入 embedding 索引。
 
-### 阶段 F：生成 1 到多个成片方案
+### 阶段 G：组合生成 1 到多个新视频
 
 系统生成 `CampaignPlan`，其中每个 `OutputPlan` 是独立策略：
 
@@ -211,13 +233,13 @@
 
 生成算法分三步：
 
-1. 规则引擎按时间信号和 Profile 生成可定位候选。
-2. LLM 只基于候选、证据、Brief 和可信资料做语义评分、结构编排和文案。
+1. 规则引擎从已确认画像的时间单元中生成可定位候选，并遵守画像中的完整性和风险边界。
+2. LLM 只基于视频画像、候选、Brief 和引用证据做语义评分、结构编排和文案。
 3. 确定性校验器检查时间边界、重复、时长、来源可用性、事实支撑和风险。
 
 没有足够证据时应进入 `needs_review`，不能再用均匀切段伪装为关键内容发现。
 
-### 阶段 G：编辑、渲染与交付
+### 阶段 H：编辑、渲染与交付
 
 工作台提供轻量但真实的编辑能力：
 
@@ -243,12 +265,13 @@
 
 ```text
 UI / Workflow
-  Clip Entry -> Analysis Review -> Creative Brief -> Campaign Editor -> Render Results
+  Clip Entry -> Analysis Review -> Video Portrait -> Creative Brief -> Campaign Editor -> Render Results
 
 Application Services
   IngestCoordinator
   AnalysisCoordinator
   EvidenceEnrichmentService
+  VideoPortraitService
   BriefService
   CandidateService
   MaterialRetrievalService
@@ -257,7 +280,7 @@ Application Services
 
 Domain
   VideoAsset / SourceSnapshot / AnalysisBundle / EvidenceRecord
-  CreativeBrief / SemanticSegment / ClipAsset
+  VideoPortrait / CreativeBrief / SemanticSegment / ClipAsset
   CampaignPlan / OutputPlan / Timeline / RenderJob / RenderArtifact
 
 Adapters
@@ -305,6 +328,8 @@ type SourceAcquisitionResult = {
 8. `analysis_summary`
 
 每阶段记录 `pending/running/completed/degraded/failed`，允许缺少某个可选适配器时继续，同时在 UI 说明分析质量。
+
+分析流水线的输出是可追溯的观察与证据，不是最终画像。`VideoPortraitService` 在分析、可信资料和用户确认完成后生成画像；切片服务只接受已保存的画像版本。
 
 ### 5.4 可信证据层
 
@@ -373,15 +398,45 @@ type EvidenceRecord = {
 
 `domainKey` 应由确认后的实体 ID 生成，而不是由用户上传前输入的自由文本直接生成。
 
-### 6.4 CreativeBrief
+### 6.4 VideoPortrait
+
+`VideoPortrait` 是分析准备工作的最终产物，也是切片的直接内容依据：
+
+- `id`, `jobId`, `version`, `status`
+- `sourceAssetIds`, `analysisBundleIds`, `evidenceIds`
+- `contentType`, `contentSubtype`
+- `entityIds`, `people`, `products`, `places`, `topics`
+- `summary`, `facts`, `claims`, `uncertainties`
+- `narrativeStructure` 或 `processStructure`
+- `timelineUnits[]`
+- `valueMap`: knowledge/emotion/entertainment/practical/commercial
+- `clipOpportunities[]`
+- `integrityConstraints`: 对白、步骤、事件和前后文保护
+- `riskBoundaries`
+- `quality`, `degradedReasons`, `missingContext`
+- `createdAt`, `confirmedAt`
+
+其中每个 `timelineUnit` 至少包含：
+
+- `sourceAssetId`, `startMs`, `endMs`
+- `role`, `summary`
+- `entityIds`, `topicTags`
+- `valueSignals`, `riskSignals`
+- `evidenceIds`
+
+一个任务只有一个源视频时，画像直接描述该视频；多个源视频时，画像同时保留每个来源的时间单元和任务级综合理解，不能丢失片段所属源。
+
+画像状态为 `draft -> needs_confirmation -> confirmed -> stale`。只有 `confirmed` 画像可以进入正式切片；允许用户生成未确认预览，但必须明确标记为低置信度草稿。
+
+### 6.5 CreativeBrief
 
 - `id`, `jobId`, `version`
 - `sourceAssetIds`
-- `analysisBundleIds`
-- `confirmedContentType`
-- `confirmedEntityIds`
+- `videoPortraitId`, `videoPortraitVersion`
 - `audience`
 - `objective`, `targetPlatforms`
+- `strategySource`: user/generated/hybrid
+- `strategySummary`
 - `outputCount`, `durationTargets`
 - `focusPoints`
 - `mustInclude`, `mustAvoid`
@@ -390,7 +445,9 @@ type EvidenceRecord = {
 - `userEvidenceIds`
 - `status`: draft/needs_confirmation/confirmed
 
-### 6.5 ClipAsset
+`CreativeBrief` 不重复保存画像事实，只保存运营目标、策略和用户约束。
+
+### 6.6 ClipAsset
 
 保留现有 `ClipAsset`，补充：
 
@@ -404,13 +461,13 @@ type EvidenceRecord = {
 
 ClipAsset 初期仍可只保存源区间，不必物理切出独立文件；但必须确保原媒体的持久保存和可访问性。
 
-### 6.6 CampaignPlan 与 OutputPlan
+### 6.7 CampaignPlan 与 OutputPlan
 
 现有单个 `VideoEditPlan` 演进为：
 
 ```text
 CampaignPlan
-  id / jobId / briefId / version / status
+  id / jobId / portraitId / briefId / version / status
   outputs[]
 
 OutputPlan
@@ -423,14 +480,19 @@ OutputPlan
 
 时间线中的每个片段必须保留真实 `sourceAssetId`，渲染层按它解析媒体路径。
 
-### 6.7 RenderJob 与 RenderArtifact
+### 6.8 RenderJob 与 RenderArtifact
 
 - `RenderJob`: outputPlanId、planVersion、status、progress、error、startedAt、finishedAt。
 - `RenderArtifact`: filePath/storageKey、mimeType、size、duration、checksum、download URL、retentionUntil。
 
 ## 7. Profile 与策略引擎
 
-现有 9 个 `ContentProfile` 可以保留，但要从静态文案升级为可执行策略：
+需要明确区分两个容易混淆的概念：
+
+- `ContentProfile`：系统内置的分类剪辑规则模板，例如游戏、短剧、教程；它不是某条视频的画像。
+- `VideoPortrait`：基于某个任务实际视频、证据和用户修正生成的实例化画像。
+
+现有 9 个 `ContentProfile` 可以保留，但要从静态文案升级为生成画像和执行切片时使用的规则模板：
 
 - 分类提示和实体类型。
 - 语义段角色。
@@ -442,7 +504,7 @@ OutputPlan
 
 例如游戏不应只判断 `game`，还要结合 FPS/MOBA/RPG、具体游戏和运营目标；产品评测重视测试证据和结论完整性；短剧保护对白与反转链；教程保护步骤顺序。
 
-LLM 输出必须使用结构化 schema，并经过以下校验：
+画像生成和方案生成的 LLM 输出都必须使用独立的结构化 schema，并经过以下校验：
 
 - 时间边界来自已有 segment/candidate。
 - 引用的 evidence 存在。
@@ -462,10 +524,11 @@ LLM 输出必须使用结构化 schema，并经过以下校验：
 使用真实可点击阶段，而不是装饰性步骤：
 
 1. **来源**：源视频列表、添加 URL/上传、预览、平台元数据、媒体可用性。
-2. **理解**：进度、字幕、语义段、分类/实体、风险。
-3. **资料与目标**：可信来源、用户资料、CreativeBrief。
-4. **方案**：多输出策略、候选素材和采用理由。
-5. **编辑与导出**：时间线、字幕/BGM、渲染结果。
+2. **分析与资料**：进度、字幕、语义段、可信来源、用户资料和风险。
+3. **视频画像**：内容身份、结构、时间单元、传播价值、可剪机会、限制和确认状态。
+4. **运营策略**：目标、受众、平台、数量、关注点、复用边界和 CreativeBrief。
+5. **切片与组合**：候选片段、历史素材、采用理由和多输出结构。
+6. **编辑与导出**：时间线、字幕/BGM、渲染结果。
 
 工作台保持紧凑：视频预览不占据整个首屏；当前阶段的主要操作只有一个，辅助操作放在上下文区域。
 
@@ -497,6 +560,9 @@ LLM 输出必须使用结构化 schema，并经过以下校验：
 | `GET /api/video/analyses/:id` | 返回分阶段进度和 bundle |
 | `PATCH /api/video/analyses/:id/confirmation` | 确认分类、实体和事实修正 |
 | `POST /api/video/evidence` | 添加用户文本、URL 或文件资料 |
+| `POST /api/video/portraits` | 从分析、证据和用户修正生成视频画像 |
+| `GET /api/video/portraits/:id` | 返回画像版本、质量和确认状态 |
+| `PATCH /api/video/portraits/:id` | 修正或确认视频画像 |
 | `POST /api/video/briefs` | 创建或更新 CreativeBrief |
 | `POST /api/video/campaigns` | 生成多输出 CampaignPlan |
 | `PATCH /api/video/output-plans/:id` | 保存时间线和编辑状态 |
@@ -504,6 +570,8 @@ LLM 输出必须使用结构化 schema，并经过以下校验：
 | `GET /api/video/renders/:id` | 查询状态和下载产物 |
 
 迁移期间 `/api/video/analyze` 和 `/api/video/edit-plan` 调用新的 application service，响应保持兼容；前端不再传回整个 analysis bundle。
+
+兼容是分阶段的：Phase 4 完成前保留旧 edit-plan 行为；Phase 4 后，`/api/video/edit-plan` 必须在服务端解析最新 confirmed portrait。没有已确认画像时返回 `409 portrait_confirmation_required`，不能继续接受客户端裸 bundle 绕过画像。
 
 ## 10. 持久化与任务执行
 
@@ -539,7 +607,9 @@ LLM 输出必须使用结构化 schema，并经过以下校验：
 
 ### 产品指标
 
-- 从输入到首个可用方案的时间。
+- 从输入到首个可确认画像的时间。
+- 画像确认前后的字段修改率和时间单元修正率。
+- 从画像确认到首个可用方案的时间。
 - 用户确认分类/实体的修改率。
 - 推荐片段采用率、删除率和边界调整量。
 - 多输出之间的素材重复率。
@@ -565,9 +635,11 @@ LLM 输出必须使用结构化 schema，并经过以下校验：
 
 1. 一个本地视频和一个受支持 URL 都能建档、预览并显示来源能力。
 2. 分析结果可持久化、可恢复、可展示来源和质量降级。
-3. 用户可以在分析后确认分类/实体，添加可信资料和运营约束。
-4. 系统根据 confirmed Brief 生成至少 2 个有明确差异的输出方案。
-5. 历史素材只有在实体、权限和复用策略匹配时才会被推荐和使用。
-6. 编辑器保留每个时间线片段的真实源资产，修改可保存。
-7. 渲染产物真实包含画幅、字幕、原声/BGM 策略并可下载。
-8. 所有重要事实和片段选择有可追溯证据，低置信度场景会要求确认而不是伪造完成。
+3. 用户可以在分析后确认分类/实体，添加可信资料和事实修正。
+4. 系统基于分析、可信资料和用户确认生成可持久化、可版本化、可确认的视频画像。
+5. 用户确认运营目标或策略后，系统以 `VideoPortrait + CreativeBrief` 为输入生成有证据的切片候选。
+6. 系统把候选片段组合成至少 1 个新视频；请求多输出时，各输出有明确策略差异。
+7. 历史素材只有在画像实体、权限和复用策略匹配时才会被推荐和使用。
+8. 编辑器保留每个时间线片段的真实源资产，修改可保存。
+9. 渲染产物真实包含画幅、字幕、原声/BGM 策略并可下载。
+10. 所有画像事实和片段选择有可追溯证据，低置信度场景会要求确认而不是伪造完成。

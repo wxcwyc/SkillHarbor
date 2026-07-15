@@ -2,7 +2,7 @@
 
 **日期：** 2026-07-15
 **依赖方案：** `docs/plans/2026-07-15-videoops-content-to-campaign-system-design.md`
-**目标：** 在不破坏现有本地上传、YouTube 分析、VideoOps 计划和 FFmpeg 渲染能力的前提下，分阶段完成“输入 -> 理解 -> 可信资料 -> Brief -> 多方案 -> 复用 -> 编辑 -> 成片”的产品闭环。
+**目标：** 在不破坏现有本地上传、YouTube 分析、VideoOps 计划和 FFmpeg 渲染能力的前提下，分阶段完成“输入 -> 分析与可信资料 -> 视频画像 -> 运营目标/策略 -> 按画像切片 -> 组合新视频 -> 编辑与成片”的产品闭环。
 
 ## 1. 实施约束
 
@@ -22,8 +22,10 @@
 - 本地视频和受支持 URL 统一创建 `VideoAsset`，并显示 metadata/transcript/media 的独立能力状态。
 - `VideoAnalysisBundle` 有独立 ID、版本、持久化记录和分阶段质量状态。
 - 系统能自动接入可用的字幕/ASR、FFmpeg 信号、抽帧、OCR/视觉摘要，并允许降级。
-- 用户可查看和修正分类/实体，可添加文本、URL、文件资料和必须/禁止约束。
-- 系统基于确认后的 `CreativeBrief` 生成 1 到多个有实质差异的输出方案。
+- 用户可查看和修正分类/实体，可添加文本、URL、文件形式的可信资料和事实修正。
+- 系统把分析、证据、可信资料和用户修正生成独立的 `VideoPortrait`，并支持持久化、版本和确认。
+- 用户在画像确认后配置运营目标与策略，形成只描述运营意图的 `CreativeBrief`。
+- 系统只基于 `VideoPortrait + CreativeBrief` 生成切片，并组合成 1 到多个有实质差异的新视频方案。
 - 历史 ClipAsset 只有通过对象、复用范围、媒体可用性和风险校验后才可推荐。
 - 编辑器保存真实多源时间线，渲染器消费相同计划版本。
 - MP4 输出执行画幅、字幕、原声/BGM 策略并生成可下载的产物记录。
@@ -31,7 +33,8 @@
 ### 质量标准
 
 - 关键候选都有时间边界、理由和 evidence ID。
-- 用户修改分类/实体后，旧 Brief 和计划不会被静默继续使用。
+- 用户修改分析事实、资料、分类或实体后，旧画像标记 stale；旧 Brief 和计划不会被静默继续使用。
+- 每个切片候选都能追溯到画像时间单元，而不是仅追溯到一段无结构的原始分析文本。
 - LLM 失败不丢失已完成的确定性分析；输出明确标记降级。
 - 重试分析、生成和渲染具有幂等语义，不重复创建不可控记录。
 - 目标测试、TypeScript 检查通过；全量测试中的既有失败单独记录，不能混为本阶段回归。
@@ -58,8 +61,8 @@
 
 - `src/video/ingest.ts` 演进为来源获取协调器。
 - `src/video/analyze.ts` 演进为分阶段分析协调器。
-- `src/video/edit-plan.ts` 拆分候选生成和 Campaign 规划，但保留兼容函数。
-- `src/ui/clip/video-editor.tsx` 逐步拆出分析、Brief、方案和导出阶段。
+- `src/video/edit-plan.ts` 拆分为画像驱动的候选生成和 Campaign 规划，但保留兼容函数。
+- `src/ui/clip/video-editor.tsx` 逐步拆出分析、画像、Brief、方案和导出阶段。
 - `/api/youtube/local-upload` 保留兼容，内部转调新的通用上传服务。
 
 ### 逐步退役
@@ -78,8 +81,8 @@
 | Phase 1 | 统一输入、来源状态和简化首页 | Phase 0 |
 | Phase 2 | 可持久化、可恢复的多模态分析 | Phase 1 |
 | Phase 3 | 实体确认、可信资料和用户上下文 | Phase 2 |
-| Phase 4 | CreativeBrief 和可执行 Profile | Phase 3 |
-| Phase 5 | 证据驱动的多输出 CampaignPlan | Phase 4 |
+| Phase 4 | 生成、确认和持久化视频画像 | Phase 3 |
+| Phase 5 | 运营策略、画像驱动切片和多输出 CampaignPlan | Phase 4 |
 | Phase 6 | 真实素材检索与多源编排 | Phase 5 |
 | Phase 7 | 多输出编辑器与计划版本保存 | Phase 5；多源需 Phase 6 |
 | Phase 8 | 忠实渲染、产物和下载 | Phase 7 |
@@ -290,18 +293,81 @@ API 只接收 `assetId` 和可选强制重跑参数；前端不再传回 bundle�
 - `src/ui/clip/video-editor.tsx`
 - 对应 API/UI tests
 
-支持文本、URL 和文件；支持必须表达、禁止表达、事实修正、目标受众。资料位置在分析结果之后，不回到首页。
+支持文本、URL 和文件；支持事实补充、事实修正、背景说明和资料停用。资料位置在分析结果之后，不回到首页；必须表达、禁止表达和目标受众留到画像生成后的运营策略阶段。
 
 **Phase 3 验收：**
 
 - 用户能看到系统为何判断为某个游戏/产品/主题并确认或修正。
 - 自动资料有来源 URL 和信任等级。
-- 用户资料能被保存、停用并关联到后续 Brief。
+- 用户资料能被保存、停用并关联到后续视频画像。
 - 低置信度实体默认只允许当前视频复用。
 
-## 9. Phase 4：CreativeBrief 与可执行 Profile
+## 9. Phase 4：生成并确认视频画像
 
-### Task 4.1：CreativeBrief 模型和版本
+### Task 4.1：VideoPortrait 模型和 Store
+
+**新增：**
+
+- `src/video/portrait/types.ts`
+- `src/video/portrait/store.ts`
+- `test/video/video-portrait-store.test.ts`
+
+画像必须有独立 ID、job ID、版本、source asset IDs、analysis bundle IDs、evidence IDs 和 `draft/needs_confirmation/confirmed/stale` 状态。画像时间单元必须保留真实源、时间边界和 evidence IDs；VideoOpsJob 同步增加 `portraiting/portrait_ready/portrait_confirmed` 阶段状态。
+
+### Task 4.2：VideoPortraitService
+
+**新增：**
+
+- `src/video/portrait/service.ts`
+- `src/video/portrait/schema.ts`
+- `test/video/video-portrait-service.test.ts`
+
+服务输入只能是已保存的 AnalysisBundle、有效 EvidenceRecord 和用户确认结果，输出包括内容身份、摘要、结构、时间单元、价值地图、可剪机会、完整性约束、风险和质量。LLM 可负责语义聚合，确定性校验器负责来源、时间边界和 evidence 引用；LLM 不可用时生成结构化降级画像并记录 `degradedReasons`，仍允许用户审查和确认。
+
+### Task 4.3：用 ContentProfile 辅助画像生成
+
+**修改：**
+
+- `src/video/content-profiles.ts`
+- 新增 portrait profile schema/tests
+
+为每类补充画像结构提示、实体类型、时间单元角色、价值维度、完整性约束和风险规则。`ContentProfile` 是系统模板，`VideoPortrait` 是具体视频实例，二者不得共用同一个持久化类型。
+
+### Task 4.4：画像 API、确认与失效传播
+
+**新增：**
+
+- `app/api/video/portraits/route.ts`
+- `app/api/video/portraits/[portraitId]/route.ts`
+- `src/video/portrait/staleness.ts`
+- 对应 API tests
+
+分析、有效资料、实体或事实修正发生变化时，关联画像变为 stale；画像变化继续使依赖的 Brief、CampaignPlan 和候选失效。正式切片只接受 confirmed 画像。
+
+Phase 4 完成时同步改造兼容 `/api/video/edit-plan`：服务端解析最新 confirmed portrait；没有画像时返回 `409 portrait_confirmation_required`，不再接受客户端裸 AnalysisBundle 直接切片。
+
+### Task 4.5：画像工作台
+
+**拆分：**
+
+- `src/ui/clip/video-editor.tsx`
+- `src/ui/clip/source-panel.tsx`
+- `src/ui/clip/analysis-panel.tsx`
+- `src/ui/clip/video-portrait-panel.tsx`
+
+画像面板展示内容身份、内容摘要、结构、时间单元、传播价值、可剪机会、限制、引用和质量降级。用户可修正后确认；时间单元点击应跳转视频对应区间。
+
+**Phase 4 验收：**
+
+- 分析和资料准备完成后必然产生一份独立 VideoPortrait 或明确的 `needs_review` 原因。
+- 画像刷新后可恢复，并能追溯到分析版本和 evidence。
+- 用户能修正和确认画像，点击时间单元能播放正确源视频区间。
+- 分析或资料变化会使旧画像及下游产物失效。
+- 尚未确认的画像不能进入正式切片。
+
+## 10. Phase 5：运营策略、画像驱动切片与多输出 CampaignPlan
+
+### Task 5.1：CreativeBrief 模型和版本
 
 **新增：**
 
@@ -311,43 +377,23 @@ API 只接收 `assetId` 和可选强制重跑参数；前端不再传回 bundle�
 - `app/api/video/briefs/route.ts`
 - `test/video/brief-service.test.ts`
 
-Brief 只能引用已保存的分析和 evidence。分类、实体或关键事实变化时，旧 Brief 标记 stale。
+Brief 必须引用 confirmed `videoPortraitId + version`，只保存目标受众、运营目标、平台、数量、长度、关注点、复用边界、必须/禁止表达、语气和 CTA。用户只提供目标时，系统根据画像生成建议策略；用户也可直接输入策略，记录 `strategySource`。画像版本变化时 Brief 标记 stale。
 
-### Task 4.2：Profile 执行规则
+### Task 5.2：切片执行 Profile
 
 **修改：**
 
 - `src/video/content-profiles.ts`
 - `src/video/edit-plan.ts`
-- 新增 profile schema/tests
+- 新增 slicing profile schema/tests
 
-为每类补充：实体类型、segment roles、信号权重、边界策略、objective 权重、风险规则和平台约束。移除通用 profile 中硬编码的 `genre: "game"`。
+为每类补充切片角色、信号权重、边界策略、objective 权重、风险规则和平台约束。移除通用 profile 中硬编码的 `genre: "game"`。
 
-### Task 4.3：工作台阶段化
+### Task 5.3：画像驱动候选资产化
 
-**拆分：**
+新增 `CandidateService`，只能从 `VideoPortrait.timelineUnits` 和 `clipOpportunities` 生成带 evidence、角色、多维分数和风险的候选。候选评分同时读取画像的价值/完整性约束和 Brief 的运营目标；禁止直接使用客户端上传的裸 bundle 绕过画像。
 
-- `src/ui/clip/video-editor.tsx`
-- `src/ui/clip/source-panel.tsx`
-- `src/ui/clip/analysis-panel.tsx`
-- `src/ui/clip/brief-panel.tsx`
-
-顶部阶段必须能跳转并显示真实状态。主要流程是：查看分析 -> 补充资料 -> 确认 Brief -> 生成方案。
-
-**Phase 4 验收：**
-
-- 用户无需在上传前知道内容分类。
-- 系统根据分析推荐关注点，用户在 Brief 中确认。
-- Brief 是方案生成的唯一输入，不再散落 query param 和 keyword 输入。
-- 不同内容类型采用不同候选和边界规则。
-
-## 10. Phase 5：多输出 CampaignPlan
-
-### Task 5.1：候选资产化
-
-新增 `CandidateService`，将 SemanticSegment 转为带 evidence、角色、多维分数和风险的候选。候选评分拆分为确定性基线与 LLM 增强，二者都可检查。
-
-### Task 5.2：CampaignPlan 模型
+### Task 5.4：CampaignPlan 模型
 
 **新增/修改：**
 
@@ -357,28 +403,29 @@ Brief 只能引用已保存的分析和 evidence。分类、实体或关键事�
 - `app/api/video/campaigns/route.ts`
 - `test/video/campaign-planner.test.ts`
 
-一个 Campaign 包含 1 到多个 OutputPlan，每个输出有独立 angle、hypothesis、时长、平台、时间线和文案。
+一个 Campaign 引用固定 portrait/brief 版本，包含 1 到多个 OutputPlan；每个输出有独立 angle、hypothesis、时长、平台、时间线和文案。
 
-### Task 5.3：LLM 结构化策略
+### Task 5.5：LLM 结构化策略
 
-LLM 输入限于 Brief、候选摘要、可信 evidence 和平台规则。输出经过 schema、时间边界、事实引用、时长、重复和风险校验。失败时返回确定性单方案或 `needs_review`，不能静默生成模板化假方案。
+LLM 输入限于已确认画像、Brief、候选摘要、引用 evidence 和平台规则。输出经过 schema、画像时间边界、事实引用、时长、重复和风险校验。失败时返回确定性单方案或 `needs_review`，不能静默生成模板化假方案。
 
-### Task 5.4：多样性约束
+### Task 5.6：运营策略 UI 与多样性约束
 
-增加跨输出重复度上限、不同 hook/angle 和素材预算。允许同一高价值 payoff 被复用，但必须解释其必要性。
+新增 `src/ui/clip/brief-panel.tsx`。系统从画像推荐受众、关注点、输出数量和长度，用户确认运营策略后再启动切片。增加跨输出重复度上限、不同 hook/angle 和素材预算；允许同一高价值 payoff 被复用，但必须解释其必要性。
 
 **Phase 5 验收：**
 
 - 用户可请求 1、2 或 3 个输出。
+- 生成请求明确引用 confirmed portrait 和 confirmed Brief 版本。
 - 至少两个输出在 hook、结构或目标上有实质差异。
-- 每个片段可追溯到 source asset、segment 和 evidence。
+- 每个片段可追溯到 portrait timeline unit、source asset 和 evidence。
 - hook、caption、CTA 和 risk 不再都是固定模板。
 
 ## 11. Phase 6：素材检索与多源编排
 
 ### Task 6.1：补全 ClipAsset 复用元数据
 
-增加 entity、topic、rights、media availability、fingerprint、technical quality 和 evidence IDs。为现有记录提供兼容默认值。
+增加 source portrait ID/version、portrait timeline unit ID、entity、topic、rights、media availability、fingerprint、technical quality 和 evidence IDs。为现有记录提供兼容默认值。
 
 ### Task 6.2：MaterialRetrievalService
 
@@ -389,11 +436,11 @@ LLM 输入限于 Brief、候选摘要、可信 evidence 和平台规则。输出
 - `src/video/retrieval/service.ts`
 - `test/video/material-retrieval.test.ts`
 
-先执行硬门槛，再按相关性、目标、角色、质量、多样性和风险排序。第一版使用结构化索引和文本相似度，不上向量数据库。
+服务输入为当前 confirmed VideoPortrait 和 CreativeBrief。先执行硬门槛，再按画像对象/主题相关性、运营目标、角色、质量、多样性和风险排序。第一版使用结构化索引和文本相似度，不上向量数据库。
 
 ### Task 6.3：复用确认 UI
 
-在方案阶段显示推荐素材、来源视频、匹配理由、允许复用原因和预览。用户可以采用、拒绝或只对本次任务启用。
+在方案阶段显示推荐素材、来源视频、与当前画像的匹配理由、允许复用原因和预览。用户可以采用、拒绝或只对本次任务启用。
 
 ### Task 6.4：多源计划
 
@@ -402,6 +449,7 @@ LLM 输入限于 Brief、候选摘要、可信 evidence 和平台规则。输出
 **Phase 6 验收：**
 
 - 不同游戏/产品素材不会因同一内容大类而互相推荐。
+- 每个复用候选都说明与当前画像哪些对象、主题或结构单元匹配。
 - media 不可访问或 scope 不允许的片段不会进入候选。
 - 用户采用历史片段后，OutputPlan 和渲染输入保留真实来源。
 - 当前视频单独生成路径不受影响。
@@ -492,7 +540,7 @@ API 返回 render ID，前端轮询状态。初期 worker 可在同进程执行�
 
 ### Task 9.1：Repository 边界和原子写
 
-为 asset、analysis、evidence、brief、campaign、clip 和 render 建立 repository interface。JSON 实现使用临时文件 + rename 原子写和简单锁，避免并发覆盖。
+为 asset、analysis、evidence、portrait、brief、campaign、clip 和 render 建立 repository interface。JSON 实现使用临时文件 + rename 原子写和简单锁，避免并发覆盖。
 
 ### Task 9.2：持久媒体目录
 
@@ -504,7 +552,7 @@ API 返回 render ID，前端轮询状态。初期 worker 可在同进程执行�
 
 ### Task 9.4：指标和审计日志
 
-记录来源获取、分析阶段、LLM fallback、候选采用、渲染结果和用户修正。日志不能包含 API key 或整份敏感用户资料。
+记录来源获取、分析阶段、画像生成/确认、LLM fallback、候选采用、渲染结果和用户修正。日志不能包含 API key 或整份敏感用户资料。
 
 ### Task 9.5：数据迁移评估
 
@@ -512,7 +560,7 @@ API 返回 render ID，前端轮询状态。初期 worker 可在同进程执行�
 
 **Phase 9 验收：**
 
-- 进程重启后资产、分析、方案和渲染状态一致。
+- 进程重启后资产、分析、画像、方案和渲染状态一致。
 - 并发更新不会破坏 JSON。
 - 丢失媒体有明确状态和修复入口。
 - 可定位每个失败阶段和 provider fallback。
@@ -521,23 +569,23 @@ API 返回 render ID，前端轮询状态。初期 worker 可在同进程执行�
 
 ### 场景 A：本地游戏长视频
 
-上传 -> 自动识别候选游戏 -> 用户确认 -> 补充官方资料 -> 选择涨粉/抖音/2 个输出 -> 生成“15 秒反杀钩子版”和“30 秒过程价值版” -> 调整时间线 -> 渲染两个 9:16 MP4。
+上传 -> 自动识别候选游戏 -> 用户确认并补充官方资料 -> 生成包含比赛结构、反杀时间单元和传播价值的视频画像 -> 确认涨粉/抖音/2 个输出策略 -> 按画像切片并组合“15 秒反杀钩子版”和“30 秒过程价值版” -> 调整时间线 -> 渲染两个 9:16 MP4。
 
 ### 场景 B：YouTube 教程
 
-输入 URL -> iframe 预览 -> 获取公开元数据和字幕 -> 识别教程步骤 -> 用户补充必须保留的警告 -> 生成知识摘要版和操作步骤版 -> 输出带字幕视频。
+输入 URL -> iframe 预览 -> 获取公开元数据和字幕 -> 识别教程步骤 -> 用户补充可信警告资料 -> 生成含完整步骤和错误边界的视频画像 -> 在策略中确认必须保留的警告 -> 按画像生成知识摘要版和操作步骤版 -> 输出带字幕视频。
 
 ### 场景 C：抖音分享链接
 
-输入 URL -> 识别平台 -> 明确 `needs_upload` -> 用户上传原文件补全同一资产/任务 -> 进入正常分析，不误走 YouTube API。
+输入 URL -> 识别平台 -> 明确 `needs_upload` -> 用户上传原文件补全同一资产/任务 -> 进入正常分析并生成画像，不误走 YouTube API。
 
 ### 场景 D：种草视频与用户资料
 
-上传产品实测视频 -> 识别产品 -> 用户添加官网参数和“禁止医疗功效表述” -> 生成种草与转化两个版本 -> 每个卖点能追溯到视频或用户/官方 evidence。
+上传产品实测视频 -> 识别产品 -> 用户添加官网参数 -> 生成事实、测试过程、卖点证据和风险边界画像 -> 在运营策略中添加“禁止医疗功效表述” -> 按画像生成种草与转化两个版本 -> 每个卖点能追溯到画像时间单元和用户/官方 evidence。
 
 ### 场景 E：同一对象素材复用
 
-新视频确认实体为已归档游戏 -> 系统只推荐同一实体且允许复用的历史片段 -> 用户加入一个补充 context 片段 -> 多源预览、保存和渲染成功。
+新视频画像确认实体为已归档游戏 -> 系统只推荐画像对象和运营策略匹配且允许复用的历史片段 -> 用户加入一个补充 context 片段 -> 多源预览、保存和渲染成功。
 
 ## 16. 每阶段验证模板
 
@@ -577,9 +625,9 @@ corepack pnpm exec tsc --noEmit
 第二里程碑完成 Phase 4 和 5，才形成第一个真正可用的单任务纵向闭环：
 
 ```text
-确认 CreativeBrief -> 关键候选 -> 1 到多个目标导向方案
+生成并确认视频画像 -> 确认运营 Brief -> 按画像切片 -> 组合 1 到多个新视频方案
 ```
 
 第三里程碑完成 Phase 6 和 7，让历史素材真正可复用并可编辑。最后完成 Phase 8 和 9，把忠实渲染、产物交付和运行可靠性补齐。每个里程碑都可独立演示，但只有完成 Phase 5 后才可以把系统描述为“从视频生成运营方案”的闭环。
 
-不要先扩展更多首页选项，也不要先增加更多静态 ContentProfile。当前最高优先级是让系统先知道视频是什么、依据是什么、用户确认什么，然后再生成方案。
+不要先扩展更多首页选项，也不要先增加更多静态 ContentProfile。当前最高优先级是把来源、分析、可信资料和用户修正稳定沉淀为真正被下游消费的视频画像；画像没有生成并确认前，不进入正式切片合成。
