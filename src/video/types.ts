@@ -17,6 +17,20 @@ export type VideoInputType = "url" | "upload";
 
 export type VideoIngestStatus = "pending" | "ready" | "needs_upload" | "failed";
 
+export type VideoCapabilityStatus = "pending" | "ready" | "needs_upload" | "unavailable" | "failed";
+
+export type VideoMetadataStatus = Exclude<VideoCapabilityStatus, "needs_upload">;
+
+export type VideoTranscriptStatus = Exclude<VideoCapabilityStatus, "needs_upload">;
+
+export type VideoMediaStatus = VideoCapabilityStatus;
+
+export type VideoAssetCapabilities = {
+  metadata: VideoMetadataStatus;
+  transcript: VideoTranscriptStatus;
+  media: VideoMediaStatus;
+};
+
 export type VideoContentType =
   | "game"
   | "short_drama"
@@ -44,6 +58,7 @@ export type VideoAsset = {
   source: VideoSource;
   inputType: VideoInputType;
   ingestStatus: VideoIngestStatus;
+  capabilities?: VideoAssetCapabilities;
   needsUpload: boolean;
   contentType?: VideoContentType;
   domainKey?: string;
