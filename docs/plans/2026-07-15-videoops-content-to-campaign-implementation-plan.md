@@ -18,7 +18,7 @@
 
 ### 功能标准
 
-- `/clip` 只负责一个或多个 URL、上传和最近任务，分析后才确认分类、实体、关注点和复用范围。
+- `/clip` 只负责一个或多个 URL、上传和最近任务，分析后才确认分类、实体和关注点；首期复用模式固定为同源，不在首页或工作台要求选择复用范围。
 - 本地视频和受支持 URL 统一创建 `VideoAsset`，并显示 metadata/transcript/media 的独立能力状态。
 - `VideoAnalysisBundle` 有独立 ID、版本、持久化记录和分阶段质量状态。
 - 系统能自动接入可用的字幕/ASR、FFmpeg 信号、抽帧、OCR/视觉摘要，并允许降级。
@@ -26,7 +26,8 @@
 - 系统把分析、证据、可信资料和用户修正生成独立的 `VideoPortrait`，并支持持久化、版本和确认。
 - 用户在画像确认后配置运营目标与策略，形成只描述运营意图的 `CreativeBrief`。
 - 系统只基于 `VideoPortrait + CreativeBrief` 生成切片，并组合成 1 到多个有实质差异的新视频方案。
-- 历史 ClipAsset 只有通过对象、复用范围、媒体可用性和风险校验后才可推荐。
+- 同一源视频可复用已确认画像，为不同平台、目标或策略生成新的 Brief 和 CampaignPlan，不重复执行完整分析。
+- Phase 0-5 不检索或编入任务外的历史 ClipAsset。
 - 编辑器保存真实多源时间线，渲染器消费相同计划版本。
 - MP4 输出执行画幅、字幕、原声/BGM 策略并生成可下载的产物记录。
 
@@ -83,7 +84,8 @@
 | Phase 3 | 实体确认、可信资料和用户上下文 | Phase 2 |
 | Phase 4 | 生成、确认和持久化视频画像 | Phase 3 |
 | Phase 5 | 运营策略、画像驱动切片和多输出 CampaignPlan | Phase 4 |
-| Phase 6 | 真实素材检索与多源编排 | Phase 5 |
+| Phase 6 | R2 同对象跨资产素材检索与多源编排（后续） | Phase 5 稳定后 |
+| 后续阶段 | R3 跨任务多源互补合成、R4 知识/结构复用的新创作 | Phase 6 稳定后另行设计 |
 | Phase 7 | 多输出编辑器与计划版本保存 | Phase 5；多源需 Phase 6 |
 | Phase 8 | 忠实渲染、产物和下载 | Phase 7 |
 | Phase 9 | 持久化、任务恢复、观测和迁移收尾 | 可与后段部分并行 |
@@ -377,7 +379,7 @@ Phase 4 完成时同步改造兼容 `/api/video/edit-plan`：服务端解析最�
 - `app/api/video/briefs/route.ts`
 - `test/video/brief-service.test.ts`
 
-Brief 必须引用 confirmed `videoPortraitId + version`，只保存目标受众、运营目标、平台、数量、长度、关注点、复用边界、必须/禁止表达、语气和 CTA。用户只提供目标时，系统根据画像生成建议策略；用户也可直接输入策略，记录 `strategySource`。画像版本变化时 Brief 标记 stale。
+Brief 必须引用 confirmed `videoPortraitId + version`，只保存目标受众、运营目标、平台、数量、长度、关注点、同源片段重复度规则、必须/禁止表达、语气和 CTA。首期 `reuseMode` 固定为 `same_source`，API 对其它值返回校验错误。用户只提供目标时，系统根据画像生成建议策略；用户也可直接输入策略，记录 `strategySource`。画像版本变化时 Brief 标记 stale。
 
 ### Task 5.2：切片执行 Profile
 
@@ -391,7 +393,7 @@ Brief 必须引用 confirmed `videoPortraitId + version`，只保存目标受众
 
 ### Task 5.3：画像驱动候选资产化
 
-新增 `CandidateService`，只能从 `VideoPortrait.timelineUnits` 和 `clipOpportunities` 生成带 evidence、角色、多维分数和风险的候选。候选评分同时读取画像的价值/完整性约束和 Brief 的运营目标；禁止直接使用客户端上传的裸 bundle 绕过画像。
+新增 `CandidateService`，只能从 `VideoPortrait.timelineUnits` 和 `clipOpportunities` 生成带 evidence、角色、多维分数和风险的候选。首期每个候选的 `sourceAssetId` 必须属于当前 `VideoOpsJob.sourceAssetIds`，不调用历史素材检索。候选评分同时读取画像的价值/完整性约束和 Brief 的运营目标；禁止直接使用客户端上传的裸 bundle 绕过画像。
 
 ### Task 5.4：CampaignPlan 模型
 
@@ -420,8 +422,12 @@ LLM 输入限于已确认画像、Brief、候选摘要、引用 evidence 和平�
 - 至少两个输出在 hook、结构或目标上有实质差异。
 - 每个片段可追溯到 portrait timeline unit、source asset 和 evidence。
 - hook、caption、CTA 和 risk 不再都是固定模板。
+- 同一资产以新平台或新策略再次创建 Brief 时复用 confirmed portrait，不重复运行完整分析。
+- API 无法通过伪造 `sourceAssetId` 把任务外历史素材写入 CampaignPlan。
 
-## 11. Phase 6：素材检索与多源编排
+## 11. Phase 6（后续）：R2 同对象跨资产素材检索与多源编排
+
+Phase 6 不属于首期同源闭环。只有 Phase 5 的画像版本、来源校验、权限字段和同源多输出稳定后才开始；Phase 0-5 的 UI 不展示本阶段入口。
 
 ### Task 6.1：补全 ClipAsset 复用元数据
 
@@ -453,6 +459,8 @@ LLM 输入限于已确认画像、Brief、候选摘要、引用 evidence 和平�
 - media 不可访问或 scope 不允许的片段不会进入候选。
 - 用户采用历史片段后，OutputPlan 和渲染输入保留真实来源。
 - 当前视频单独生成路径不受影响。
+
+R3“跨任务多源互补合成”和 R4“知识/结构复用的新创作”不并入 Phase 6。二者需要分别补充任务级综合画像、互补性排序、事实时效校验，以及新脚本/旁白/视觉素材的生成与权利模型，待 R2 稳定后单独制定方案。
 
 ## 12. Phase 7：多输出编辑器
 
@@ -628,6 +636,6 @@ corepack pnpm exec tsc --noEmit
 生成并确认视频画像 -> 确认运营 Brief -> 按画像切片 -> 组合 1 到多个新视频方案
 ```
 
-第三里程碑完成 Phase 6 和 7，让历史素材真正可复用并可编辑。最后完成 Phase 8 和 9，把忠实渲染、产物交付和运行可靠性补齐。每个里程碑都可独立演示，但只有完成 Phase 5 后才可以把系统描述为“从视频生成运营方案”的闭环。
+第三里程碑先完成 Phase 7-9，让同源方案可编辑、可渲染、可恢复；Phase 6 作为后续增强，让同对象历史素材在明确授权后可复用。R3/R4 再单独规划。每个里程碑都可独立演示，但只有完成 Phase 5 后才可以把系统描述为“从视频生成运营方案”的闭环。
 
 不要先扩展更多首页选项，也不要先增加更多静态 ContentProfile。当前最高优先级是把来源、分析、可信资料和用户修正稳定沉淀为真正被下游消费的视频画像；画像没有生成并确认前，不进入正式切片合成。
