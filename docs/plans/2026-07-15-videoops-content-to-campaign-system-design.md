@@ -118,7 +118,7 @@
 
 ### 阶段 B：来源信息与内容理解
 
-系统并行执行：
+系统先并行执行低成本的元数据、技术探测和确定性时序信号，再按“字幕 -> 语音 -> 画面”的成本阶梯补足内容理解：
 
 1. 平台元数据：标题、作者、发布时间、描述、封面、时长、原始 URL、平台 ID。
 2. 技术分析：编码、分辨率、帧率、音轨、时长、画幅。
@@ -127,6 +127,20 @@
 5. 视觉理解：受控抽帧、OCR、关键画面摘要、主体和场景识别。
 6. 内容结构：把长视频切成语义段、事件段或剧情单元，每段有时间边界和证据。
 7. 初步分类：内容类型、具体对象、候选受众、风险和置信度。
+
+#### 成本分层与升级条件
+
+| 层级 | 输入与处理 | 默认行为 | 升级条件 |
+|---|---|---|---|
+| L0 | 缓存、平台元数据、ffprobe、时长、镜头/静音/音量等本地确定性信号 | 总是执行或复用缓存 | 不直接产生语义结论 |
+| L1 | 平台人工字幕、自动字幕、已有逐字稿 | 最优先，保留原始时间轴和来源 | 字幕缺失、覆盖不足、无可靠时间轴或语言质量低 |
+| L2 | 音轨 ASR | 只转录字幕缺口或全片无字幕时执行 | 仍无法解释关键区间，或内容明显依赖画面 |
+| L3 | 稀疏抽帧、场景变化、相似帧去重、低分辨率 OCR | 只建立视觉候选和可定位证据 | 候选仍不确定、需要视觉证明或属于视觉主导内容 |
+| L4 | 视觉大模型 | 只分析筛选后的高价值/高不确定窗口 | 达到预算、证据覆盖目标或继续分析的边际价值不足时停止 |
+
+字幕不是有/无布尔值。系统必须计算 `coverageRatio`、时间戳精度、语言、人工/自动类型和空白区间。字幕覆盖充分时不重复跑全片 ASR；局部缺口只转录缺口及少量上下文。平台只提供全文但没有可靠时间轴时，可以保存全文用于分类，但不能据此制造切片时间点。
+
+视觉主导内容包括游戏实况、无对白混剪、产品操作演示、屏幕录制和重要信息主要存在于 UI/OCR 的视频。这些类型可以更早进入 L3，但仍不能默认逐帧调用视觉模型。
 
 系统不应只输出一个 `game` 标签，而应输出可确认的结构，例如：
 
@@ -360,11 +374,20 @@ type SourceAcquisitionResult = {
 };
 ```
 
-优先复用现有 YouTube 字幕/元数据服务。B站先实现公开元数据和字幕能力探测；TikTok、抖音、小红书保持合规的 `needs_upload` 降级，直到有允许的官方或用户授权接口。
+优先复用现有 YouTube 字幕/元数据服务，但必须区分官方接口与现有第三方/页面字幕能力：
+
+1. 先读取已持久化且版本兼容的字幕。
+2. 用户已经通过 OAuth 授权且视频属于其可管理频道时，优先使用 YouTube Data API `captions.list` 获取轨道，再用 `captions.download` 下载字幕。
+3. 对任意公开视频，YouTube Data API 的 API key 不能直接下载字幕；`captions.list/download` 都要求 OAuth。此时才使用现有 `youtube-watch` 或配置的 `supadata` provider，并明确记录 provider、失败和成本。
+4. YouTube 没有可用字幕但已有合法可分析媒体时，进入缺口 ASR；只有 iframe 而没有授权媒体时不能假装完成 ASR，应提示上传或以降级质量继续。
+
+`captions.list` 只返回字幕轨信息，不包含正文；系统不能把列到轨道误判为取得逐字稿。统一 `TimedTranscript` 保存完整文本、带时间轴 segment，并在 provider 真正返回词级时间戳时可选保存 tokens；不得根据句段时间人为伪造逐词时间。B站先实现公开元数据和字幕能力探测；TikTok、抖音、小红书保持合规的 `needs_upload` 降级，直到有允许的官方或用户授权接口。
+
+官方权限与配额依据：[YouTube Captions: list](https://developers.google.com/youtube/v3/docs/captions/list)、[YouTube Captions: download](https://developers.google.com/youtube/v3/docs/captions/download)。
 
 ### 5.3 分析流水线
 
-`AnalysisCoordinator` 应分阶段执行并保存中间结果：
+`AnalysisCoordinator` 应按成本策略分阶段执行并保存中间结果：
 
 1. `technical_probe`
 2. `transcript_acquisition`
@@ -376,6 +399,17 @@ type SourceAcquisitionResult = {
 8. `analysis_summary`
 
 每阶段记录 `pending/running/completed/degraded/failed`，允许缺少某个可选适配器时继续，同时在 UI 说明分析质量。
+
+Coordinator 每完成一层都运行质量门：检查文本覆盖、可定位时间单元、实体置信度、视觉依赖度和当前运营任务所需证据。满足目标就跳过更贵层级，并记录 `skippedReason: sufficient_evidence`；不满足时只把缺口区间传给下一层。每次分析保存 `analysisPolicyVersion`、provider、输入规模、缓存命中、估算/实际成本单位、耗时和升级原因，便于后续用真实数据调整预算。
+
+视觉默认预算采用可验证上限，而不是把整条视频送入模型：
+
+- 粗采样间隔默认 15 秒，`coarseFrameBudget = min(120, max(12, ceil(durationSec / 15)))`。
+- 先使用 FFmpeg 场景变化和感知哈希去重，再执行低分辨率 OCR。
+- 从字幕/ASR 关键词、音频峰值、镜头边界、OCR 和分类不确定性合并候选窗口。
+- 视觉大模型默认最多分析 12 个窗口，每个窗口取开始/中间/结束 3 帧，即最多 36 帧。
+- 游戏、产品演示等视觉主导类型可以调整窗口排序，但提高硬预算必须使用独立 policy version，并在 UI 提供“深度分析”重跑入口。
+- 同一帧和相同 provider/model 结果按内容 hash 缓存；新策略生成不得重复支付视频理解成本。
 
 分析流水线的输出是可追溯的观察与证据，不是最终画像。`VideoPortraitService` 在分析、可信资料和用户确认完成后生成画像；切片服务只接受已保存的画像版本。
 
@@ -424,6 +458,7 @@ type EvidenceRecord = {
 - `pipelineVersion`, `providerVersions`
 - `technicalMetadata`
 - `transcriptSegments`
+- `transcriptQuality`: provider、track kind、language、coverage、timestamp precision、gap ranges
 - `signals`
 - `semanticSegments`
 - `classificationCandidates`
@@ -431,6 +466,7 @@ type EvidenceRecord = {
 - `riskSignals`
 - `evidenceIds`
 - `quality`, `degradedReasons`
+- `analysisPolicyVersion`, `stageCosts`, `totalCostUnits`
 - `createdAt`
 
 ### 6.3 EntityProfile

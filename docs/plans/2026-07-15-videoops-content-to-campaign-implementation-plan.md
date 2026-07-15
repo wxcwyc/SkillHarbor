@@ -209,23 +209,33 @@ YouTube URL 也创建/关联 `VideoAsset`，资产预览仍使用 iframe；旧 `
 - `src/video/job-store.ts`
 - `test/video/analysis-store.test.ts`
 
-分析记录包含版本、pipeline/provider 版本、阶段状态、质量和降级原因。修复 `analysisBundleIds: [assetId]`。
+分析记录包含版本、pipeline/provider 版本、阶段状态、字幕质量、策略版本、各阶段输入规模/缓存命中/成本单位、总体质量和降级原因。修复 `analysisBundleIds: [assetId]`。
 
 ### Task 2.2：AnalysisCoordinator
 
 **新增/修改：**
 
 - `src/video/analysis/coordinator.ts`
+- `src/video/analysis/policy.ts`
 - `src/video/analyze.ts`
 - `app/api/video/analyze/route.ts`
 - `app/api/video/analyses/[analysisId]/route.ts`
 - `test/video/analysis-coordinator.test.ts`
+- `test/video/analysis-policy.test.ts`
 
-API 只接收 `assetId` 和可选强制重跑参数；前端不再传回 bundle。重复请求复用兼容版本的最新分析。
+API 只接收 `assetId` 和可选强制重跑/深度分析参数；前端不再传回 bundle。重复请求复用兼容版本的最新分析。Coordinator 每层执行质量门，证据足够时以 `sufficient_evidence` 跳过更贵阶段；证据不足时只把字幕缺口或候选窗口升级到下一层。
 
 ### Task 2.3：字幕与 ASR 接入
 
-按顺序：平台字幕 -> 已缓存字幕 -> 可选 Whisper/ASR -> 无字幕降级。复用现有 YouTube transcript 和 Whisper 适配器，输出带时间轴 segment，不能只保存整段文本。
+按顺序：兼容缓存 -> 平台字幕 -> 字幕缺口 Whisper/ASR -> 无媒体降级。复用现有 YouTube transcript、normalizer 和 Whisper 适配器，输出 `TimedTranscript` 的完整文本与带时间轴 segment；provider 真正提供词级时间戳时才保存 tokens。
+
+YouTube 需要新增统一 transcript resolver 并保留现有 provider：
+
+- 已有 OAuth 且当前视频可由授权用户管理时，优先 `captions.list -> captions.download` 官方路径。
+- API key 只用于可公开读取的元数据，不能宣称可下载任意公开视频字幕。
+- 普通公开视频继续按可用性/预期成本选择现有 `youtube-watch` 与 `supadata`，响应记录 `transcriptProvider`。
+- 字幕轨列表成功但正文下载失败仍是 degraded/failed，不能标记 transcript ready。
+- 每条字幕记录保存 manual/auto/asr、语言、coverageRatio、timestampPrecision、gapRanges 和版本。
 
 ### Task 2.4：抽帧、OCR 与视觉摘要接入
 
@@ -234,11 +244,11 @@ API 只接收 `assetId` 和可选强制重跑参数；前端不再传回 bundle�
 - `extractVideoFrames`
 - `frame-ocr` signal adapter
 
-增加抽帧预算、去重、尺寸上限和 provider availability。视觉模型输入只传采样帧和必要上下文。
+实现两阶段视觉策略：先用 FFmpeg 场景变化、15 秒稀疏采样、感知哈希去重和低分辨率 OCR 建立候选；再只对字幕/ASR、音频峰值、镜头边界、OCR 或分类不确定性命中的窗口调用视觉模型。标准 policy 最多 120 张粗采样帧、12 个视觉窗口、每窗口 3 帧；视觉模型输入只传采样帧和必要上下文，所有结果按帧 hash + provider/model 缓存。
 
 ### Task 2.5：时序音频与语义分段
 
-将当前整段音频平均值升级为分窗能量序列；结合字幕、镜头和静音形成 `SemanticSegment`。游戏、剧情、教程、访谈采用不同边界保护规则。
+将当前整段音频平均值升级为低成本分窗能量、静音和语音活动序列；结合字幕、镜头形成 `SemanticSegment`。字幕充分时不执行全片 ASR；只转录空白区间及少量上下文。游戏、剧情、教程、访谈采用不同边界保护规则。
 
 ### Task 2.6：移除伪成功 fallback
 
@@ -249,6 +259,10 @@ API 只接收 `assetId` 和可选强制重跑参数；前端不再传回 bundle�
 - 分析刷新页面后仍可读取。
 - 每个阶段显示完成、降级或失败原因。
 - 有字幕视频保留时间轴；无字幕本地视频至少使用 FFmpeg + 帧理解。
+- 字幕覆盖充分时不会重复执行全片 ASR 或视觉大模型。
+- 字幕局部缺失时只对 gap ranges 做 ASR；视觉模型只接收预算内候选窗口。
+- YouTube transcript 明确记录 official OAuth、youtube-watch、supadata 或 ASR 来源，不把 API key 描述成字幕权限。
+- 相同视频和分析 policy 重跑能命中字幕、帧和视觉缓存，并记录各阶段成本。
 - OCR/视觉/ASR 不可用时流程可继续，但不会伪装完整分析。
 - 无可信候选时不自动生成“关键片段”。
 
