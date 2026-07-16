@@ -10,6 +10,8 @@ const assets = new Map<string, VideoAsset>();
 const STORE_PATH = videoOpsStorePath("assets.json");
 let loaded = false;
 
+type VideoAssetUpdate = Partial<Omit<VideoAsset, "id" | "createdAt">>;
+
 function cloneAsset(asset: VideoAsset) {
   return {
     ...asset,
@@ -56,6 +58,29 @@ function persist() {
   writeJsonRecordFile(STORE_PATH, Object.fromEntries(assets.entries()));
 }
 
+function buildUpdatedAsset(existing: VideoAsset, update: VideoAssetUpdate) {
+  const mergedUpdate = { ...update };
+  if (update.capabilities) {
+    if (update.metadataStatus === undefined) {
+      mergedUpdate.metadataStatus = update.capabilities.metadata;
+    }
+    if (update.transcriptStatus === undefined) {
+      mergedUpdate.transcriptStatus = update.capabilities.transcript;
+    }
+    if (update.mediaStatus === undefined) {
+      mergedUpdate.mediaStatus = update.capabilities.media;
+    }
+  }
+
+  return normalizeVideoAsset({
+    ...existing,
+    ...mergedUpdate,
+    id: existing.id,
+    createdAt: existing.createdAt,
+    updatedAt: nextUpdatedAt(existing.updatedAt),
+  });
+}
+
 export function createVideoAsset(input: Omit<VideoAsset, "id" | "createdAt" | "updatedAt">) {
   ensureLoaded();
   const timestamp = nowIso();
@@ -87,35 +112,44 @@ export function listVideoAssets(filter: { domainKey?: string; contentType?: stri
 
 export function updateVideoAsset(
   id: string,
-  update: Partial<Omit<VideoAsset, "id" | "createdAt">>
+  update: VideoAssetUpdate
 ) {
   ensureLoaded();
   const existing = assets.get(id);
   if (!existing) return null;
 
-  const mergedUpdate = { ...update };
-  if (update.capabilities) {
-    if (update.metadataStatus === undefined) {
-      mergedUpdate.metadataStatus = update.capabilities.metadata;
-    }
-    if (update.transcriptStatus === undefined) {
-      mergedUpdate.transcriptStatus = update.capabilities.transcript;
-    }
-    if (update.mediaStatus === undefined) {
-      mergedUpdate.mediaStatus = update.capabilities.media;
-    }
-  }
-
-  const updated = normalizeVideoAsset({
-    ...existing,
-    ...mergedUpdate,
-    id: existing.id,
-    createdAt: existing.createdAt,
-    updatedAt: nextUpdatedAt(existing.updatedAt),
-  });
+  const updated = buildUpdatedAsset(existing, update);
   assets.set(id, updated);
   persist();
   return cloneAsset(updated);
+}
+
+export function compareAndSetVideoAsset(
+  id: string,
+  predicate: (asset: VideoAsset) => boolean,
+  update: VideoAssetUpdate,
+) {
+  ensureLoaded();
+  const existing = assets.get(id);
+  if (!existing || !predicate(existing)) {
+    return null;
+  }
+
+  const updated = buildUpdatedAsset(existing, update);
+  assets.set(id, updated);
+  persist();
+  return {
+    previous: cloneAsset(existing),
+    current: cloneAsset(updated),
+  };
+}
+
+export function replaceVideoAsset(id: string, asset: VideoAsset) {
+  ensureLoaded();
+  const restored = cloneAsset(asset);
+  assets.set(id, restored);
+  persist();
+  return cloneAsset(restored);
 }
 
 export function __clearVideoAssetMemoryForTests() {

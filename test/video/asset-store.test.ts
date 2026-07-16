@@ -3,9 +3,11 @@ import { beforeEach, describe, expect, test } from "vitest";
 import {
   __clearVideoAssetMemoryForTests,
   __resetVideoAssetStoreForTests,
+  compareAndSetVideoAsset,
   createVideoAsset,
   getVideoAsset,
   listVideoAssets,
+  replaceVideoAsset,
   updateVideoAsset,
 } from "../../src/video/asset-store";
 import { videoOpsStorePath, writeJsonRecordFile } from "../../src/video/persistence";
@@ -53,6 +55,50 @@ describe("video asset store", () => {
     expect(updated?.title).toBe("Uploaded Douyin demo");
     expect(updateVideoAsset("missing", { title: "Nope" })).toBeNull();
     expect(getVideoAsset("missing")).toBeNull();
+  });
+
+  test("compare-and-set claims a pending upload asset once and can restore the exact snapshot", () => {
+    const asset = createVideoAsset({
+      source: "douyin",
+      inputType: "url",
+      originalUrl: "https://v.douyin.com/demo",
+      ingestStatus: "needs_upload",
+      mediaStatus: "needs_upload",
+      needsUpload: true,
+      warnings: ["Upload the source video to continue analysis for this platform."],
+      lastError: "Upload the source video to continue analysis for this platform.",
+    });
+    const original = getVideoAsset(asset.id);
+
+    const claimed = compareAndSetVideoAsset(
+      asset.id,
+      (current) => current.ingestStatus === "needs_upload" && current.needsUpload,
+      {
+        ingestStatus: "pending",
+        mediaStatus: "pending",
+      },
+    );
+
+    expect(claimed).toMatchObject({
+      previous: original,
+      current: {
+        id: asset.id,
+        ingestStatus: "pending",
+        mediaStatus: "pending",
+        needsUpload: false,
+      },
+    });
+    expect(
+      compareAndSetVideoAsset(
+        asset.id,
+        (current) => current.ingestStatus === "needs_upload" && current.needsUpload,
+        { ingestStatus: "pending" },
+      ),
+    ).toBeNull();
+
+    replaceVideoAsset(asset.id, claimed!.previous);
+
+    expect(getVideoAsset(asset.id)).toEqual(original);
   });
 
   test("does not expose mutable stored records", () => {

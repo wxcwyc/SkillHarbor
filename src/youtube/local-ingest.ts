@@ -19,12 +19,23 @@ export type IngestResult = {
 };
 
 export type IngestLocalVideoFn = (input: IngestInput) => Promise<IngestResult>;
+export type BeginLocalVideoIngestResult = {
+  result: IngestResult;
+  rollback: () => Promise<void>;
+};
+export type BeginLocalVideoIngestFn = (input: IngestInput) => Promise<BeginLocalVideoIngestResult>;
 
 const store = new Map<string, LocalVideoRecord>();
 export const LOCAL_VIDEO_UPLOAD_DIR = join(tmpdir(), "skillharbor-uploads");
 const LOCAL_VIDEO_INDEX_PATH = join(LOCAL_VIDEO_UPLOAD_DIR, "local-videos.json");
 
 type LocalVideoIndex = Record<string, LocalVideoRecord>;
+
+function cloneLocalVideoRecord(record: LocalVideoRecord): LocalVideoRecord {
+  return {
+    ...record,
+  };
+}
 
 function computeLocalId(filename: string, sizeBytes: number): string {
   const hash = createHash("sha1").update(`${filename}:${sizeBytes}`).digest("hex").slice(0, 12);
@@ -35,12 +46,13 @@ function titleFromFilename(filename: string): string {
   return filename.replace(/\.[^.]+$/, "");
 }
 
-export async function ingestLocalVideo(input: IngestInput): Promise<IngestResult> {
+export async function beginLocalVideoIngest(input: IngestInput): Promise<BeginLocalVideoIngestResult> {
   const { originalFilename, mimeType, sizeBytes, storagePath, durationMs } = input;
   await loadPersistedLocalVideos();
   const id = computeLocalId(originalFilename, sizeBytes);
   const now = new Date().toISOString();
   const existing = store.get(id);
+  const previousRecord = existing ? cloneLocalVideoRecord(existing) : null;
 
   const record: LocalVideoRecord = {
     id,
@@ -59,7 +71,23 @@ export async function ingestLocalVideo(input: IngestInput): Promise<IngestResult
 
   store.set(id, record);
   await persistLocalVideos();
-  return { videoId: id, record };
+  return {
+    result: { videoId: id, record },
+    rollback: async () => {
+      await loadPersistedLocalVideos();
+      if (previousRecord) {
+        store.set(id, cloneLocalVideoRecord(previousRecord));
+      } else {
+        store.delete(id);
+      }
+      await persistLocalVideos();
+    },
+  };
+}
+
+export async function ingestLocalVideo(input: IngestInput): Promise<IngestResult> {
+  const started = await beginLocalVideoIngest(input);
+  return started.result;
 }
 
 export function getLocalVideoRecord(videoId: string): LocalVideoRecord | null {
