@@ -101,6 +101,20 @@ export function getVideoAsset(id: string) {
   return asset ? cloneAsset(asset) : null;
 }
 
+export function findVideoAssetBySourceAndPlatformVideoId(
+  source: VideoAsset["source"],
+  platformVideoId: string,
+) {
+  ensureLoaded();
+  for (const asset of assets.values()) {
+    if (asset.source === source && asset.platformVideoId === platformVideoId) {
+      return cloneAsset(asset);
+    }
+  }
+
+  return null;
+}
+
 export function listVideoAssets(filter: { domainKey?: string; contentType?: string } = {}) {
   ensureLoaded();
   return [...assets.values()]

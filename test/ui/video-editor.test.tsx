@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { VideoEditor } from "../../src/ui/clip/video-editor";
@@ -9,10 +9,54 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   vi.unstubAllGlobals();
 });
 
 describe("VideoEditor", () => {
+  test("renders iframe playback for generic assets marked with iframe playbackKind", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/video/assets?assetId=video_asset_iframe") {
+        return new Response(
+          JSON.stringify({
+            asset: {
+              id: "video_asset_iframe",
+              source: "youtube",
+              originalUrl: "https://www.youtube.com/watch?v=abc123",
+              platformMetadata: {
+                playbackUrl: "https://www.youtube.com/embed/abc123",
+                playbackKind: "iframe"
+              }
+            }
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      if (url === "/api/video/clip-assets?assetId=video_asset_iframe") {
+        return new Response(JSON.stringify({ clipAssets: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        });
+      }
+      if (url === "/api/video/plans?assetId=video_asset_iframe") {
+        return new Response(JSON.stringify({ plans: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        });
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+    });
+
+    render(<VideoEditor videoId="video_asset_iframe" />);
+
+    const preview = await screen.findByTitle("video_asset_iframe");
+    expect(preview.tagName).toBe("IFRAME");
+    expect(preview).toHaveAttribute("src", "https://www.youtube.com/embed/abc123");
+    expect(screen.queryByLabelText("视频预览")).not.toBeInTheDocument();
+  });
+
   test("routes generic video assets through VideoOps APIs instead of YouTube highlight APIs", async () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {

@@ -36,7 +36,20 @@ describe("ClipInputPanel", () => {
     expect(screen.queryByText("游戏")).not.toBeInTheDocument();
   });
 
-  test("youtube urls still route directly without homepage query params", async () => {
+  test("youtube urls ingest through the shared endpoint and route to the returned asset editor", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        asset: {
+          id: "video_asset_youtube_1",
+          source: "youtube",
+          needsUpload: false,
+          ingestStatus: "ready"
+        }
+      })
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
     render(<ClipInputPanel />);
 
     fireEvent.change(screen.getByPlaceholderText(/粘贴/), {
@@ -44,7 +57,18 @@ describe("ClipInputPanel", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "分析" }));
 
-    expect(mockPush).toHaveBeenCalledWith("/clip/mGnYYWM3Mb0");
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/video/ingest",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      url: "https://www.youtube.com/watch?v=mGnYYWM3Mb0"
+    });
+    await waitFor(() => {
+      expect(mockPush).toHaveBeenCalledWith("/clip/video_asset_youtube_1");
+    });
   });
 
   test("local upload uses the shared upload endpoint and routes without homepage query params", async () => {

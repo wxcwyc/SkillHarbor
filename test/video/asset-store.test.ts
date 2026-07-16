@@ -5,6 +5,7 @@ import {
   __resetVideoAssetStoreForTests,
   compareAndSetVideoAsset,
   createVideoAsset,
+  findVideoAssetBySourceAndPlatformVideoId,
   getVideoAsset,
   listVideoAssets,
   replaceVideoAsset,
@@ -336,5 +337,30 @@ describe("video asset store", () => {
     expect(listVideoAssets({ domainKey: "game:valorant" }).map((asset) => asset.title)).toEqual([
       "Valorant match",
     ]);
+  });
+
+  test("finds an existing asset by source and platform video id", () => {
+    const youtubeAsset = createVideoAsset({
+      source: "youtube",
+      inputType: "url",
+      originalUrl: "https://www.youtube.com/watch?v=demo123",
+      platformVideoId: "demo123",
+      ingestStatus: "ready",
+      needsUpload: false,
+    });
+    createVideoAsset({
+      source: "youtube",
+      inputType: "url",
+      originalUrl: "https://www.youtube.com/watch?v=other456",
+      platformVideoId: "other456",
+      ingestStatus: "ready",
+      needsUpload: false,
+    });
+
+    expect(findVideoAssetBySourceAndPlatformVideoId("youtube", "demo123")).toMatchObject({
+      id: youtubeAsset.id,
+      platformVideoId: "demo123",
+    });
+    expect(findVideoAssetBySourceAndPlatformVideoId("youtube", "missing")).toBeNull();
   });
 });

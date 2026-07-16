@@ -1,10 +1,11 @@
 import React from "react";
+import { redirect } from "next/navigation";
 
+import { findVideoAssetBySourceAndPlatformVideoId } from "../../../src/video/asset-store";
+import { ingestVideoUrl } from "../../../src/video/ingest";
 import { LocalVideoWorkspace } from "../../../src/ui/clip/local-video-workspace";
 import { VideoEditor } from "../../../src/ui/clip/video-editor";
 import { SignalDeck } from "../../../src/ui/signal-deck";
-import { VideoWorkspace } from "../../../src/ui/youtube/video-workspace";
-import { loadYoutubeVideoPageModel } from "../../../src/youtube/view-model";
 
 export const runtime = "nodejs";
 
@@ -13,8 +14,31 @@ type Props = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-function shouldUseLegacyClipEditor(videoId: string) {
+function isVideoAssetEditorPath(videoId: string) {
   return videoId.startsWith("video_asset_");
+}
+
+function buildClipRedirectPath(
+  assetId: string,
+  searchParams: Record<string, string | string[] | undefined>,
+) {
+  const nextSearchParams = new URLSearchParams();
+  for (const [key, value] of Object.entries(searchParams)) {
+    if (typeof value === "string") {
+      nextSearchParams.set(key, value);
+      continue;
+    }
+
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        nextSearchParams.append(key, item);
+      }
+    }
+  }
+
+  const query = nextSearchParams.toString();
+  const path = `/clip/${encodeURIComponent(assetId)}`;
+  return query ? `${path}?${query}` : path;
 }
 
 export default async function ClipEditorPage({ params, searchParams }: Props) {
@@ -32,17 +56,14 @@ export default async function ClipEditorPage({ params, searchParams }: Props) {
     );
   }
 
-  if (!shouldUseLegacyClipEditor(videoId)) {
-    const model = await loadYoutubeVideoPageModel(videoId);
-    return (
-      <SignalDeck
-        eyebrow="VideoOps · YouTube"
-        title="视频运营分析"
-        lede="小窗播放保留上下文，主体空间用于摘要、字幕、搜索、高光和剪辑决策。"
-      >
-        <VideoWorkspace model={model} />
-      </SignalDeck>
-    );
+  if (!isVideoAssetEditorPath(videoId)) {
+    const existingAsset = findVideoAssetBySourceAndPlatformVideoId("youtube", videoId);
+    if (existingAsset) {
+      redirect(buildClipRedirectPath(existingAsset.id, sp));
+    }
+
+    const asset = await ingestVideoUrl(`https://www.youtube.com/watch?v=${videoId}`);
+    redirect(buildClipRedirectPath(asset.id, sp));
   }
 
   const keywords = typeof sp.keywords === "string" ? sp.keywords : undefined;

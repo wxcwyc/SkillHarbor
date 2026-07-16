@@ -4,8 +4,6 @@ import Link from "next/link";
 import React, { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
-import { extractYoutubeVideoId } from "../../youtube/youtube-url";
-
 type UploadState = "idle" | "uploading" | "done" | "error";
 
 type VideoIngestAsset = {
@@ -43,12 +41,6 @@ export function ClipInputPanel() {
     setUrlError(null);
     setIngestResult(null);
 
-    const videoId = extractYoutubeVideoId(url);
-    if (videoId) {
-      router.push(buildClipUrl(videoId));
-      return;
-    }
-
     try {
       setIsIngesting(true);
       const response = await fetch("/api/video/ingest", {
@@ -72,6 +64,11 @@ export function ClipInputPanel() {
       }
 
       if (body.asset?.id) {
+        if (body.asset.source === "youtube") {
+          router.push(buildClipUrl(body.asset.id));
+          return;
+        }
+
         setIngestResult({
           asset: body.asset,
           message: `已识别为 ${body.asset.source ?? "视频平台"}，可以进入剪辑工作台`,

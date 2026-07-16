@@ -1,4 +1,4 @@
-import { createVideoAsset } from "./asset-store";
+import { createVideoAsset, findVideoAssetBySourceAndPlatformVideoId, updateVideoAsset } from "./asset-store";
 import { classifyVideoUrl } from "./platform-classifier";
 import { createSourceAdapterRegistry, type SourceAdapterRegistry } from "./sources/registry";
 import type { SourceAcquisitionResult } from "./sources/types";
@@ -23,6 +23,61 @@ function buildBasePlatformMetadata(normalizedUrl: string) {
   return { normalizedUrl } satisfies Record<string, unknown>;
 }
 
+function buildKnownPlayback(
+  source: VideoSource,
+  platformVideoId: string | undefined,
+) {
+  if (source === "youtube" && platformVideoId) {
+    return {
+      playbackUrl: `https://www.youtube.com/embed/${platformVideoId}`,
+      playbackKind: "iframe" as const,
+    };
+  }
+
+  return null;
+}
+
+function definedArchiveFields(archive: IngestArchiveInput): IngestArchiveInput {
+  return Object.fromEntries(
+    Object.entries(archive).filter(([, value]) => value !== undefined),
+  ) as IngestArchiveInput;
+}
+
+function updateYoutubeAssetContext(
+  existingAsset: VideoAsset,
+  knownPlayback: ReturnType<typeof buildKnownPlayback>,
+  archive: IngestArchiveInput,
+) {
+  const archiveFields = definedArchiveFields(archive);
+  const needsPlaybackUpdate = Boolean(knownPlayback) && (
+    existingAsset.platformMetadata?.playbackUrl !== knownPlayback?.playbackUrl ||
+    existingAsset.platformMetadata?.playbackKind !== knownPlayback?.playbackKind
+  );
+
+  if (!needsPlaybackUpdate && Object.keys(archiveFields).length === 0) {
+    return existingAsset;
+  }
+
+  return updateVideoAsset(existingAsset.id, {
+    ...(needsPlaybackUpdate
+      ? {
+          platformMetadata: {
+            ...(existingAsset.platformMetadata ?? {}),
+            ...knownPlayback,
+          },
+        }
+      : {}),
+    ...archiveFields,
+  }) ?? existingAsset;
+}
+
+function needsAcquisitionRetry(asset: VideoAsset) {
+  return asset.ingestStatus === "failed" ||
+    asset.metadataStatus === "failed" ||
+    asset.transcriptStatus === "failed" ||
+    asset.mediaStatus === "failed";
+}
+
 export async function ingestVideoUrl(
   url: string,
   archive: IngestArchiveInput = {},
@@ -30,6 +85,15 @@ export async function ingestVideoUrl(
 ) {
   const classified = classifyVideoUrl(url);
   const platformMetadata = buildBasePlatformMetadata(classified.normalizedUrl);
+  const knownPlayback = buildKnownPlayback(classified.source, classified.platformVideoId);
+
+  const storedYoutubeAsset = classified.source === "youtube" && classified.platformVideoId
+    ? findVideoAssetBySourceAndPlatformVideoId("youtube", classified.platformVideoId)
+    : null;
+  const existingAsset = storedYoutubeAsset
+    ? updateYoutubeAssetContext(storedYoutubeAsset, knownPlayback, archive)
+    : null;
+  if (existingAsset && !needsAcquisitionRetry(existingAsset)) return existingAsset;
 
   if (classified.source === "unknown") {
     const warning = "Unsupported or invalid video URL";
@@ -95,21 +159,31 @@ export async function ingestVideoUrl(
 
   if (!adapter) {
     const warning = `No source adapter registered for ${classified.source}.`;
+    const failedAcquisition = {
+      platformMetadata: {
+        ...platformMetadata,
+        ...(knownPlayback ?? {}),
+      },
+      ingestStatus: "ready" as const,
+      metadataStatus: "failed" as const,
+      transcriptStatus: "failed" as const,
+      mediaStatus: "unavailable" as const,
+      warnings: [warning],
+      needsUpload: false,
+      lastError: warning,
+      ...archive,
+    };
+
+    if (existingAsset) {
+      return updateVideoAsset(existingAsset.id, failedAcquisition) ?? existingAsset;
+    }
 
     return createVideoAsset({
       source: classified.source,
       inputType: "url",
       originalUrl: classified.normalizedUrl,
       platformVideoId: classified.platformVideoId,
-      platformMetadata,
-      ingestStatus: "ready",
-      metadataStatus: "failed",
-      transcriptStatus: "failed",
-      mediaStatus: "unavailable",
-      warnings: [warning],
-      needsUpload: false,
-      lastError: warning,
-      ...archive,
+      ...failedAcquisition,
     });
   }
 
@@ -131,14 +205,22 @@ export async function ingestVideoUrl(
       warnings: [toWarningMessage(error, `${classified.source} source acquisition failed.`)],
     }));
 
-  return createVideoAsset({
-    source: classified.source,
-    inputType: "url",
-    originalUrl: classified.normalizedUrl,
+  if (!existingAsset && classified.source === "youtube" && classified.platformVideoId) {
+    const concurrentlyCreatedAsset = findVideoAssetBySourceAndPlatformVideoId(
+      "youtube",
+      classified.platformVideoId,
+    );
+    if (concurrentlyCreatedAsset) {
+      return updateYoutubeAssetContext(concurrentlyCreatedAsset, knownPlayback, archive);
+    }
+  }
+
+  const acquiredFields = {
     platformVideoId: acquisition.platformVideoId ?? classified.platformVideoId,
     platformMetadata: {
       ...platformMetadata,
       ...(acquisition.metadata?.platformMetadata ?? {}),
+      ...(knownPlayback ?? {}),
       ...(acquisition.playback
         ? {
             playbackUrl: acquisition.playback.url,
@@ -146,12 +228,13 @@ export async function ingestVideoUrl(
           }
         : {}),
     },
-    ingestStatus: "ready",
+    ingestStatus: "ready" as const,
     metadataStatus: acquisition.capabilities.metadata,
     transcriptStatus: acquisition.capabilities.transcript,
     mediaStatus: acquisition.capabilities.media,
     warnings: acquisition.warnings,
     needsUpload: false,
+    lastError: undefined,
     title: acquisition.metadata?.title,
     description: acquisition.metadata?.description,
     author: acquisition.metadata?.author,
@@ -159,5 +242,16 @@ export async function ingestVideoUrl(
     thumbnailUrl: acquisition.metadata?.thumbnailUrl,
     storagePath: acquisition.media?.localPath,
     ...archive,
+  };
+
+  if (existingAsset) {
+    return updateVideoAsset(existingAsset.id, acquiredFields) ?? existingAsset;
+  }
+
+  return createVideoAsset({
+    source: classified.source,
+    inputType: "url",
+    originalUrl: classified.normalizedUrl,
+    ...acquiredFields,
   });
 }

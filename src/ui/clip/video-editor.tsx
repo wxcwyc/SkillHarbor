@@ -42,12 +42,22 @@ const CLIP_PALETTE = [
 type Tab = "clips" | "keywords" | "bgm" | "export";
 type SaveState = "idle" | "saving" | "saved" | "error";
 type EditorSourceMode = "youtube" | "local" | "video-asset";
+type AssetPlaybackKind = "iframe" | "direct" | "local";
+type AssetPreviewState = {
+  url: string;
+  playbackKind: AssetPlaybackKind;
+};
 type VideoAssetPayload = {
   id: string;
   source?: string;
   originalUrl?: string;
   storagePath?: string;
-  platformMetadata?: Record<string, unknown>;
+  platformMetadata?: {
+    playbackUrl?: string;
+    playbackKind?: AssetPlaybackKind;
+    localVideoId?: string;
+    [key: string]: unknown;
+  };
 };
 type ClipAssetPayload = {
   id: string;
@@ -112,7 +122,7 @@ export function VideoEditor({
   const [contentType] = useState(initialContentType ?? "auto");
   const [objective] = useState(initialObjective ?? "growth");
   const [targetPlatform] = useState(initialTargetPlatform ?? "douyin");
-  const [assetPreviewUrl, setAssetPreviewUrl] = useState<string | null>(null);
+  const [assetPreview, setAssetPreview] = useState<AssetPreviewState | null>(null);
   const [storedClipAssets, setStoredClipAssets] = useState<ClipAssetPayload[]>([]);
   const [storedPlans, setStoredPlans] = useState<StoredPlanPayload[]>([]);
   const [latestPlan, setLatestPlan] = useState<StoredPlanPayload | null>(null);
@@ -220,7 +230,7 @@ export function VideoEditor({
 
   useEffect(() => {
     if (sourceMode !== "video-asset") {
-      setAssetPreviewUrl(null);
+      setAssetPreview(null);
       setStoredClipAssets([]);
       setStoredPlans([]);
       setLatestPlan(null);
@@ -235,16 +245,27 @@ export function VideoEditor({
           return;
         }
         const payload = (await response.json()) as { asset?: VideoAssetPayload };
-        const playbackUrl =
+        const playback =
           typeof payload.asset?.platformMetadata?.playbackUrl === "string"
-            ? payload.asset.platformMetadata.playbackUrl
+            ? {
+                url: payload.asset.platformMetadata.playbackUrl,
+                playbackKind: payload.asset.platformMetadata.playbackKind ?? "direct",
+              }
             : typeof payload.asset?.platformMetadata?.localVideoId === "string"
-              ? `/api/video/local-media?videoId=${encodeURIComponent(payload.asset.platformMetadata.localVideoId)}`
+              ? {
+                  url: `/api/video/local-media?videoId=${encodeURIComponent(payload.asset.platformMetadata.localVideoId)}`,
+                  playbackKind: "local" as const,
+                }
             : payload.asset?.source === "direct"
               ? payload.asset.originalUrl
+                ? {
+                    url: payload.asset.originalUrl,
+                    playbackKind: "direct" as const,
+                  }
+                : null
               : null;
-        if (!cancelled && playbackUrl) {
-          setAssetPreviewUrl(playbackUrl);
+        if (!cancelled) {
+          setAssetPreview(playback);
         }
         const clipsResponse = await fetch(`/api/video/clip-assets?assetId=${encodeURIComponent(videoId)}`);
         if (clipsResponse.ok) {
@@ -264,7 +285,7 @@ export function VideoEditor({
         }
       } catch {
         if (!cancelled) {
-          setAssetPreviewUrl(null);
+          setAssetPreview(null);
         }
       }
     })();
@@ -681,14 +702,24 @@ export function VideoEditor({
           <div style={s.previewFrame}>
             {isYoutubeSource ? (
               <div ref={containerRef} style={s.playerContainer} />
-            ) : assetPreviewUrl ? (
-              <VideoPreview
-                src={assetPreviewUrl}
-                label="视频预览"
-                title={videoId}
-                videoRef={videoRef}
-                onTimeUpdate={setCurrentMs}
-              />
+            ) : assetPreview ? (
+              assetPreview.playbackKind === "iframe" ? (
+                <iframe
+                  title={videoId}
+                  src={assetPreview.url}
+                  style={s.assetIframe}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  allowFullScreen
+                />
+              ) : (
+                <VideoPreview
+                  src={assetPreview.url}
+                  label="视频预览"
+                  title={videoId}
+                  videoRef={videoRef}
+                  onTimeUpdate={setCurrentMs}
+                />
+              )
             ) : (
               <div style={s.assetPreview}>
                 <span style={s.assetPreviewLabel}>
@@ -1008,6 +1039,14 @@ const s: Record<string, React.CSSProperties> = {
     display: "flex",
     alignItems: "center",
     justifyContent: "center"
+  },
+  assetIframe: {
+    width: "100%",
+    maxWidth: 760,
+    aspectRatio: "16/9",
+    border: "none",
+    borderRadius: 14,
+    background: "#000"
   },
   previewFooter: {
     width: "calc(100% - 64px)",

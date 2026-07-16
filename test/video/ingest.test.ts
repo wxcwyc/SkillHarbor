@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "vitest";
-import { __resetVideoAssetStoreForTests } from "../../src/video/asset-store";
+import { __resetVideoAssetStoreForTests, listVideoAssets } from "../../src/video/asset-store";
 import { ingestVideoUrl } from "../../src/video/ingest";
 import { createSourceAdapterRegistry } from "../../src/video/sources/registry";
 import type { SourceAdapter } from "../../src/video/sources/types";
@@ -221,6 +221,154 @@ describe("ingestVideoUrl", () => {
     expect(asset.lastError).toBeUndefined();
   });
 
+  test("reuses the existing youtube asset for repeated ingest of the same platform video id", async () => {
+    const youtubeAdapter: SourceAdapter = {
+      source: "youtube",
+      async acquire(input) {
+        return {
+          source: "youtube",
+          normalizedUrl: input.normalizedUrl,
+          platformVideoId: input.platformVideoId,
+          playback: {
+            kind: "iframe",
+            url: "https://www.youtube.com/embed/abc123",
+          },
+          capabilities: {
+            metadata: "unavailable",
+            transcript: "unavailable",
+            media: "unavailable",
+          },
+          warnings: [],
+        };
+      },
+    };
+    const registry = createSourceAdapterRegistry([youtubeAdapter]);
+
+    const first = await ingestVideoUrl("https://www.youtube.com/watch?v=abc123", {}, { registry });
+    const second = await ingestVideoUrl("https://youtu.be/abc123", {}, { registry });
+
+    expect(second.id).toBe(first.id);
+    expect(second.platformVideoId).toBe("abc123");
+    expect(listVideoAssets()).toHaveLength(1);
+  });
+
+  test("merges explicit archive fields when reusing a youtube asset", async () => {
+    const registry = createSourceAdapterRegistry([{
+      source: "youtube",
+      async acquire(input) {
+        return {
+          source: "youtube",
+          normalizedUrl: input.normalizedUrl,
+          platformVideoId: input.platformVideoId,
+          capabilities: {
+            metadata: "ready",
+            transcript: "unavailable",
+            media: "unavailable",
+          },
+          warnings: [],
+        };
+      },
+    }]);
+    const first = await ingestVideoUrl("https://www.youtube.com/watch?v=abc123", {}, { registry });
+
+    const reused = await ingestVideoUrl("https://youtu.be/abc123", {
+      contentType: "game",
+      domainKey: "game:valorant",
+      domainLabel: "Valorant",
+      reuseScope: "domain",
+      tags: ["fps", "clutch"],
+    }, { registry });
+
+    expect(reused).toMatchObject({
+      id: first.id,
+      contentType: "game",
+      domainKey: "game:valorant",
+      domainLabel: "Valorant",
+      reuseScope: "domain",
+      tags: ["fps", "clutch"],
+    });
+    expect(listVideoAssets()).toHaveLength(1);
+  });
+
+  test("retries a failed youtube acquisition and updates the same asset", async () => {
+    const failedRegistry = createSourceAdapterRegistry([{
+      source: "youtube",
+      async acquire() {
+        throw new Error("temporary outage");
+      },
+    }]);
+    const failed = await ingestVideoUrl(
+      "https://www.youtube.com/watch?v=abc123",
+      {},
+      { registry: failedRegistry },
+    );
+    expect(failed.metadataStatus).toBe("failed");
+
+    const recoveredRegistry = createSourceAdapterRegistry([{
+      source: "youtube",
+      async acquire(input) {
+        return {
+          source: "youtube",
+          normalizedUrl: input.normalizedUrl,
+          platformVideoId: input.platformVideoId,
+          metadata: { title: "Recovered video" },
+          capabilities: {
+            metadata: "ready",
+            transcript: "unavailable",
+            media: "unavailable",
+          },
+          warnings: [],
+        };
+      },
+    }]);
+    const recovered = await ingestVideoUrl(
+      "https://youtu.be/abc123",
+      {},
+      { registry: recoveredRegistry },
+    );
+
+    expect(recovered).toMatchObject({
+      id: failed.id,
+      metadataStatus: "ready",
+      title: "Recovered video",
+      warnings: [],
+    });
+    expect(listVideoAssets()).toHaveLength(1);
+  });
+
+  test("reuses one youtube asset when identical ingests run concurrently", async () => {
+    let releaseAcquire: () => void = () => {};
+    const acquireGate = new Promise<void>((resolve) => {
+      releaseAcquire = resolve;
+    });
+    const youtubeAdapter: SourceAdapter = {
+      source: "youtube",
+      async acquire(input) {
+        await acquireGate;
+        return {
+          source: "youtube",
+          normalizedUrl: input.normalizedUrl,
+          platformVideoId: input.platformVideoId,
+          capabilities: {
+            metadata: "unavailable",
+            transcript: "unavailable",
+            media: "unavailable",
+          },
+          warnings: [],
+        };
+      },
+    };
+    const registry = createSourceAdapterRegistry([youtubeAdapter]);
+
+    const firstIngest = ingestVideoUrl("https://www.youtube.com/watch?v=abc123", {}, { registry });
+    const secondIngest = ingestVideoUrl("https://youtu.be/abc123", {}, { registry });
+    releaseAcquire();
+
+    const [first, second] = await Promise.all([firstIngest, secondIngest]);
+    expect(second.id).toBe(first.id);
+    expect(listVideoAssets()).toHaveLength(1);
+  });
+
   test("degrades adapter failures into stored asset states instead of throwing", async () => {
     const youtubeAdapter: SourceAdapter = {
       source: "youtube",
@@ -246,5 +394,7 @@ describe("ingestVideoUrl", () => {
         media: "unavailable",
       },
     });
+    expect(asset.platformMetadata?.playbackUrl).toBe("https://www.youtube.com/embed/abc123");
+    expect(asset.platformMetadata?.playbackKind).toBe("iframe");
   });
 });
