@@ -19,18 +19,35 @@ afterEach(() => {
 });
 
 describe("ClipInputPanel", () => {
-  test("renders a generalized videoops entry surface", () => {
+  test("renders a simplified videoops entry surface", () => {
     render(<ClipInputPanel />);
 
     expect(screen.getByText("VideoOps 智能剪辑工作台")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "查看素材库" })).toHaveAttribute("href", "/clip/library");
     expect(screen.getByText("视频链接")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /拖拽视频到此处/ })).toBeInTheDocument();
     expect(screen.getAllByText(/YouTube/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/B站/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/抖音/).length).toBeGreaterThan(0);
+    expect(screen.queryByText("运营目标")).not.toBeInTheDocument();
+    expect(screen.queryByText("目标平台")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("具体名称")).not.toBeInTheDocument();
+    expect(screen.queryByText("剪辑关注点（可多选）")).not.toBeInTheDocument();
+    expect(screen.queryByText("游戏")).not.toBeInTheDocument();
   });
 
-  test("local upload redirects to the video asset editor when an asset id is returned", async () => {
+  test("youtube urls still route directly without homepage query params", async () => {
+    render(<ClipInputPanel />);
+
+    fireEvent.change(screen.getByPlaceholderText(/粘贴/), {
+      target: { value: "https://www.youtube.com/watch?v=mGnYYWM3Mb0" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "分析" }));
+
+    expect(mockPush).toHaveBeenCalledWith("/clip/mGnYYWM3Mb0");
+  });
+
+  test("local upload uses the shared upload endpoint and routes without homepage query params", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ videoId: "local:abc123", assetId: "video_asset_local1" })
@@ -38,11 +55,6 @@ describe("ClipInputPanel", () => {
     global.fetch = fetchMock as unknown as typeof fetch;
 
     render(<ClipInputPanel />);
-    fireEvent.click(screen.getByText("游戏"));
-    fireEvent.change(screen.getByLabelText("具体名称"), {
-      target: { value: "Valorant" }
-    });
-
     const input = document.querySelector<HTMLInputElement>('input[type="file"]');
     expect(input).not.toBeNull();
 
@@ -53,35 +65,44 @@ describe("ClipInputPanel", () => {
     });
 
     await waitFor(() => {
-      expect(mockPush.mock.calls[0]?.[0]).toContain("/clip/video_asset_local1");
-      expect(mockPush.mock.calls[0]?.[0]).toContain("objective=growth");
-      expect(mockPush.mock.calls[0]?.[0]).toContain("targetPlatform=douyin");
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/video/assets/upload",
+        expect.objectContaining({ method: "POST" })
+      );
     });
     const form = fetchMock.mock.calls[0]?.[1]?.body as FormData;
-    expect(form.get("contentType")).toBe("game");
-    expect(form.get("domainLabel")).toBe("Valorant");
-    expect(form.get("reuseScope")).toBe("domain");
+    expect(form.get("contentType")).toBeNull();
+    expect(form.get("domainLabel")).toBeNull();
+    expect(form.get("reuseScope")).toBeNull();
+    expect(form.get("tags")).toBeNull();
+    expect(form.get("pendingAssetId")).toBeNull();
+    expect(mockPush).toHaveBeenCalledWith("/clip/video_asset_local1");
     expect(screen.queryByText("上传失败")).not.toBeInTheDocument();
   });
 
-  test("url submit calls video ingest for non-youtube platforms", async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        asset: {
-          id: "video_asset_1",
-          source: "douyin",
-          needsUpload: true,
-          ingestStatus: "needs_upload"
-        }
+  test("needs-upload url ingest keeps the pending asset and completes it on upload", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          asset: {
+            id: "video_asset_1",
+            source: "douyin",
+            needsUpload: true,
+            ingestStatus: "needs_upload"
+          }
+        })
       })
-    }) as typeof fetch;
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          videoId: "local:upload1",
+          assetId: "video_asset_1"
+        })
+      });
+    global.fetch = fetchMock as unknown as typeof fetch;
 
     render(<ClipInputPanel />);
-    fireEvent.click(screen.getByText("游戏"));
-    fireEvent.change(screen.getByLabelText("具体名称"), {
-      target: { value: "Valorant" }
-    });
 
     fireEvent.change(screen.getByPlaceholderText(/粘贴/), {
       target: { value: "https://v.douyin.com/abc123/" }
@@ -89,22 +110,79 @@ describe("ClipInputPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "分析" }));
 
     await waitFor(() => {
-      expect(global.fetch).toHaveBeenCalledWith(
+      expect(fetchMock).toHaveBeenCalledWith(
         "/api/video/ingest",
         expect.objectContaining({ method: "POST" })
       );
     });
-    const body = JSON.parse(String((global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]?.[1]?.body));
-    expect(body).toMatchObject({
-      url: "https://v.douyin.com/abc123/",
-      contentType: "game",
-      domainLabel: "Valorant",
-      reuseScope: "domain"
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(body).toEqual({
+      url: "https://v.douyin.com/abc123/"
     });
     expect(screen.getAllByText(/上传原视频/).length).toBeGreaterThan(0);
+
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(input).not.toBeNull();
+    fireEvent.change(input!, {
+      target: {
+        files: [new File(["video"], "douyin.mp4", { type: "video/mp4" })]
+      }
+    });
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/video/assets/upload",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+
+    const uploadForm = fetchMock.mock.calls[1]?.[1]?.body as FormData;
+    expect(uploadForm.get("pendingAssetId")).toBe("video_asset_1");
+    expect(uploadForm.get("contentType")).toBeNull();
+    expect(uploadForm.get("domainLabel")).toBeNull();
+    expect(uploadForm.get("reuseScope")).toBeNull();
+    expect(uploadForm.get("tags")).toBeNull();
+    expect(mockPush).toHaveBeenCalledWith("/clip/video_asset_1");
   });
 
-  test("ready non-youtube assets show an ingest result and continue action", async () => {
+  test("editing the url clears a stale needs-upload asset before local upload", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          asset: {
+            id: "video_asset_stale",
+            source: "douyin",
+            needsUpload: true,
+            ingestStatus: "needs_upload"
+          }
+        })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ videoId: "local:fresh", assetId: "video_asset_fresh" })
+      });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<ClipInputPanel />);
+    const urlInput = screen.getByPlaceholderText(/粘贴/);
+    fireEvent.change(urlInput, { target: { value: "https://v.douyin.com/stale/" } });
+    fireEvent.click(screen.getByRole("button", { name: "分析" }));
+    expect(await screen.findByText(/上传原视频/)).toBeInTheDocument();
+
+    fireEvent.change(urlInput, { target: { value: "https://example.com/another-video" } });
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+    fireEvent.change(input!, {
+      target: { files: [new File(["video"], "fresh.mp4", { type: "video/mp4" })] }
+    });
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const uploadForm = fetchMock.mock.calls[1]?.[1]?.body as FormData;
+    expect(uploadForm.get("pendingAssetId")).toBeNull();
+    expect(mockPush).toHaveBeenCalledWith("/clip/video_asset_fresh");
+  });
+
+  test("ready non-youtube assets show an ingest result and continue action without homepage query params", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -126,8 +204,6 @@ describe("ClipInputPanel", () => {
 
     expect(await screen.findByText(/已识别为 bilibili/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /进入剪辑/ }));
-    expect(mockPush.mock.calls[0]?.[0]).toContain("/clip/video_asset_1");
-    expect(mockPush.mock.calls[0]?.[0]).toContain("objective=growth");
-    expect(mockPush.mock.calls[0]?.[0]).toContain("targetPlatform=douyin");
+    expect(mockPush).toHaveBeenCalledWith("/clip/video_asset_1");
   });
 });
