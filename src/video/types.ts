@@ -281,9 +281,9 @@ export type VideoOpsJobStatus =
 export type VideoOpsJob = {
   id: string;
   sourceAssetIds: string[];
-  objective: VideoObjective;
-  targetPlatform: VideoSource;
-  contentType: VideoContentType;
+  objective?: VideoObjective;
+  targetPlatform?: VideoSource;
+  contentType?: VideoContentType;
   status: VideoOpsJobStatus;
   analysisBundleIds: string[];
   clipAssetIds: string[];

@@ -58,6 +58,42 @@ textarea:focus-visible {
   grid-template-rows: auto minmax(0, 1fr);
 }
 
+.videoops-job-root {
+  width: 100%;
+  display: grid;
+  gap: 20px;
+  padding: 24px clamp(14px, 2.5vw, 32px) 40px;
+}
+
+.videoops-job-header {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.videoops-job-add-panel {
+  display: grid;
+  gap: 10px;
+  padding: 14px 0;
+  border-block: 1px solid var(--line);
+}
+
+.videoops-job-add-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.videoops-job-workspace {
+  display: grid;
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
 .app-nav-shell {
   position: sticky;
   top: 0;
@@ -1465,6 +1501,16 @@ textarea:focus-visible {
   .parsed-summary-grid,
   .admin-runs-grid {
     grid-template-columns: 1fr;
+  }
+
+  .videoops-job-header,
+  .videoops-job-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .videoops-job-header {
+    display: grid;
+    align-items: start;
   }
 
   .home-tabs-header,

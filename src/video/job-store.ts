@@ -12,9 +12,9 @@ let loaded = false;
 
 type CreateVideoOpsJobInput = {
   sourceAssetIds: string[];
-  objective: VideoObjective;
-  targetPlatform: VideoSource;
-  contentType: VideoContentType;
+  objective?: VideoObjective;
+  targetPlatform?: VideoSource;
+  contentType?: VideoContentType;
   status?: VideoOpsJobStatus;
 };
 

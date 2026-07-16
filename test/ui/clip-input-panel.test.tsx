@@ -37,17 +37,24 @@ describe("ClipInputPanel", () => {
   });
 
   test("youtube urls ingest through the shared endpoint and route to the returned asset editor", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        asset: {
-          id: "video_asset_youtube_1",
-          source: "youtube",
-          needsUpload: false,
-          ingestStatus: "ready"
-        }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          asset: {
+            id: "video_asset_youtube_1",
+            source: "youtube",
+            needsUpload: false,
+            ingestStatus: "ready"
+          }
+        })
       })
-    });
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          job: { id: "videoops_job_youtube_1" }
+        })
+      });
     global.fetch = fetchMock as unknown as typeof fetch;
 
     render(<ClipInputPanel />);
@@ -66,16 +73,29 @@ describe("ClipInputPanel", () => {
     expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
       url: "https://www.youtube.com/watch?v=mGnYYWM3Mb0"
     });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/video/jobs",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      assetId: "video_asset_youtube_1"
+    });
     await waitFor(() => {
-      expect(mockPush).toHaveBeenCalledWith("/clip/video_asset_youtube_1");
+      expect(mockPush).toHaveBeenCalledWith("/clip/jobs/videoops_job_youtube_1");
     });
   });
 
   test("local upload uses the shared upload endpoint and routes without homepage query params", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ videoId: "local:abc123", assetId: "video_asset_local1" })
-    });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ videoId: "local:abc123", assetId: "video_asset_local1" })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ job: { id: "videoops_job_local1" } })
+      });
     global.fetch = fetchMock as unknown as typeof fetch;
 
     render(<ClipInputPanel />);
@@ -100,7 +120,15 @@ describe("ClipInputPanel", () => {
     expect(form.get("reuseScope")).toBeNull();
     expect(form.get("tags")).toBeNull();
     expect(form.get("pendingAssetId")).toBeNull();
-    expect(mockPush).toHaveBeenCalledWith("/clip/video_asset_local1");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/video/jobs",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      assetId: "video_asset_local1"
+    });
+    expect(mockPush).toHaveBeenCalledWith("/clip/jobs/videoops_job_local1");
     expect(screen.queryByText("上传失败")).not.toBeInTheDocument();
   });
 
@@ -122,6 +150,12 @@ describe("ClipInputPanel", () => {
         json: async () => ({
           videoId: "local:upload1",
           assetId: "video_asset_1"
+        })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          job: { id: "videoops_job_1" }
         })
       });
     global.fetch = fetchMock as unknown as typeof fetch;
@@ -166,7 +200,15 @@ describe("ClipInputPanel", () => {
     expect(uploadForm.get("domainLabel")).toBeNull();
     expect(uploadForm.get("reuseScope")).toBeNull();
     expect(uploadForm.get("tags")).toBeNull();
-    expect(mockPush).toHaveBeenCalledWith("/clip/video_asset_1");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/video/jobs",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({
+      assetId: "video_asset_1"
+    });
+    expect(mockPush).toHaveBeenCalledWith("/clip/jobs/videoops_job_1");
   });
 
   test("editing the url clears a stale needs-upload asset before local upload", async () => {
@@ -185,6 +227,10 @@ describe("ClipInputPanel", () => {
       .mockResolvedValueOnce({
         ok: true,
         json: async () => ({ videoId: "local:fresh", assetId: "video_asset_fresh" })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ job: { id: "videoops_job_fresh" } })
       });
     global.fetch = fetchMock as unknown as typeof fetch;
 
@@ -200,24 +246,34 @@ describe("ClipInputPanel", () => {
       target: { files: [new File(["video"], "fresh.mp4", { type: "video/mp4" })] }
     });
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
     const uploadForm = fetchMock.mock.calls[1]?.[1]?.body as FormData;
     expect(uploadForm.get("pendingAssetId")).toBeNull();
-    expect(mockPush).toHaveBeenCalledWith("/clip/video_asset_fresh");
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({
+      assetId: "video_asset_fresh"
+    });
+    expect(mockPush).toHaveBeenCalledWith("/clip/jobs/videoops_job_fresh");
   });
 
-  test("ready non-youtube assets show an ingest result and continue action without homepage query params", async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        asset: {
-          id: "video_asset_1",
-          source: "bilibili",
-          needsUpload: false,
-          ingestStatus: "ready"
-        }
+  test("ready non-youtube assets create a job immediately and route to the workspace", async () => {
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          asset: {
+            id: "video_asset_1",
+            source: "bilibili",
+            needsUpload: false,
+            ingestStatus: "ready"
+          }
+        })
       })
-    }) as typeof fetch;
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          job: { id: "videoops_job_bili_1" }
+        })
+      }) as typeof fetch;
 
     render(<ClipInputPanel />);
 
@@ -226,8 +282,9 @@ describe("ClipInputPanel", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "分析" }));
 
-    expect(await screen.findByText(/已识别为 bilibili/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /进入剪辑/ }));
-    expect(mockPush).toHaveBeenCalledWith("/clip/video_asset_1");
+    await waitFor(() => {
+      expect(mockPush).toHaveBeenCalledWith("/clip/jobs/videoops_job_bili_1");
+    });
+    expect(screen.queryByRole("button", { name: /进入剪辑/ })).not.toBeInTheDocument();
   });
 });

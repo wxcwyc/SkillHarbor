@@ -14,6 +14,7 @@ import {
 import {
   __resetVideoOpsJobStoreForTests,
   createVideoOpsJob,
+  findLatestVideoOpsJobForAsset,
   getVideoOpsJob,
 } from "../../src/video/job-store";
 import {
@@ -48,6 +49,28 @@ function makeBundle(assetId: string): VideoAnalysisBundle {
 }
 
 describe("lightweight VideoOps stores", () => {
+  test("creates acquisition-stage jobs without fake defaults", () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Raw upload",
+      durationMs: 10_000,
+      storagePath: "/tmp/raw.mp4",
+    });
+
+    const job = createVideoOpsJob({
+      sourceAssetIds: [asset.id],
+    });
+
+    expect(job.sourceAssetIds).toEqual([asset.id]);
+    expect(job.objective).toBeUndefined();
+    expect(job.targetPlatform).toBeUndefined();
+    expect(job.contentType).toBeUndefined();
+    expect(findLatestVideoOpsJobForAsset(asset.id)?.id).toBe(job.id);
+  });
+
   test("persists edit plans and reusable clip assets for a job", () => {
     const asset = createVideoAsset({
       source: "local",

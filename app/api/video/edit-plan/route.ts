@@ -7,6 +7,7 @@ import {
   createVideoOpsJob,
   findLatestVideoOpsJobForAsset,
   getVideoOpsJob,
+  updateVideoOpsJob,
 } from "../../../../src/video/job-store";
 import { saveVideoEditPlan } from "../../../../src/video/plan-store";
 import type { VideoAnalysisBundle, VideoObjective, VideoSource } from "../../../../src/video/types";
@@ -54,6 +55,11 @@ export async function POST(request: Request) {
       contentType: body.bundle.classification.contentType,
       status: "analyzed",
     });
+  updateVideoOpsJob(existingJob.id, {
+    objective: body.objective,
+    targetPlatform: body.targetPlatform,
+    contentType: body.bundle.classification.contentType,
+  });
   const savedPlan = saveVideoEditPlan(plan, { jobId: existingJob.id });
   const clipAssets = createClipAssetsFromPlan(savedPlan, { jobId: existingJob.id });
   const job = getVideoOpsJob(existingJob.id);

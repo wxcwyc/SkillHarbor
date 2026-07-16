@@ -1,14 +1,13 @@
 import React from "react";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, test, vi } from "vitest";
 
-import { __resetVideoAssetStoreForTests } from "../../src/video/asset-store";
+import { __resetVideoAssetStoreForTests, createVideoAsset } from "../../src/video/asset-store";
 import { __resetClipAssetStoreForTests } from "../../src/video/clip-asset-store";
 import { __resetVideoOpsJobStoreForTests } from "../../src/video/job-store";
 import { __resetVideoEditPlanStoreForTests } from "../../src/video/plan-store";
-import { __resetLocalIngestForTests } from "../../src/youtube/local-ingest";
+import { __resetLocalIngestForTests, beginLocalVideoIngest } from "../../src/youtube/local-ingest";
 import type {
   VideoAsset,
   VideoAssetCapabilities,
@@ -22,7 +21,22 @@ const buildFfmpegRenderPlanMock = vi.hoisted(() => vi.fn());
 const executeFfmpegRenderPlanMock = vi.hoisted(() => vi.fn());
 const buildVideoEditPlanWithRefinementMock = vi.hoisted(() => vi.fn());
 const loadYoutubeVideoPageModelMock = vi.hoisted(() => vi.fn());
+const redirectMock = vi.hoisted(() =>
+  vi.fn((url: string) => {
+    throw new Error(`NEXT_REDIRECT:${url}`);
+  }),
+);
+const notFoundMock = vi.hoisted(() =>
+  vi.fn(() => {
+    throw new Error("NEXT_NOT_FOUND");
+  }),
+);
 let savedStoragePaths: string[] = [];
+
+vi.mock("next/navigation", () => ({
+  redirect: redirectMock,
+  notFound: notFoundMock,
+}));
 
 vi.mock("../../src/youtube/highlights/render-ffmpeg", () => ({
   buildFfmpegRenderPlan: buildFfmpegRenderPlanMock,
@@ -70,6 +84,8 @@ beforeEach(() => {
   executeFfmpegRenderPlanMock.mockReset();
   buildVideoEditPlanWithRefinementMock.mockReset();
   loadYoutubeVideoPageModelMock.mockReset();
+  redirectMock.mockClear();
+  notFoundMock.mockClear();
 });
 
 afterEach(async () => {
@@ -264,25 +280,36 @@ describe("current VideoOps compatibility contract", () => {
     });
   });
 
-  test("legacy clip urls still resolve for both local ids and video asset ids", async () => {
-    loadYoutubeVideoPageModelMock.mockResolvedValue({ videoId: "youtube-demo" });
+  test("legacy clip urls now resolve by redirecting into the job workspace", async () => {
+    const local = await beginLocalVideoIngest({
+      originalFilename: "compat.mp4",
+      mimeType: "video/mp4",
+      sizeBytes: 128,
+      storagePath: "/tmp/compat.mp4",
+      durationMs: 10_000,
+    });
+    const asset = createVideoAsset({
+      source: "youtube",
+      inputType: "url",
+      ingestStatus: "ready",
+      needsUpload: false,
+      platformVideoId: "compat123",
+    });
     const Page = (await import("../../app/clip/[videoId]/page")).default;
 
-    render(
-      await Page({
-        params: Promise.resolve({ videoId: "local%3Acompat123" }),
+    await expect(
+      Page({
+        params: Promise.resolve({ videoId: encodeURIComponent(local.result.videoId) }),
         searchParams: Promise.resolve({}),
       }),
-    );
-    expect(screen.getByText("local-workspace:local:compat123")).toBeInTheDocument();
+    ).rejects.toThrow(/^NEXT_REDIRECT:\/clip\/jobs\/videoops_job_/);
 
-    render(
-      await Page({
-        params: Promise.resolve({ videoId: "video_asset_compat123" }),
+    await expect(
+      Page({
+        params: Promise.resolve({ videoId: asset.id }),
         searchParams: Promise.resolve({}),
       }),
-    );
-    expect(screen.getByText("video-editor:video_asset_compat123")).toBeInTheDocument();
+    ).rejects.toThrow(/^NEXT_REDIRECT:\/clip\/jobs\/videoops_job_/);
   });
 
   test("video assets retain ingestStatus while exposing forward-compatible capability fields", () => {

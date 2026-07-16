@@ -41,8 +41,8 @@ export async function POST(request: Request) {
         })
       : createVideoOpsJob({
           sourceAssetIds: [body.assetId],
-          objective: body.objective ?? "growth",
-          targetPlatform: body.targetPlatform ?? "douyin",
+          objective: body.objective,
+          targetPlatform: body.targetPlatform,
           contentType: bundle.classification.contentType,
           status: "analyzed",
         });

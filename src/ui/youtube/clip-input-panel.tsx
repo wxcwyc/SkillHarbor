@@ -33,8 +33,23 @@ export function ClipInputPanel() {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
-  function buildClipUrl(assetId: string) {
-    return `/clip/${encodeURIComponent(assetId)}`;
+  function buildJobUrl(jobId: string) {
+    return `/clip/jobs/${encodeURIComponent(jobId)}`;
+  }
+
+  async function createOrReuseJob(assetId: string) {
+    const response = await fetch("/api/video/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ assetId }),
+    });
+    const body = (await response.json()) as { job?: { id?: string }; error?: string };
+
+    if (!response.ok || !body.job?.id) {
+      throw new Error(body.error ?? "无法创建工作台");
+    }
+
+    return body.job.id;
   }
 
   async function handleUrlSubmit() {
@@ -64,15 +79,8 @@ export function ClipInputPanel() {
       }
 
       if (body.asset?.id) {
-        if (body.asset.source === "youtube") {
-          router.push(buildClipUrl(body.asset.id));
-          return;
-        }
-
-        setIngestResult({
-          asset: body.asset,
-          message: `已识别为 ${body.asset.source ?? "视频平台"}，可以进入剪辑工作台`,
-        });
+        const jobId = await createOrReuseJob(body.asset.id);
+        router.push(buildJobUrl(jobId));
         return;
       }
 
@@ -85,7 +93,13 @@ export function ClipInputPanel() {
   }
 
   function continueWithAsset(assetId: string) {
-    router.push(buildClipUrl(assetId));
+    void createOrReuseJob(assetId)
+      .then((jobId) => {
+        router.push(buildJobUrl(jobId));
+      })
+      .catch((error) => {
+        setUrlError(error instanceof Error ? error.message : "无法创建工作台");
+      });
   }
 
   async function handleFile(file: File) {
@@ -116,7 +130,8 @@ export function ClipInputPanel() {
       }
 
       setUploadState("done");
-      router.push(buildClipUrl(body.assetId ?? body.videoId));
+      const jobId = await createOrReuseJob(body.assetId ?? body.videoId);
+      router.push(buildJobUrl(jobId));
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : "上传失败");
       setUploadState("error");
