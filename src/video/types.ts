@@ -58,7 +58,11 @@ export type VideoAsset = {
   source: VideoSource;
   inputType: VideoInputType;
   ingestStatus: VideoIngestStatus;
+  metadataStatus?: VideoMetadataStatus;
+  transcriptStatus?: VideoTranscriptStatus;
+  mediaStatus?: VideoMediaStatus;
   capabilities?: VideoAssetCapabilities;
+  warnings?: string[];
   needsUpload: boolean;
   contentType?: VideoContentType;
   domainKey?: string;
@@ -78,6 +82,123 @@ export type VideoAsset = {
   updatedAt: string;
   lastError?: string;
 };
+
+function hasAcquiredMetadata(asset: VideoAsset) {
+  return (
+    asset.title !== undefined ||
+    asset.description !== undefined ||
+    asset.author !== undefined ||
+    asset.durationMs !== undefined ||
+    asset.thumbnailUrl !== undefined
+  );
+}
+
+function inferMetadataStatus(asset: VideoAsset): VideoMetadataStatus {
+  if (asset.ingestStatus === "failed") {
+    return "failed";
+  }
+
+  return hasAcquiredMetadata(asset) ? "ready" : "unavailable";
+}
+
+function inferTranscriptStatus(asset: VideoAsset): VideoTranscriptStatus {
+  return asset.ingestStatus === "failed" ? "failed" : "unavailable";
+}
+
+function inferMediaStatus(asset: VideoAsset): VideoMediaStatus {
+  if (asset.ingestStatus === "needs_upload") {
+    return "needs_upload";
+  }
+
+  if (asset.ingestStatus === "failed") {
+    return "failed";
+  }
+
+  if (asset.storagePath) {
+    return "ready";
+  }
+
+  if (
+    asset.source === "direct" &&
+    (typeof asset.originalUrl === "string" ||
+      typeof asset.platformMetadata?.playbackUrl === "string")
+  ) {
+    return "ready";
+  }
+
+  return "unavailable";
+}
+
+function normalizeWarnings(asset: VideoAsset) {
+  const warnings = Array.isArray(asset.warnings)
+    ? asset.warnings.filter((warning): warning is string => typeof warning === "string" && warning.trim().length > 0)
+    : [];
+
+  if (asset.lastError && !warnings.includes(asset.lastError)) {
+    warnings.push(asset.lastError);
+  }
+
+  return warnings;
+}
+
+function hasMatchingCapabilities(
+  asset: VideoAsset,
+  metadataStatus: VideoMetadataStatus,
+  transcriptStatus: VideoTranscriptStatus,
+  mediaStatus: VideoMediaStatus,
+) {
+  return (
+    asset.capabilities?.metadata === metadataStatus &&
+    asset.capabilities?.transcript === transcriptStatus &&
+    asset.capabilities?.media === mediaStatus
+  );
+}
+
+function hasMatchingWarnings(asset: VideoAsset, warnings: string[]) {
+  if (!asset.warnings) {
+    return warnings.length === 0;
+  }
+
+  return (
+    asset.warnings.length === warnings.length &&
+    asset.warnings.every((warning, index) => warning === warnings[index])
+  );
+}
+
+export function normalizeVideoAsset(asset: VideoAsset): VideoAsset {
+  const metadataStatus =
+    asset.metadataStatus ?? asset.capabilities?.metadata ?? inferMetadataStatus(asset);
+  const transcriptStatus =
+    asset.transcriptStatus ?? asset.capabilities?.transcript ?? inferTranscriptStatus(asset);
+  const mediaStatus = asset.mediaStatus ?? asset.capabilities?.media ?? inferMediaStatus(asset);
+  const warnings = normalizeWarnings(asset);
+  const needsUpload = mediaStatus === "needs_upload";
+
+  if (
+    asset.metadataStatus === metadataStatus &&
+    asset.transcriptStatus === transcriptStatus &&
+    asset.mediaStatus === mediaStatus &&
+    hasMatchingCapabilities(asset, metadataStatus, transcriptStatus, mediaStatus) &&
+    hasMatchingWarnings(asset, warnings) &&
+    asset.needsUpload === needsUpload
+  ) {
+    return asset;
+  }
+
+  return {
+    ...asset,
+    metadataStatus,
+    transcriptStatus,
+    mediaStatus,
+    capabilities: {
+      metadata: metadataStatus,
+      transcript: transcriptStatus,
+      media: mediaStatus,
+    },
+    warnings,
+    needsUpload,
+  };
+}
 
 export type VideoClassification = {
   contentType: VideoContentType;

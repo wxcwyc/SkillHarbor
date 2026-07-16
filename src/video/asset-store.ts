@@ -1,4 +1,4 @@
-import type { VideoAsset } from "./types";
+import { normalizeVideoAsset, type VideoAsset } from "./types";
 import {
   readJsonRecordFile,
   removeJsonRecordFile,
@@ -13,7 +13,10 @@ let loaded = false;
 function cloneAsset(asset: VideoAsset) {
   return {
     ...asset,
+    capabilities: asset.capabilities ? { ...asset.capabilities } : undefined,
+    warnings: asset.warnings ? [...asset.warnings] : undefined,
     tags: asset.tags ? [...asset.tags] : undefined,
+    platformMetadata: asset.platformMetadata ? { ...asset.platformMetadata } : undefined,
   };
 }
 
@@ -35,8 +38,17 @@ function ensureLoaded() {
   if (loaded) return;
   loaded = true;
   const records = readJsonRecordFile<VideoAsset>(STORE_PATH);
+  let normalizedAny = false;
   for (const asset of Object.values(records)) {
-    assets.set(asset.id, asset);
+    const normalized = normalizeVideoAsset(asset);
+    assets.set(normalized.id, normalized);
+    if (normalized !== asset) {
+      normalizedAny = true;
+    }
+  }
+
+  if (normalizedAny) {
+    persist();
   }
 }
 
@@ -47,12 +59,12 @@ function persist() {
 export function createVideoAsset(input: Omit<VideoAsset, "id" | "createdAt" | "updatedAt">) {
   ensureLoaded();
   const timestamp = nowIso();
-  const asset: VideoAsset = {
+  const asset = normalizeVideoAsset({
     id: makeId(),
     ...input,
     createdAt: timestamp,
     updatedAt: timestamp,
-  };
+  });
   assets.set(asset.id, asset);
   persist();
   return cloneAsset(asset);
@@ -81,13 +93,26 @@ export function updateVideoAsset(
   const existing = assets.get(id);
   if (!existing) return null;
 
-  const updated: VideoAsset = {
+  const mergedUpdate = { ...update };
+  if (update.capabilities) {
+    if (update.metadataStatus === undefined) {
+      mergedUpdate.metadataStatus = update.capabilities.metadata;
+    }
+    if (update.transcriptStatus === undefined) {
+      mergedUpdate.transcriptStatus = update.capabilities.transcript;
+    }
+    if (update.mediaStatus === undefined) {
+      mergedUpdate.mediaStatus = update.capabilities.media;
+    }
+  }
+
+  const updated = normalizeVideoAsset({
     ...existing,
-    ...update,
+    ...mergedUpdate,
     id: existing.id,
     createdAt: existing.createdAt,
     updatedAt: nextUpdatedAt(existing.updatedAt),
-  };
+  });
   assets.set(id, updated);
   persist();
   return cloneAsset(updated);
