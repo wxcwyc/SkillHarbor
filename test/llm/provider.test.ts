@@ -355,6 +355,37 @@ describe("llm provider", () => {
     expect(result.data?.segments).toEqual([{ index: "0", text: "你好，世界" }]);
   });
 
+  test("includes image inputs in OpenAI Responses API requests", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ output_text: "{\"summary\":\"frame\"}" })
+    }) as typeof fetch;
+
+    await requestProviderStructuredJson<{ summary: string }>(
+      { timestamps: [1000] },
+      {
+        systemPrompt: "Describe the frame as JSON.",
+        usageSource: "llm.video_visual_analysis",
+        imageUrls: ["data:image/jpeg;base64,ZmFrZQ=="],
+        connection: {
+          provider: "openai",
+          authType: "api-key",
+          state: "connected",
+          model: "gpt-5.4",
+          baseUrl: "https://api.openai.com/v1/responses",
+          headers: { Authorization: "Bearer test-key", "Content-Type": "application/json" }
+        }
+      }
+    );
+
+    const request = vi.mocked(global.fetch).mock.calls[0]?.[1];
+    const body = JSON.parse(String(request?.body));
+    expect(body.input[1].content).toEqual([
+      { type: "input_text", text: JSON.stringify({ timestamps: [1000] }) },
+      { type: "input_image", image_url: "data:image/jpeg;base64,ZmFrZQ==", detail: "low" }
+    ]);
+  });
+
   test("supports openai responses api payloads for api key style item detail extraction", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,

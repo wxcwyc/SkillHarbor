@@ -8,6 +8,7 @@ import type {
   VideoTranscriptQuality,
   VideoTranscriptSegment,
 } from "../analysis-types";
+import type { HighlightSignal } from "../../youtube/highlights/signals/types";
 import { getVideoAsset } from "../asset-store";
 import {
   attachVideoOpsJobRecords,
@@ -29,6 +30,7 @@ import {
 } from "./policy";
 import { createConfiguredGapAsrService } from "./asr";
 import { acquireVideoTranscript, buildTranscriptQuality } from "./transcript-resolver";
+import { createConfiguredVisualAnalysisService } from "./visual";
 
 type StageMetadata = {
   provider?: string;
@@ -47,6 +49,7 @@ type TranscriptStageResult = StageMetadata & {
 type VisualStageResult = StageMetadata & {
   visualSummary?: string;
   ocrText?: string[];
+  signals?: HighlightSignal[];
   metrics?: StageMetadata;
 };
 
@@ -169,6 +172,7 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
   const analyzeBase = dependencies.analyzeBase ?? analyzeVideoAsset;
   const acquireTranscript = dependencies.acquireTranscript ?? acquireVideoTranscript;
   const runGapAsr = dependencies.runGapAsr ?? createConfiguredGapAsrService();
+  const runVisualAnalysis = dependencies.runVisualAnalysis ?? createConfiguredVisualAnalysisService();
 
   return {
     async analyze(input: CoordinateAnalysisInput): Promise<CoordinateAnalysisResult> {
@@ -278,14 +282,23 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
           gapRanges: gaps,
           signalRanges: bundle.signals.map((signal) => ({ startMs: signal.startMs, endMs: signal.endMs })),
         });
-        if ((!sufficient || policy.forceVisualAnalysis) && dependencies.runVisualAnalysis && windows.length > 0) {
+        if (
+          (!sufficient || policy.forceVisualAnalysis) &&
+          runVisualAnalysis &&
+          windows.length > 0 &&
+          asset.mediaStatus === "ready" &&
+          Boolean(asset.storagePath)
+        ) {
           try {
-            const visual = await dependencies.runVisualAnalysis({ assetId: input.assetId, windows, policy });
+            const visual = await runVisualAnalysis({ assetId: input.assetId, windows, policy });
             bundle = {
               ...bundle,
               visualSummary: visual.visualSummary ?? bundle.visualSummary,
-              ocrText: [...(bundle.ocrText ?? []), ...(visual.ocrText ?? [])],
+              ocrText: [...new Set([...(bundle.ocrText ?? []), ...(visual.ocrText ?? [])])],
+              signals: [...bundle.signals, ...(visual.signals ?? [])],
             };
+            const visualProviderVersion = providerVersion(visual);
+            if (visualProviderVersion) providerVersions.visual = visualProviderVersion;
             stageCosts.visual_llm = stageMetrics("completed", windows.length, stageMetadata(visual));
           } catch (error) {
             degradedReasons.push("visual_analysis_failed");
@@ -301,7 +314,13 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
             "skipped",
             windows.length,
             {},
-            sufficient && !policy.forceVisualAnalysis ? "sufficient_evidence" : windows.length === 0 ? "no_candidate_windows" : "adapter_unavailable",
+            sufficient && !policy.forceVisualAnalysis
+              ? "sufficient_evidence"
+              : windows.length === 0
+                ? "no_candidate_windows"
+                : asset.mediaStatus !== "ready" || !asset.storagePath
+                  ? "media_unavailable"
+                  : "adapter_unavailable",
           );
         }
 

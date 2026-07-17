@@ -98,7 +98,12 @@ function buildChatCompletionsBody(
   };
 }
 
-function buildResponsesBody(model: string, systemPrompt: string, userInput: unknown) {
+function buildResponsesBody(
+  model: string,
+  systemPrompt: string,
+  userInput: unknown,
+  imageUrls?: string[]
+) {
   return {
     model,
     input: [
@@ -117,7 +122,12 @@ function buildResponsesBody(model: string, systemPrompt: string, userInput: unkn
           {
             type: "input_text",
             text: JSON.stringify(userInput)
-          }
+          },
+          ...(imageUrls ?? []).map((url) => ({
+            type: "input_image" as const,
+            image_url: url,
+            detail: "low" as const
+          }))
         ]
       }
     ]
@@ -404,7 +414,7 @@ async function requestProviderContent(
       usesCodexResponsesApi(connection.baseUrl)
         ? buildCodexResponsesBody(connection.model, systemPrompt, input)
         : usesResponsesApi(connection.baseUrl)
-          ? buildResponsesBody(connection.model, systemPrompt, input)
+          ? buildResponsesBody(connection.model, systemPrompt, input, imageUrls)
           : buildChatCompletionsBody(connection.model, systemPrompt, input, imageUrls)
     )
   });

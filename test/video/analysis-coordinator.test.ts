@@ -147,6 +147,8 @@ describe("AnalysisCoordinator", () => {
     const runVisualAnalysis = vi.fn(async (_input: { windows: Array<{ startMs: number; endMs: number }> }) => ({
       visualSummary: "visual context",
       ocrText: ["demo"],
+      signals: [{ kind: "frameOcr" as const, startMs: 20_000, endMs: 22_000, score: 0.8, text: "demo" }],
+      metrics: { provider: "openai", providerVersion: "gpt-5.4" },
     }));
     const coordinator = createAnalysisCoordinator({
       analyzeBase: async () => makeBundle(asset.id, {
@@ -183,6 +185,10 @@ describe("AnalysisCoordinator", () => {
       reason: "asr_returned_no_timed_segments",
     });
     expect(result.bundle.stageCosts.visual_llm.status).toBe("completed");
+    expect(result.bundle.signals).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "frameOcr", startMs: 20_000 }),
+    ]));
+    expect(result.bundle.providerVersions).toMatchObject({ visual: "openai@gpt-5.4" });
   });
 
   test("records optional stage failures as degradation and keeps a recoverable analysis", async () => {
@@ -193,6 +199,7 @@ describe("AnalysisCoordinator", () => {
       needsUpload: false,
       title: "No provider",
       durationMs: 30_000,
+      storagePath: "/tmp/no-provider.mp4",
     });
     const job = createVideoOpsJob({ sourceAssetIds: [asset.id] });
     const coordinator = createAnalysisCoordinator({
