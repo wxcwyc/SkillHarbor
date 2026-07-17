@@ -10,6 +10,7 @@ import type {
   UpdateVideoPortraitInput,
   VideoPortrait,
 } from "./types";
+import { assertValidVideoPortrait } from "./schema";
 
 const STORE_PATH = videoOpsStorePath("video-portraits.json");
 const portraits = new Map<string, VideoPortrait>();
@@ -46,43 +47,6 @@ function persist() {
   );
 }
 
-function validate(input: CreateVideoPortraitInput | VideoPortrait) {
-  if (!input.jobId.trim() || input.sourceAssetIds.length === 0 || input.analysisBundleIds.length === 0) {
-    throw new Error("Video portrait requires job, source asset, and analysis provenance");
-  }
-  const sourceAssets = new Set(input.sourceAssetIds);
-  const unitIds = new Set<string>();
-  for (const unit of input.timelineUnits) {
-    if (!sourceAssets.has(unit.sourceAssetId)) {
-      throw new Error("Timeline unit source asset is outside portrait sources");
-    }
-    if (unit.startMs < 0 || unit.endMs <= unit.startMs) {
-      throw new Error("Timeline unit has invalid time bounds");
-    }
-    if (unitIds.has(unit.id)) {
-      throw new Error("Timeline unit IDs must be unique");
-    }
-    unitIds.add(unit.id);
-  }
-  for (const opportunity of input.clipOpportunities) {
-    if (opportunity.timelineUnitIds.some((id) => !unitIds.has(id))) {
-      throw new Error("Clip opportunity references an unknown timeline unit");
-    }
-  }
-  for (const score of [
-    input.contentIdentity.confidence,
-    input.quality.score,
-    input.quality.completeness,
-    input.quality.timedEvidenceCoverage,
-    ...input.valueMap.map((item) => item.score),
-    ...input.clipOpportunities.map((item) => item.score),
-  ]) {
-    if (!Number.isFinite(score) || score < 0 || score > 1) {
-      throw new Error("Video portrait scores must be between 0 and 1");
-    }
-  }
-}
-
 function normalize(input: CreateVideoPortraitInput, version: number): VideoPortrait {
   const timestamp = nowIso();
   const portrait: VideoPortrait = {
@@ -95,12 +59,15 @@ function normalize(input: CreateVideoPortraitInput, version: number): VideoPortr
     createdAt: timestamp,
     updatedAt: timestamp,
   };
-  validate(portrait);
+  assertValidVideoPortrait(portrait);
   return portrait;
 }
 
 export function createVideoPortrait(input: CreateVideoPortraitInput) {
   ensureLoaded();
+  if (input.status !== "draft" && input.status !== "needs_confirmation") {
+    throw new Error("Video portrait initial status must require confirmation");
+  }
   const currentVersion = Math.max(
     0,
     ...[...portraits.values()].filter((item) => item.jobId === input.jobId).map((item) => item.version),
@@ -141,6 +108,9 @@ export function updateVideoPortrait(id: string, update: UpdateVideoPortraitInput
   if (existing.status === "stale") {
     throw new Error("Stale portrait content cannot be mutated");
   }
+  if ("status" in update) {
+    throw new Error("Video portrait status requires a lifecycle operation");
+  }
   const updated: VideoPortrait = {
     ...existing,
     ...structuredClone(update),
@@ -150,11 +120,11 @@ export function updateVideoPortrait(id: string, update: UpdateVideoPortraitInput
     sourceAssetIds: existing.sourceAssetIds,
     analysisBundleIds: existing.analysisBundleIds,
     evidenceIds: existing.evidenceIds,
-    entityProfileId: existing.entityProfileId,
+    entityProfileIds: existing.entityProfileIds,
     createdAt: existing.createdAt,
     updatedAt: nowIso(),
   };
-  validate(updated);
+  assertValidVideoPortrait(updated);
   portraits.set(id, updated);
   persist();
   return clone(updated);

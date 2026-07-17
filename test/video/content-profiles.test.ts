@@ -29,4 +29,15 @@ describe("content profiles", () => {
   test("game profile points to existing game profile family", () => {
     expect(resolveContentProfile("game")?.baseProfileIds).toContain("genre.fps.default");
   });
+
+  test("every profile provides bounded portrait guidance", () => {
+    for (const profile of DEFAULT_CONTENT_PROFILES) {
+      expect(profile.portrait.entityTypes.length).toBeGreaterThan(0);
+      expect(profile.portrait.structureHints.length).toBeGreaterThan(0);
+      expect(profile.portrait.timelineUnitRoles.length).toBeGreaterThan(0);
+      expect(profile.portrait.valueDimensions.length).toBeGreaterThan(0);
+      expect(profile.portrait.integrityConstraints.length).toBeGreaterThan(0);
+      expect(profile.portrait.riskRules.length).toBeGreaterThan(0);
+    }
+  });
 });

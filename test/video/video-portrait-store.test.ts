@@ -18,7 +18,7 @@ function input(overrides: Partial<CreateVideoPortraitInput> = {}): CreateVideoPo
     sourceAssetIds: ["video_asset_1"],
     analysisBundleIds: ["video_analysis_1"],
     evidenceIds: ["evidence_1"],
-    entityProfileId: "entity_profile_1",
+    entityProfileIds: ["entity_profile_1"],
     status: "needs_confirmation",
     contentIdentity: {
       contentType: "game",
@@ -31,6 +31,8 @@ function input(overrides: Partial<CreateVideoPortraitInput> = {}): CreateVideoPo
     timelineUnits: [{
       id: "unit_1",
       sourceAssetId: "video_asset_1",
+      analysisBundleId: "video_analysis_1",
+      semanticSegmentIds: ["semantic_1"],
       startMs: 1_000,
       endMs: 8_000,
       role: "payoff",
@@ -52,6 +54,9 @@ function input(overrides: Partial<CreateVideoPortraitInput> = {}): CreateVideoPo
     risks: [],
     quality: { score: 0.82, completeness: 0.8, timedEvidenceCoverage: 1 },
     degradedReasons: [],
+    missingContext: [],
+    riskBoundaries: [],
+    generation: { mode: "deterministic" },
     ...overrides,
   };
 }
@@ -83,6 +88,12 @@ describe("video portrait store", () => {
     expect(confirmed).toMatchObject({ status: "confirmed", confirmedBy: "operator_1" });
     expect(confirmed?.confirmedAt).toBeTruthy();
     expect(() => updateVideoPortrait(created.id, { summary: "禁止修改" })).toThrow(/confirmed portrait/i);
+  });
+
+  test("does not allow create or generic update to bypass confirmation", () => {
+    expect(() => createVideoPortrait(input({ status: "confirmed" }))).toThrow(/initial status/i);
+    const created = createVideoPortrait(input());
+    expect(() => updateVideoPortrait(created.id, { status: "confirmed" } as never)).toThrow(/status/i);
   });
 
   test("marks a confirmed portrait stale while preserving its provenance", () => {

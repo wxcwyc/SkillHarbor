@@ -6,6 +6,8 @@ export type VideoPortraitStatus = "draft" | "needs_confirmation" | "confirmed" |
 export type VideoPortraitTimelineUnit = {
   id: string;
   sourceAssetId: string;
+  analysisBundleId: string;
+  semanticSegmentIds: string[];
   startMs: number;
   endMs: number;
   role: string;
@@ -43,7 +45,7 @@ export type VideoPortrait = {
   sourceAssetIds: string[];
   analysisBundleIds: string[];
   evidenceIds: string[];
-  entityProfileId: string;
+  entityProfileIds: string[];
   status: VideoPortraitStatus;
   contentIdentity: {
     contentType: VideoContentType;
@@ -60,6 +62,9 @@ export type VideoPortrait = {
   risks: string[];
   quality: VideoPortraitQuality;
   degradedReasons: string[];
+  missingContext: string[];
+  riskBoundaries: Array<{ code: string; summary: string; evidenceIds: string[] }>;
+  generation: { mode: "llm" | "deterministic"; provider?: string; model?: string };
   confirmedBy?: string;
   confirmedAt?: string;
   staleReason?: string;
@@ -75,5 +80,5 @@ export type CreateVideoPortraitInput = Omit<
 export type UpdateVideoPortraitInput = Partial<Pick<
   VideoPortrait,
   "contentIdentity" | "summary" | "structure" | "timelineUnits" | "valueMap" | "clipOpportunities" |
-  "integrityConstraints" | "risks" | "quality" | "degradedReasons" | "status"
+  "integrityConstraints" | "risks" | "quality" | "degradedReasons" | "missingContext" | "riskBoundaries"
 >>;
