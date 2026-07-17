@@ -1,0 +1,50 @@
+import type { VideoSource } from "../types";
+
+export type CampaignTimelineClip = {
+  candidateId: string;
+  sourceAssetId: string;
+  videoPortraitId: string;
+  portraitTimelineUnitIds: string[];
+  evidenceIds: string[];
+  startMs: number;
+  endMs: number;
+  role: string;
+  title: string;
+  reason: string;
+  riskFlags: string[];
+};
+
+export type CampaignOutputPlan = {
+  id: string;
+  angle: string;
+  hypothesis: string;
+  targetPlatform: VideoSource;
+  durationTargetMs: number;
+  timeline: CampaignTimelineClip[];
+  hook: string;
+  storyline: string[];
+  caption: string;
+  cta: string;
+  riskNotes: string[];
+  diversityNotes: string[];
+};
+
+export type CampaignPlan = {
+  id: string;
+  jobId: string;
+  version: number;
+  status: "ready" | "needs_review";
+  needsReviewReason?: "no_timed_candidates" | "strategy_validation_failed";
+  videoPortraitId: string;
+  videoPortraitVersion: number;
+  creativeBriefId: string;
+  creativeBriefVersion: number;
+  candidateIds: string[];
+  outputs: CampaignOutputPlan[];
+  generation: { mode: "llm" | "deterministic"; provider?: string; model?: string };
+  degradedReasons: string[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type CreateCampaignPlanInput = Omit<CampaignPlan, "id" | "version" | "createdAt" | "updatedAt">;
