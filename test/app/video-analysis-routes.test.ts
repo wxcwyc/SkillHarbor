@@ -92,7 +92,7 @@ describe("video analysis api routes", () => {
     expect(clipsBody.clipAssets.length).toBe(planBody.clipAssets.length);
   });
 
-  test("retains pre-analysis job status when bundle persistence fails", async () => {
+  test("marks an existing job failed when bundle persistence fails", async () => {
     const asset = createVideoAsset({
       source: "local",
       inputType: "upload",
@@ -136,15 +136,15 @@ describe("video analysis api routes", () => {
     const { getVideoOpsJob: readJob } = await import("../../src/video/job-store");
     expect(readJob(existingJob.id)).toMatchObject({
       id: existingJob.id,
-      status: "pending",
-      objective: "conversion",
-      targetPlatform: "douyin",
-      contentType: "unknown",
+      status: "failed",
+      objective: "growth",
+      targetPlatform: "youtube",
+      lastError: "persist failed",
       analysisBundleIds: [],
     });
   });
 
-  test("new jobs remain pending when bundle persistence fails", async () => {
+  test("marks a new job failed when bundle persistence fails", async () => {
     const asset = createVideoAsset({
       source: "local",
       inputType: "upload",
@@ -181,10 +181,8 @@ describe("video analysis api routes", () => {
     expect(response.status).toBe(500);
     const { findLatestVideoOpsJobForAsset: readLatestJob } = await import("../../src/video/job-store");
     expect(readLatestJob(asset.id)).toMatchObject({
-      status: "pending",
-      objective: "conversion",
-      targetPlatform: "douyin",
-      contentType: "unknown",
+      status: "failed",
+      lastError: "persist failed",
       analysisBundleIds: [],
     });
   });

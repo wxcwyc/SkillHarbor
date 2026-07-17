@@ -117,6 +117,7 @@ function isStageMetrics(value: unknown) {
   return (
     isRecord(value) &&
     (value.status === "pending" ||
+      value.status === "running" ||
       value.status === "completed" ||
       value.status === "skipped" ||
       value.status === "degraded" ||
@@ -313,6 +314,7 @@ function buildStageCosts(bundle: VideoAnalysisBundle): VideoAnalysisStageCosts {
   const existing = structuredClone(bundle.stageCosts ?? {});
 
   return {
+    ...existing,
     transcript: existing.transcript ?? {
       status: bundle.transcriptText?.trim() ? "completed" : "skipped",
       reason: bundle.transcriptText?.trim() ? undefined : "No transcript text was provided.",

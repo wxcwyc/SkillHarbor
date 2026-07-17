@@ -1,4 +1,4 @@
-export type VideoAnalysisStageStatus = "pending" | "completed" | "skipped" | "degraded" | "failed";
+export type VideoAnalysisStageStatus = "pending" | "running" | "completed" | "skipped" | "degraded" | "failed";
 
 export type VideoAnalysisStageMetrics = {
   status: VideoAnalysisStageStatus;

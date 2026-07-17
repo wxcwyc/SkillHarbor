@@ -1,0 +1,199 @@
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+import {
+  __resetVideoAnalysisStoreForTests,
+  getLatestVideoAnalysisBundleForAsset,
+  saveVideoAnalysisBundle,
+} from "../../src/video/analysis-store";
+import { createAnalysisCoordinator } from "../../src/video/analysis/coordinator";
+import { __resetVideoAssetStoreForTests, createVideoAsset } from "../../src/video/asset-store";
+import { __resetVideoOpsJobStoreForTests, createVideoOpsJob, getVideoOpsJob } from "../../src/video/job-store";
+import type { VideoAnalysisBundle } from "../../src/video/types";
+
+function makeBundle(assetId: string, overrides: Partial<VideoAnalysisBundle> = {}): VideoAnalysisBundle {
+  return {
+    assetId,
+    metadata: { title: "Demo", durationMs: 60_000, source: "local" },
+    transcriptText: "timed transcript",
+    transcriptSegments: [
+      { id: "segment_1", startMs: 0, endMs: 54_000, text: "timed transcript", source: "transcript" },
+    ],
+    transcriptQuality: {
+      score: 0.9,
+      label: "excellent",
+      subtitleCoverage: 0.9,
+      coverageRatio: 0.9,
+      timestampPrecision: "segment",
+      issueFlags: [],
+    },
+    signals: [{ kind: "sceneChange", startMs: 10_000, endMs: 12_000, score: 0.8 }],
+    classification: { contentType: "tutorial", confidence: 0.82, reasons: ["demo"] },
+    riskSignals: [],
+    createdAt: "2026-07-16T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  __resetVideoAssetStoreForTests();
+  __resetVideoAnalysisStoreForTests();
+  __resetVideoOpsJobStoreForTests();
+});
+
+describe("AnalysisCoordinator", () => {
+  test("reuses a compatible latest analysis unless force is true", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Demo",
+      durationMs: 60_000,
+    });
+    const existing = saveVideoAnalysisBundle(makeBundle(asset.id, {
+      pipelineVersion: "videoops.analysis.v1",
+      analysisPolicyVersion: "videoops.analysis.standard.v1",
+    }));
+    const analyzeBase = vi.fn(async () => makeBundle(asset.id));
+    const coordinator = createAnalysisCoordinator({ analyzeBase });
+
+    const cached = await coordinator.analyze({ assetId: asset.id });
+    const rerun = await coordinator.analyze({ assetId: asset.id, force: true });
+
+    expect(cached.cacheHit).toBe(true);
+    expect(cached.bundle.id).toBe(existing.id);
+    expect(analyzeBase).toHaveBeenCalledTimes(1);
+    expect(rerun.cacheHit).toBe(false);
+    expect(rerun.bundle.version).toBe(2);
+  });
+
+  test("skips expensive stages when timed evidence is sufficient", async () => {
+    const asset = createVideoAsset({
+      source: "youtube",
+      inputType: "url",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Tutorial",
+      durationMs: 60_000,
+    });
+    const acquireTranscript = vi.fn(async () => ({
+      transcriptText: "timed transcript",
+      transcriptSegments: [
+        { id: "segment_1", startMs: 0, endMs: 55_000, text: "timed transcript", source: "transcript" as const },
+      ],
+      transcriptQuality: {
+        score: 0.9,
+        label: "excellent" as const,
+        subtitleCoverage: 0.92,
+        coverageRatio: 0.92,
+        timestampPrecision: "segment" as const,
+        issueFlags: [],
+      },
+      metrics: { provider: "youtube-watch", providerVersion: "1" },
+    }));
+    const runGapAsr = vi.fn();
+    const runVisualAnalysis = vi.fn();
+    const coordinator = createAnalysisCoordinator({
+      analyzeBase: async () => makeBundle(asset.id, { transcriptText: undefined, transcriptSegments: undefined, transcriptQuality: undefined }),
+      acquireTranscript,
+      runGapAsr,
+      runVisualAnalysis,
+    });
+
+    const result = await coordinator.analyze({ assetId: asset.id });
+
+    expect(acquireTranscript).toHaveBeenCalledOnce();
+    expect(runGapAsr).not.toHaveBeenCalled();
+    expect(runVisualAnalysis).not.toHaveBeenCalled();
+    expect(result.bundle.stageCosts.asr).toMatchObject({ status: "skipped", reason: "sufficient_evidence" });
+    expect(result.bundle.stageCosts.visual_llm).toMatchObject({ status: "skipped", reason: "sufficient_evidence" });
+  });
+
+  test("passes only transcript gaps and budgeted candidate windows to expensive stages", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Sparse recording",
+      durationMs: 120_000,
+      storagePath: "/tmp/sparse.mp4",
+    });
+    const gapRanges = [{ startMs: 20_000, endMs: 40_000, reason: "missing_subtitles" }];
+    const runGapAsr = vi.fn(async () => ({ transcriptText: "gap transcript", transcriptSegments: [] }));
+    const runVisualAnalysis = vi.fn(async (_input: { windows: Array<{ startMs: number; endMs: number }> }) => ({
+      visualSummary: "visual context",
+      ocrText: ["demo"],
+    }));
+    const coordinator = createAnalysisCoordinator({
+      analyzeBase: async () => makeBundle(asset.id, {
+        metadata: { durationMs: 120_000, source: "local" },
+        transcriptText: "partial",
+        transcriptSegments: [],
+        transcriptQuality: {
+          score: 0.4,
+          label: "poor",
+          subtitleCoverage: 0.3,
+          coverageRatio: 0.3,
+          timestampPrecision: "segment",
+          gapRanges,
+          issueFlags: ["partial_coverage"],
+        },
+        signals: [
+          { kind: "audioPeak", startMs: 22_000, endMs: 24_000, score: 0.9 },
+          { kind: "sceneChange", startMs: 80_000, endMs: 82_000, score: 0.8 },
+        ],
+        classification: { contentType: "unknown", confidence: 0.35, reasons: [] },
+      }),
+      runGapAsr,
+      runVisualAnalysis,
+    });
+
+    const result = await coordinator.analyze({ assetId: asset.id });
+
+    expect(runGapAsr).toHaveBeenCalledWith(expect.objectContaining({ gapRanges }));
+    const visualInput = runVisualAnalysis.mock.calls[0]?.[0];
+    expect(visualInput.windows.length).toBeLessThanOrEqual(12);
+    expect(visualInput.windows).toEqual(expect.arrayContaining([expect.objectContaining({ startMs: 20_000 })]));
+    expect(result.bundle.stageCosts.asr.status).toBe("completed");
+    expect(result.bundle.stageCosts.visual_llm.status).toBe("completed");
+  });
+
+  test("records optional stage failures as degradation and keeps a recoverable analysis", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "No provider",
+      durationMs: 30_000,
+    });
+    const job = createVideoOpsJob({ sourceAssetIds: [asset.id] });
+    const coordinator = createAnalysisCoordinator({
+      analyzeBase: async () => makeBundle(asset.id, {
+        transcriptText: undefined,
+        transcriptSegments: [],
+        transcriptQuality: undefined,
+        signals: [],
+        classification: { contentType: "unknown", confidence: 0.2, reasons: [] },
+      }),
+      acquireTranscript: async () => {
+        throw new Error("transcript provider unavailable");
+      },
+      runVisualAnalysis: async () => {
+        throw new Error("vision provider unavailable");
+      },
+    });
+
+    const result = await coordinator.analyze({ assetId: asset.id, jobId: job.id });
+
+    expect(result.bundle.degradedReasons).toEqual(expect.arrayContaining([
+      "transcript_acquisition_failed",
+      "visual_analysis_failed",
+    ]));
+    expect(result.bundle.stageCosts.transcript_acquisition).toMatchObject({ status: "failed" });
+    expect(result.bundle.stageCosts.visual_llm).toMatchObject({ status: "failed" });
+    expect(getLatestVideoAnalysisBundleForAsset(asset.id)?.id).toBe(result.bundle.id);
+    expect(getVideoOpsJob(job.id)).toMatchObject({ status: "analyzed", analysisBundleIds: [result.bundle.id] });
+  });
+});
