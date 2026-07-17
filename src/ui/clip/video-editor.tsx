@@ -6,6 +6,7 @@ import { EditorTimeline, type BgmTrack, type TimelineClip } from "./editor-timel
 import { VideoPreview } from "./video-preview";
 import { AnalysisConfirmationPanel } from "./analysis-confirmation-panel";
 import { EvidencePanel } from "./evidence-panel";
+import { VideoPortraitPanel } from "./video-portrait-panel";
 
 declare global {
   interface Window {
@@ -136,6 +137,8 @@ export function VideoEditor({
   const [latestPlan, setLatestPlan] = useState<StoredPlanPayload | null>(null);
   const [activeJobId, setActiveJobId] = useState(initialJobId);
   const [activeAnalysisId, setActiveAnalysisId] = useState(initialAnalysisId);
+  const [entityConfirmed, setEntityConfirmed] = useState(false);
+  const [portraitConfirmed, setPortraitConfirmed] = useState(false);
 
   // highlights generation
   const [generating, setGenerating] = useState(false);
@@ -337,14 +340,11 @@ export function VideoEditor({
     }
   }, [usesYoutubeHighlightApi, videoId]);
 
-  const generateVideoAssetPlan = useCallback(async (opts?: {
-    keywords?: string;
-    fallbackMode?: "uniform_summary";
-  }) => {
+  const analyzeVideoAsset = useCallback(async (force = false) => {
     const analyzeRes = await fetch("/api/video/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ assetId: videoId, jobId: activeJobId })
+      body: JSON.stringify({ assetId: videoId, jobId: activeJobId, ...(force ? { force: true } : {}) })
     });
     const analyzed = await analyzeRes.json() as {
       bundle?: {
@@ -363,13 +363,22 @@ export function VideoEditor({
     }
     if (analyzed.bundle.id) setActiveAnalysisId(analyzed.bundle.id);
     if (analyzed.job?.id) setActiveJobId(analyzed.job.id);
+    setEntityConfirmed(false);
+    setPortraitConfirmed(false);
+  }, [activeJobId, videoId]);
 
+  const generateVideoAssetPlan = useCallback(async (opts?: {
+    keywords?: string;
+    fallbackMode?: "uniform_summary";
+  }) => {
+    if (!activeJobId) {
+      throw new Error("请先完成视频分析");
+    }
     const planRes = await fetch("/api/video/edit-plan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        bundle: analyzed.bundle,
-        jobId: analyzed.job?.id ?? activeJobId,
+        jobId: activeJobId,
         objective,
         targetPlatform,
         keywords: opts?.keywords,
@@ -406,6 +415,20 @@ export function VideoEditor({
     setGenerateError(null);
     try {
       if (sourceMode === "video-asset") {
+        if (opts?.force) {
+          await analyzeVideoAsset(true);
+          return;
+        }
+        if (!activeAnalysisId) {
+          await analyzeVideoAsset();
+          return;
+        }
+        if (!entityConfirmed) {
+          throw new Error("请先确认分类与对象");
+        }
+        if (!portraitConfirmed) {
+          throw new Error("请先生成并确认视频画像");
+        }
         await generateVideoAssetPlan({ keywords: opts?.keywords, fallbackMode: opts?.fallbackMode });
         return;
       }
@@ -428,7 +451,7 @@ export function VideoEditor({
     } finally {
       setGenerating(false);
     }
-  }, [generateVideoAssetPlan, sourceMode, videoId, loadKeywordHistory]);
+  }, [activeAnalysisId, analyzeVideoAsset, entityConfirmed, generateVideoAssetPlan, portraitConfirmed, sourceMode, videoId, loadKeywordHistory]);
 
   const handleSeek = useCallback((ms: number) => {
     setCurrentMs(ms);
@@ -499,6 +522,14 @@ export function VideoEditor({
     if (!bgmUrl.trim() || !durationMs) return;
     setBgmTrack({ url: bgmUrl.trim(), startMs: 0, endMs: durationMs });
   }, [bgmUrl, durationMs]);
+
+  const handleConfirmationChange = useCallback((confirmation: unknown) => {
+    setEntityConfirmed(Boolean(confirmation));
+  }, []);
+
+  const handlePortraitStatusChange = useCallback((portrait: { status: string } | null) => {
+    setPortraitConfirmed(portrait?.status === "confirmed");
+  }, []);
 
   function buildCompositionPayload() {
     const enabled = clips.filter((c) => c.enabled);
@@ -589,8 +620,14 @@ export function VideoEditor({
 
   const selectedClip = clips.find((clip) => clip.id === selectedClipId) ?? enabledClips[0] ?? clips[0] ?? null;
   const timelineH = 28 + 52 * 3;
-  const generateLabel = isGenericAsset ? "生成方案" : "生成高光";
-  const regenerateLabel = isGenericAsset ? "重新生成方案" : "重新生成高光";
+  const generateLabel = isGenericAsset
+    ? !activeAnalysisId
+      ? "分析视频"
+      : entityConfirmed && portraitConfirmed
+        ? "生成剪辑方案"
+        : "继续准备"
+    : "生成高光";
+  const regenerateLabel = isGenericAsset ? "重新分析" : "重新生成高光";
 
   return (
     <div style={s.root}>
@@ -624,7 +661,7 @@ export function VideoEditor({
           }}
           onClick={() => handleGenerateHighlights({ force: true })}
           disabled={generating}
-          title={isGenericAsset ? "重新生成剪辑方案" : "忽略缓存，强制重新生成高光"}
+          title={isGenericAsset ? "忽略已有结果，重新分析视频" : "忽略缓存，强制重新生成高光"}
         >
           {regenerateLabel}
         </button>
@@ -870,8 +907,19 @@ export function VideoEditor({
 
           {isGenericAsset ? (
             <>
-              <AnalysisConfirmationPanel analysisId={activeAnalysisId} />
+              <AnalysisConfirmationPanel
+                analysisId={activeAnalysisId}
+                onConfirmationChange={handleConfirmationChange}
+              />
               <EvidencePanel jobId={activeJobId} assetId={videoId} analysisId={activeAnalysisId} />
+              <VideoPortraitPanel
+                jobId={activeJobId}
+                analysisId={activeAnalysisId}
+                onStatusChange={handlePortraitStatusChange}
+                onSelectRange={(range) => {
+                  if (range.sourceAssetId === videoId) handleSeek(range.startMs);
+                }}
+              />
             </>
           ) : null}
 

@@ -32,7 +32,13 @@ type Payload = {
 const CONTENT_TYPES = ["game", "short_drama", "knowledge", "seeding", "local_life", "tutorial", "product_review", "interview", "vlog", "unknown"];
 const ENTITY_TYPES = ["game", "product", "person", "place", "series", "topic", "brand"];
 
-export function AnalysisConfirmationPanel({ analysisId }: { analysisId?: string }) {
+export function AnalysisConfirmationPanel({
+  analysisId,
+  onConfirmationChange,
+}: {
+  analysisId?: string;
+  onConfirmationChange?: (confirmation: Confirmation | null) => void;
+}) {
   const [payload, setPayload] = useState<Payload | null>(null);
   const [contentType, setContentType] = useState("unknown");
   const [candidateId, setCandidateId] = useState("");
@@ -45,6 +51,7 @@ export function AnalysisConfirmationPanel({ analysisId }: { analysisId?: string 
   useEffect(() => {
     setPayload(null);
     setConfirmation(null);
+    onConfirmationChange?.(null);
     setError(null);
     if (!analysisId) return;
     let cancelled = false;
@@ -59,12 +66,13 @@ export function AnalysisConfirmationPanel({ analysisId }: { analysisId?: string 
         setEntityType(first?.entityType ?? "topic");
         setLabel(first?.label ?? "");
         setConfirmation(body.confirmation ?? null);
+        onConfirmationChange?.(body.confirmation ?? null);
       })
       .catch((reason) => {
         if (!cancelled) setError(reason instanceof Error ? reason.message : "分析确认信息加载失败");
       });
     return () => { cancelled = true; };
-  }, [analysisId]);
+  }, [analysisId, onConfirmationChange]);
 
   function selectCandidate(id: string) {
     const candidate = payload?.candidates.find((item) => item.candidateId === id);
@@ -91,6 +99,7 @@ export function AnalysisConfirmationPanel({ analysisId }: { analysisId?: string 
       const body = await response.json() as { confirmation?: Confirmation; error?: string };
       if (!response.ok || !body.confirmation) throw new Error(body.error ?? "确认失败");
       setConfirmation(body.confirmation);
+      onConfirmationChange?.(body.confirmation);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "确认失败");
     } finally {

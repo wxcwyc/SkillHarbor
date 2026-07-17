@@ -107,8 +107,24 @@ describe("VideoEditor", () => {
           analysisId: "analysis_1",
           classification: { contentType: "game", confidence: 0.8, objective: "growth", reasons: ["游戏画面"], selectedProfileId: "game" },
           candidates: [],
-          confirmation: null,
+          confirmation: { entity: { label: "Valorant" }, reuseScope: "entity" },
         }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url === "/api/video/portraits?jobId=videoops_job_123") {
+        return new Response(JSON.stringify({ portraits: [{
+          id: "portrait_1",
+          version: 1,
+          status: "confirmed",
+          summary: "一段包含关键操作的游戏视频",
+          structure: ["开场", "关键操作", "结果"],
+          timelineUnits: [],
+          valueMap: [{ dimension: "hook", score: 0.8 }],
+          integrityConstraints: [],
+          risks: [],
+          quality: { score: 0.8, completeness: 0.8, timedEvidenceCoverage: 0.8 },
+          degradedReasons: [],
+          generation: { mode: "deterministic" },
+        }] }), { status: 200, headers: { "content-type": "application/json" } });
       }
       if (url.startsWith("/api/video/evidence?")) {
         return new Response(JSON.stringify({ evidence: [] }), { status: 200 });
@@ -184,7 +200,7 @@ describe("VideoEditor", () => {
       return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
     });
 
-    render(<VideoEditor videoId="video_asset_123" initialJobId="videoops_job_123" />);
+    render(<VideoEditor videoId="video_asset_123" initialJobId="videoops_job_123" initialAnalysisId="analysis_1" />);
 
     await Promise.resolve();
     expect(fetchMock.mock.calls.map(([input]) => input.toString()).join("\n")).not.toContain(
@@ -200,30 +216,24 @@ describe("VideoEditor", () => {
     expect(screen.getByRole("complementary", { name: "剪辑设置" })).toBeInTheDocument();
     expect(await screen.findByText("历史沉淀片段")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "生成方案" }));
+    const generateButton = await screen.findByRole("button", { name: "生成剪辑方案" });
+    fireEvent.click(generateButton);
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/video/analyze",
-        expect.objectContaining({
-          method: "POST",
-          body: JSON.stringify({ assetId: "video_asset_123", jobId: "videoops_job_123" })
-        })
-      );
+      expect(fetchMock).toHaveBeenCalledWith("/api/video/edit-plan", expect.objectContaining({ method: "POST" }));
     });
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/video/edit-plan",
-      expect.objectContaining({ method: "POST" })
-    );
+    expect(fetchMock.mock.calls.some(([input]) => input.toString() === "/api/video/analyze")).toBe(false);
     expect(await screen.findByRole("region", { name: "分析确认" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "可信资料" })).toBeInTheDocument();
-    expect(JSON.parse(fetchMock.mock.calls.find(([input]) => input.toString() === "/api/video/edit-plan")?.[1]?.body as string)).toEqual(
+    const firstPlanRequest = JSON.parse(fetchMock.mock.calls.find(([input]) => input.toString() === "/api/video/edit-plan")?.[1]?.body as string);
+    expect(firstPlanRequest).toEqual(
       expect.objectContaining({
         objective: "growth",
         jobId: "videoops_job_123",
         targetPlatform: "douyin"
       })
     );
+    expect(firstPlanRequest).not.toHaveProperty("bundle");
     expect(fetchMock.mock.calls.map(([input]) => input.toString()).join("\n")).not.toContain(
       "/api/youtube/highlights"
     );
