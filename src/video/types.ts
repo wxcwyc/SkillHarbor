@@ -1,4 +1,15 @@
 import type { HighlightSignal } from "../youtube/highlights/signals/types";
+import type {
+  VideoAnalysisClassificationCandidate,
+  VideoAnalysisEntityCandidate,
+  VideoAnalysisProviderVersions,
+  VideoAnalysisQuality,
+  VideoAnalysisStageCosts,
+  VideoAnalysisTechnicalMetadata,
+  VideoSemanticSegment,
+  VideoTranscriptQuality,
+  VideoTranscriptSegment,
+} from "./analysis-types";
 
 export const VIDEO_SOURCES = [
   "youtube",
@@ -209,20 +220,55 @@ export type VideoClassification = {
 };
 
 export type VideoAnalysisBundle = {
+  id?: string;
   assetId: string;
+  version?: number;
+  pipelineVersion?: string;
+  providerVersions?: VideoAnalysisProviderVersions;
   metadata: {
     title?: string;
     description?: string;
     durationMs?: number;
     source?: VideoSource;
   };
+  technicalMetadata?: VideoAnalysisTechnicalMetadata;
   transcriptText?: string;
+  transcriptSegments?: VideoTranscriptSegment[];
+  transcriptQuality?: VideoTranscriptQuality;
   ocrText?: string[];
   visualSummary?: string;
   signals: HighlightSignal[];
+  semanticSegments?: VideoSemanticSegment[];
   classification: VideoClassification;
+  classificationCandidates?: VideoAnalysisClassificationCandidate<VideoContentType, VideoObjective>[];
+  entityCandidates?: VideoAnalysisEntityCandidate[];
   riskSignals: string[];
+  evidenceIds?: string[];
+  quality?: VideoAnalysisQuality;
+  degradedReasons?: string[];
+  analysisPolicyVersion?: string;
+  stageCosts?: VideoAnalysisStageCosts;
+  totalCostUnits?: number;
   createdAt: string;
+};
+
+export type StoredVideoAnalysisBundle = VideoAnalysisBundle & {
+  id: string;
+  version: number;
+  pipelineVersion: string;
+  providerVersions: VideoAnalysisProviderVersions;
+  technicalMetadata: VideoAnalysisTechnicalMetadata;
+  transcriptSegments: VideoTranscriptSegment[];
+  transcriptQuality: VideoTranscriptQuality;
+  semanticSegments: VideoSemanticSegment[];
+  classificationCandidates: VideoAnalysisClassificationCandidate<VideoContentType, VideoObjective>[];
+  entityCandidates: VideoAnalysisEntityCandidate[];
+  evidenceIds: string[];
+  quality: VideoAnalysisQuality;
+  degradedReasons: string[];
+  analysisPolicyVersion: string;
+  stageCosts: VideoAnalysisStageCosts;
+  totalCostUnits: number;
 };
 
 export type VideoEditClipRole =
