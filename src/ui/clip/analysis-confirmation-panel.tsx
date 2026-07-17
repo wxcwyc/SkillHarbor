@@ -1,0 +1,157 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+
+type Classification = {
+  contentType: string;
+  confidence: number;
+  objective?: string;
+  reasons: string[];
+  selectedProfileId?: string;
+};
+
+type Candidate = {
+  candidateId: string;
+  label: string;
+  entityType: string;
+  confidence: number;
+  sourceKinds: string[];
+};
+
+type Confirmation = {
+  entity: { label: string };
+  reuseScope: "asset" | "entity";
+};
+
+type Payload = {
+  classification: Classification;
+  candidates: Candidate[];
+  confirmation?: Confirmation | null;
+};
+
+const CONTENT_TYPES = ["game", "short_drama", "knowledge", "seeding", "local_life", "tutorial", "product_review", "interview", "vlog", "unknown"];
+const ENTITY_TYPES = ["game", "product", "person", "place", "series", "topic", "brand"];
+
+export function AnalysisConfirmationPanel({ analysisId }: { analysisId?: string }) {
+  const [payload, setPayload] = useState<Payload | null>(null);
+  const [contentType, setContentType] = useState("unknown");
+  const [candidateId, setCandidateId] = useState("");
+  const [entityType, setEntityType] = useState("topic");
+  const [label, setLabel] = useState("");
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPayload(null);
+    setConfirmation(null);
+    setError(null);
+    if (!analysisId) return;
+    let cancelled = false;
+    void fetch(`/api/video/analyses/${encodeURIComponent(analysisId)}/confirmation`)
+      .then(async (response) => response.ok ? response.json() : Promise.reject(new Error("分析确认信息加载失败")))
+      .then((body: Payload) => {
+        if (cancelled) return;
+        const first = body.candidates[0];
+        setPayload(body);
+        setContentType(body.classification.contentType);
+        setCandidateId(first?.candidateId ?? "");
+        setEntityType(first?.entityType ?? "topic");
+        setLabel(first?.label ?? "");
+        setConfirmation(body.confirmation ?? null);
+      })
+      .catch((reason) => {
+        if (!cancelled) setError(reason instanceof Error ? reason.message : "分析确认信息加载失败");
+      });
+    return () => { cancelled = true; };
+  }, [analysisId]);
+
+  function selectCandidate(id: string) {
+    const candidate = payload?.candidates.find((item) => item.candidateId === id);
+    setCandidateId(id);
+    if (candidate) {
+      setLabel(candidate.label);
+      setEntityType(candidate.entityType);
+    }
+  }
+
+  async function confirm() {
+    if (!analysisId || !payload || !label.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/video/analyses/${encodeURIComponent(analysisId)}/confirmation`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          classification: { ...payload.classification, contentType },
+          entity: { candidateId: candidateId || undefined, label: label.trim(), entityType },
+        }),
+      });
+      const body = await response.json() as { confirmation?: Confirmation; error?: string };
+      if (!response.ok || !body.confirmation) throw new Error(body.error ?? "确认失败");
+      setConfirmation(body.confirmation);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "确认失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section style={s.root} aria-label="分析确认">
+      <div style={s.heading}>
+        <strong>分类与对象</strong>
+        <span>{confirmation ? `已确认 ${confirmation.entity.label}` : analysisId ? "待确认" : "待分析"}</span>
+      </div>
+      {!analysisId ? <p style={s.hint}>完成分析后确认内容分类和具体对象。</p> : null}
+      {payload ? (
+        <>
+          <label style={s.field}>内容分类
+            <select aria-label="内容分类" style={s.control} value={contentType} onChange={(event) => setContentType(event.target.value)}>
+              {CONTENT_TYPES.map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+          <div style={s.reasons}>
+            {payload.classification.reasons.map((reason) => <span key={reason}>{reason}</span>)}
+          </div>
+          {payload.candidates.length > 0 ? (
+            <div style={s.candidates}>
+              {payload.candidates.map((candidate) => (
+                <label key={candidate.candidateId} style={s.candidate}>
+                  <input type="radio" name={`entity-${analysisId}`} checked={candidateId === candidate.candidateId} onChange={() => selectCandidate(candidate.candidateId)} />
+                  <span><strong>{candidate.label}</strong><small>{Math.round(candidate.confidence * 100)}% · {candidate.sourceKinds.join(" + ")}</small></span>
+                </label>
+              ))}
+            </div>
+          ) : null}
+          <label style={s.field}>对象名称
+            <input aria-label="对象名称" style={s.control} value={label} onChange={(event) => { setLabel(event.target.value); setCandidateId(""); }} placeholder="游戏、产品、人物、地点或主题" />
+          </label>
+          <label style={s.field}>对象类型
+            <select aria-label="对象类型" style={s.control} value={entityType} onChange={(event) => { setEntityType(event.target.value); setCandidateId(""); }}>
+              {ENTITY_TYPES.map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+          <button type="button" style={s.button} disabled={busy || !label.trim()} onClick={() => void confirm()}>
+            {busy ? "确认中..." : "确认分类与对象"}
+          </button>
+        </>
+      ) : null}
+      {error ? <p style={s.error}>{error}</p> : null}
+    </section>
+  );
+}
+
+const s: Record<string, React.CSSProperties> = {
+  root: { display: "flex", flexDirection: "column", gap: 8, padding: 12, borderTop: "1px solid rgba(255,255,255,0.08)" },
+  heading: { display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, color: "rgba(255,255,255,0.7)" },
+  hint: { margin: 0, fontSize: 11, color: "rgba(255,255,255,0.42)", lineHeight: 1.45 },
+  field: { display: "grid", gap: 4, fontSize: 11, color: "rgba(255,255,255,0.48)" },
+  control: { width: "100%", minWidth: 0, height: 30, borderRadius: 4, border: "1px solid rgba(255,255,255,0.12)", background: "#201814", color: "inherit", padding: "0 8px", fontSize: 12 },
+  reasons: { display: "grid", gap: 3, fontSize: 11, color: "rgba(255,255,255,0.5)" },
+  candidates: { display: "grid", gap: 4 },
+  candidate: { display: "flex", gap: 7, alignItems: "flex-start", padding: 6, border: "1px solid rgba(255,255,255,0.08)", borderRadius: 4, cursor: "pointer" },
+  button: { height: 30, border: 0, borderRadius: 4, background: "#bf5a36", color: "white", fontWeight: 600, cursor: "pointer" },
+  error: { margin: 0, color: "#ef8e82", fontSize: 11 },
+};

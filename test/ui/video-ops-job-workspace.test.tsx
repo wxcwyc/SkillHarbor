@@ -5,7 +5,9 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { VideoOpsJobWorkspace } from "../../src/ui/clip/video-ops-job-workspace";
 
 vi.mock("../../src/ui/clip/video-editor", () => ({
-  VideoEditor: ({ videoId }: { videoId: string }) => <div>editor:{videoId}</div>,
+  VideoEditor: ({ videoId, initialJobId, initialAnalysisId }: { videoId: string; initialJobId?: string; initialAnalysisId?: string }) => (
+    <div>editor:{videoId}:{initialJobId}:{initialAnalysisId ?? "none"}</div>
+  ),
 }));
 
 const originalFetch = global.fetch;
@@ -65,14 +67,14 @@ describe("VideoOpsJobWorkspace", () => {
   test("shows truthful per-source statuses and lets the user switch the active editor source", () => {
     render(<VideoOpsJobWorkspace initialJob={makeJob()} initialSourceAssets={makeAssets()} />);
 
-    expect(screen.getByText("editor:video_asset_1")).toBeInTheDocument();
+    expect(screen.getByText("editor:video_asset_1:videoops_job_123:none")).toBeInTheDocument();
     expect(screen.getByText("元数据：ready")).toBeInTheDocument();
     expect(screen.getByText("字幕：ready")).toBeInTheDocument();
     expect(screen.getByText("媒体：needs_upload")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Restricted source/ }));
 
-    expect(screen.getByText("editor:video_asset_2")).toBeInTheDocument();
+    expect(screen.getByText("editor:video_asset_2:videoops_job_123:none")).toBeInTheDocument();
   });
 
   test("ingests a new URL and attaches the resulting asset to the current job", async () => {
@@ -134,7 +136,7 @@ describe("VideoOpsJobWorkspace", () => {
       expect.objectContaining({ method: "POST" }),
     );
     await waitFor(() => {
-      expect(screen.getByText("editor:video_asset_3")).toBeInTheDocument();
+      expect(screen.getByText("editor:video_asset_3:videoops_job_123:none")).toBeInTheDocument();
     });
   });
 
@@ -209,7 +211,7 @@ describe("VideoOpsJobWorkspace", () => {
     const uploadForm = fetchMock.mock.calls[1]?.[1]?.body as FormData;
     expect(uploadForm.get("pendingAssetId")).toBe("video_asset_pending");
     await waitFor(() => {
-      expect(screen.getByText("editor:video_asset_pending")).toBeInTheDocument();
+      expect(screen.getByText("editor:video_asset_pending:videoops_job_123:none")).toBeInTheDocument();
     });
   });
 

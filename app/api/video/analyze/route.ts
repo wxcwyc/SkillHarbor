@@ -12,6 +12,7 @@ type AnalyzeRequestBody = {
   assetId?: unknown;
   force?: unknown;
   depth?: unknown;
+  jobId?: unknown;
 };
 
 function isAnalysisDepth(value: unknown): value is AnalysisDepth {
@@ -30,12 +31,16 @@ export async function POST(request: Request) {
   if (body.force !== undefined && typeof body.force !== "boolean") {
     return NextResponse.json({ error: "Invalid force flag" }, { status: 400 });
   }
+  if (body.jobId !== undefined && (typeof body.jobId !== "string" || !body.jobId.trim())) {
+    return NextResponse.json({ error: "Invalid jobId" }, { status: 400 });
+  }
 
   try {
     const result = await analysisCoordinator.analyze({
       assetId: body.assetId.trim(),
       depth: body.depth,
       force: body.force,
+      jobId: typeof body.jobId === "string" ? body.jobId.trim() : undefined,
     });
     return NextResponse.json(result);
   } catch (error) {

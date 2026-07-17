@@ -43,12 +43,13 @@ describe("video analysis api routes", () => {
       durationMs: 60_000,
       storagePath: "/tmp/demo.mp4",
     });
+    const requestedJob = createVideoOpsJob({ sourceAssetIds: [asset.id] });
 
     const { POST: analyzePOST } = await import("../../app/api/video/analyze/route");
     const analyzeResponse = await analyzePOST(
       new Request("http://localhost/api/video/analyze", {
         method: "POST",
-        body: JSON.stringify({ assetId: asset.id, ocrText: ["headshot"] }),
+        body: JSON.stringify({ assetId: asset.id, jobId: requestedJob.id, ocrText: ["headshot"] }),
       })
     );
     expect(analyzeResponse.status).toBe(200);
@@ -57,6 +58,7 @@ describe("video analysis api routes", () => {
     expect(analyzed.bundle.id).toMatch(/^video_analysis_/);
     expect(analyzed.bundle.classification.contentType).toBe("game");
     expect(analyzed.job.status).toBe("analyzed");
+    expect(analyzed.job.id).toBe(requestedJob.id);
     expect(analyzed.job.analysisBundleIds).toEqual([analyzed.bundle.id]);
     expect(persistedBundle).not.toBeNull();
     expect(analyzed.bundle).toEqual(persistedBundle);

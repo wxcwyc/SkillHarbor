@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { EditorTimeline, type BgmTrack, type TimelineClip } from "./editor-timeline";
 import { VideoPreview } from "./video-preview";
+import { AnalysisConfirmationPanel } from "./analysis-confirmation-panel";
+import { EvidencePanel } from "./evidence-panel";
 
 declare global {
   interface Window {
@@ -85,6 +87,8 @@ type Props = {
   initialGame?: string;
   initialObjective?: string;
   initialTargetPlatform?: string;
+  initialJobId?: string;
+  initialAnalysisId?: string;
 };
 
 function getEditorSourceMode(videoId: string): EditorSourceMode {
@@ -104,7 +108,9 @@ export function VideoEditor({
   initialKeywords,
   initialGame: initialContentType,
   initialObjective,
-  initialTargetPlatform
+  initialTargetPlatform,
+  initialJobId,
+  initialAnalysisId
 }: Props) {
   const sourceMode = getEditorSourceMode(videoId);
   const isYoutubeSource = sourceMode === "youtube";
@@ -128,6 +134,8 @@ export function VideoEditor({
   const [storedClipAssets, setStoredClipAssets] = useState<ClipAssetPayload[]>([]);
   const [storedPlans, setStoredPlans] = useState<StoredPlanPayload[]>([]);
   const [latestPlan, setLatestPlan] = useState<StoredPlanPayload | null>(null);
+  const [activeJobId, setActiveJobId] = useState(initialJobId);
+  const [activeAnalysisId, setActiveAnalysisId] = useState(initialAnalysisId);
 
   // highlights generation
   const [generating, setGenerating] = useState(false);
@@ -336,12 +344,14 @@ export function VideoEditor({
     const analyzeRes = await fetch("/api/video/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ assetId: videoId })
+      body: JSON.stringify({ assetId: videoId, jobId: activeJobId })
     });
     const analyzed = await analyzeRes.json() as {
       bundle?: {
+        id?: string;
         metadata?: { durationMs?: number };
       };
+      job?: { id?: string };
       error?: string;
     };
     if (!analyzeRes.ok || !analyzed.bundle) {
@@ -351,12 +361,15 @@ export function VideoEditor({
     if (typeof analyzed.bundle.metadata?.durationMs === "number") {
       setDurationMs(analyzed.bundle.metadata.durationMs);
     }
+    if (analyzed.bundle.id) setActiveAnalysisId(analyzed.bundle.id);
+    if (analyzed.job?.id) setActiveJobId(analyzed.job.id);
 
     const planRes = await fetch("/api/video/edit-plan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         bundle: analyzed.bundle,
+        jobId: analyzed.job?.id ?? activeJobId,
         objective,
         targetPlatform,
         keywords: opts?.keywords,
@@ -382,7 +395,7 @@ export function VideoEditor({
     if (planned.plan.status === "needs_review") {
       setGenerateError("未发现可定位的可靠候选。可补充字幕或资料后重试，或明确使用均匀摘要切片。");
     }
-  }, [objective, targetPlatform, videoId]);
+  }, [activeJobId, objective, targetPlatform, videoId]);
 
   const handleGenerateHighlights = useCallback(async (opts?: {
     force?: boolean;
@@ -854,6 +867,13 @@ export function VideoEditor({
               </div>
             )}
           </section>
+
+          {isGenericAsset ? (
+            <>
+              <AnalysisConfirmationPanel analysisId={activeAnalysisId} />
+              <EvidencePanel jobId={activeJobId} assetId={videoId} analysisId={activeAnalysisId} />
+            </>
+          ) : null}
 
           <section style={s.tabSection}>
             <label style={s.label}>背景音乐 URL</label>

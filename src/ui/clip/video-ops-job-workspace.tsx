@@ -222,6 +222,8 @@ export function VideoOpsJobWorkspace({ initialJob, initialSourceAssets }: Props)
               initialGame={job.contentType}
               initialObjective={job.objective}
               initialTargetPlatform={job.targetPlatform}
+              initialJobId={job.id}
+              initialAnalysisId={job.analysisBundleIds[job.analysisBundleIds.length - 1]}
             />
           ) : (
             <div style={s.emptyState}>当前作业还没有可编辑的来源素材。</div>

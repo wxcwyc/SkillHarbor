@@ -46,6 +46,9 @@ describe("VideoEditor", () => {
           headers: { "content-type": "application/json" }
         });
       }
+      if (url.startsWith("/api/video/evidence?")) {
+        return new Response(JSON.stringify({ evidence: [] }), { status: 200 });
+      }
       return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
     });
 
@@ -99,17 +102,30 @@ describe("VideoEditor", () => {
           { status: 200, headers: { "content-type": "application/json" } }
         );
       }
+      if (url === "/api/video/analyses/analysis_1/confirmation") {
+        return new Response(JSON.stringify({
+          analysisId: "analysis_1",
+          classification: { contentType: "game", confidence: 0.8, objective: "growth", reasons: ["游戏画面"], selectedProfileId: "game" },
+          candidates: [],
+          confirmation: null,
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url.startsWith("/api/video/evidence?")) {
+        return new Response(JSON.stringify({ evidence: [] }), { status: 200 });
+      }
       if (url === "/api/video/analyze") {
         return new Response(
           JSON.stringify({
             bundle: {
+              id: "analysis_1",
               assetId: "video_asset_123",
               metadata: { durationMs: 60_000, source: "local" },
               signals: [],
               classification: { contentType: "game", confidence: 0.8, reasons: [] },
               riskSignals: [],
               createdAt: "2026-06-08T00:00:00.000Z"
-            }
+            },
+            job: { id: "videoops_job_123" }
           }),
           { status: 200, headers: { "content-type": "application/json" } }
         );
@@ -168,7 +184,7 @@ describe("VideoEditor", () => {
       return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
     });
 
-    render(<VideoEditor videoId="video_asset_123" />);
+    render(<VideoEditor videoId="video_asset_123" initialJobId="videoops_job_123" />);
 
     await Promise.resolve();
     expect(fetchMock.mock.calls.map(([input]) => input.toString()).join("\n")).not.toContain(
@@ -191,7 +207,7 @@ describe("VideoEditor", () => {
         "/api/video/analyze",
         expect.objectContaining({
           method: "POST",
-          body: JSON.stringify({ assetId: "video_asset_123" })
+          body: JSON.stringify({ assetId: "video_asset_123", jobId: "videoops_job_123" })
         })
       );
     });
@@ -199,9 +215,12 @@ describe("VideoEditor", () => {
       "/api/video/edit-plan",
       expect.objectContaining({ method: "POST" })
     );
+    expect(await screen.findByRole("region", { name: "分析确认" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "可信资料" })).toBeInTheDocument();
     expect(JSON.parse(fetchMock.mock.calls.find(([input]) => input.toString() === "/api/video/edit-plan")?.[1]?.body as string)).toEqual(
       expect.objectContaining({
         objective: "growth",
+        jobId: "videoops_job_123",
         targetPlatform: "douyin"
       })
     );
