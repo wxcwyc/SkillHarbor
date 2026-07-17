@@ -1,6 +1,7 @@
 import { refreshCreativeBriefStaleness } from "../brief/service";
 import { markCampaignCandidatesStale } from "../candidates/store";
 import { getVideoPortrait } from "../portrait/store";
+import { markOutputPlansStaleByCampaign } from "../output-plan/store";
 import { getCampaignPlan, markCampaignPlanStale } from "./store";
 
 export function refreshCampaignPlanStaleness(id: string) {
@@ -13,5 +14,6 @@ export function refreshCampaignPlanStaleness(id: string) {
   else if (!brief || brief.status !== "confirmed" || brief.version !== campaign.creativeBriefVersion) reason = "brief_stale";
   if (!reason) return campaign;
   markCampaignCandidatesStale(campaign.creativeBriefId, reason);
+  markOutputPlansStaleByCampaign(campaign.id);
   return markCampaignPlanStale(campaign.id, reason);
 }

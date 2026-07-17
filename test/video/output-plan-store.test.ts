@@ -1,0 +1,66 @@
+import { beforeEach, describe, expect, test } from "vitest";
+
+import {
+  __resetOutputPlanStoreForTests,
+  createOutputPlansForCampaign,
+  createOutputPlanVersion,
+  getOutputPlan,
+  listOutputPlanVersions,
+  migrateOutputPlan,
+  updateOutputPlan,
+} from "../../src/video/output-plan/store";
+import type { CampaignPlan } from "../../src/video/campaign/types";
+
+function campaign(): CampaignPlan {
+  return {
+    id: "campaign_1", jobId: "job_1", version: 1, status: "ready",
+    videoPortraitId: "portrait_1", videoPortraitVersion: 1, creativeBriefId: "brief_1", creativeBriefVersion: 1,
+    candidateIds: ["candidate_1"], generation: { mode: "deterministic" }, degradedReasons: [],
+    outputs: [{
+      id: "campaign_1_output_1", angle: "操作视角", hypothesis: "提高关注", targetPlatform: "douyin", durationTargetMs: 10_000,
+      timeline: [{ candidateId: "candidate_1", sourceAssetId: "asset_1", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_1"], evidenceIds: ["evidence_1"], startMs: 1_000, endMs: 11_000, role: "hook", title: "关键操作", reason: "冲突强", riskFlags: [] }],
+      hook: "先看结果", storyline: ["hook"], caption: "关键操作", cta: "关注复盘", riskNotes: [], diversityNotes: [],
+    }],
+    createdAt: "2026-07-16T00:00:00.000Z", updatedAt: "2026-07-16T00:00:00.000Z",
+  };
+}
+
+beforeEach(() => __resetOutputPlanStoreForTests());
+
+describe("output plan store", () => {
+  test("creates a unified editable timeline from each campaign output", () => {
+    const [plan] = createOutputPlansForCampaign(campaign());
+    expect(plan).toMatchObject({ id: "campaign_1_output_1", campaignId: "campaign_1", revision: 1, schemaVersion: 1 });
+    expect(plan?.timeline.clips[0]).toMatchObject({ id: "candidate_1", sourceAssetId: "asset_1", enabled: true });
+    expect(plan?.timeline).toMatchObject({ subtitles: [], audio: { originalVolume: 1, bgm: null } });
+    expect(getOutputPlan(plan!.id)?.timeline.clips[0]?.evidenceIds).toEqual(["evidence_1"]);
+  });
+
+  test("uses revisions to reject stale writes and preserves provenance boundaries", () => {
+    const [plan] = createOutputPlansForCampaign(campaign());
+    const updated = updateOutputPlan(plan!.id, 1, {
+      timeline: {
+        ...plan!.timeline,
+        clips: [{ ...plan!.timeline.clips[0]!, startMs: 2_000, endMs: 10_000 }],
+      },
+    });
+    expect(updated?.revision).toBe(2);
+    expect(() => updateOutputPlan(plan!.id, 1, { caption: "旧页面覆盖" })).toThrow(/revision conflict/i);
+    expect(() => updateOutputPlan(plan!.id, 2, {
+      timeline: { ...updated!.timeline, clips: [{ ...updated!.timeline.clips[0]!, sourceAssetId: "asset_outside_job" }] },
+    })).toThrow(/source asset/i);
+  });
+
+  test("creates explicit restore points and migrates legacy output shapes", () => {
+    const [plan] = createOutputPlansForCampaign(campaign());
+    const version = createOutputPlanVersion(plan!.id);
+    expect(version).toMatchObject({ outputPlanId: plan!.id, version: 1, revision: 1 });
+    expect(listOutputPlanVersions(plan!.id)).toHaveLength(1);
+
+    const migrated = migrateOutputPlan({
+      id: "legacy_output", campaignId: "campaign_old", jobId: "job_old", targetPlatform: "douyin",
+      timeline: [{ candidateId: "candidate_old", sourceAssetId: "asset_old", videoPortraitId: "portrait_old", portraitTimelineUnitIds: [], evidenceIds: [], startMs: 0, endMs: 5_000, role: "hook", title: "旧片段", reason: "旧数据", riskFlags: [] }],
+    });
+    expect(migrated).toMatchObject({ schemaVersion: 1, revision: 1, timeline: { clips: [{ id: "candidate_old", enabled: true }] } });
+  });
+});

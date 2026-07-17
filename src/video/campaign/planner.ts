@@ -11,6 +11,7 @@ import type { VideoPortrait } from "../portrait/types";
 import type { VideoSource } from "../types";
 import { createCampaignPlan } from "./store";
 import type { CampaignOutputPlan, CampaignTimelineClip, CreateCampaignPlanInput } from "./types";
+import { createOutputPlansForCampaign } from "../output-plan/store";
 
 export type CampaignStrategyOutput = {
   angle: string;
@@ -88,6 +89,12 @@ function configuredStrategist(): CampaignPlannerDependencies["strategize"] {
 
 function unique(values: string[]) {
   return [...new Set(values.filter(Boolean))];
+}
+
+function persistCampaign(input: CreateCampaignPlanInput) {
+  const campaign = createCampaignPlan(input);
+  createOutputPlansForCampaign(campaign);
+  return campaign;
 }
 
 function duration(candidates: CampaignCandidate[]) {
@@ -205,7 +212,7 @@ export async function planCampaign(
   }
   const candidates = generateCampaignCandidates(input);
   if (candidates.length === 0) {
-    return createCampaignPlan({
+    return persistCampaign({
       jobId: job.id, status: "needs_review", needsReviewReason: "no_timed_candidates",
       videoPortraitId: portrait.id, videoPortraitVersion: portrait.version,
       creativeBriefId: brief.id, creativeBriefVersion: brief.version,
@@ -235,5 +242,5 @@ export async function planCampaign(
       : { mode: "deterministic" },
     degradedReasons,
   };
-  return createCampaignPlan(inputPlan);
+  return persistCampaign(inputPlan);
 }

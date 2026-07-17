@@ -1,0 +1,236 @@
+import type { CampaignPlan } from "../campaign/types";
+import {
+  readJsonRecordFile,
+  removeJsonRecordFile,
+  videoOpsStorePath,
+  writeJsonRecordFile,
+} from "../persistence";
+import type { OutputPlan, OutputPlanVersion, OutputTimelineClip, UpdateOutputPlanInput } from "./types";
+
+const STORE_PATH = videoOpsStorePath("output-plans.json");
+const VERSION_STORE_PATH = videoOpsStorePath("output-plan-versions.json");
+const plans = new Map<string, OutputPlan>();
+const versions = new Map<string, OutputPlanVersion>();
+let loaded = false;
+
+function clone<T>(value: T): T {
+  return structuredClone(value);
+}
+
+function unique(values: string[]) {
+  return [...new Set(values.filter(Boolean))];
+}
+
+function defaultTimeline(clips: OutputTimelineClip[] = []): OutputPlan["timeline"] {
+  return { schemaVersion: 1, clips, subtitles: [], audio: { originalVolume: 1, bgm: null } };
+}
+
+export function migrateOutputPlan(value: unknown): OutputPlan {
+  const record = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const rawTimeline = record.timeline;
+  const timelineRecord = rawTimeline && !Array.isArray(rawTimeline) && typeof rawTimeline === "object"
+    ? rawTimeline as Record<string, unknown>
+    : null;
+  const rawClips = Array.isArray(rawTimeline) ? rawTimeline : Array.isArray(timelineRecord?.clips) ? timelineRecord.clips : [];
+  const clips = rawClips.map((item, index): OutputTimelineClip => {
+    const clip = item as Record<string, unknown>;
+    const candidateId = String(clip.candidateId ?? clip.id ?? `legacy_candidate_${index + 1}`);
+    return {
+      id: String(clip.id ?? candidateId),
+      candidateId,
+      sourceAssetId: String(clip.sourceAssetId ?? ""),
+      videoPortraitId: String(clip.videoPortraitId ?? ""),
+      portraitTimelineUnitIds: Array.isArray(clip.portraitTimelineUnitIds) ? clip.portraitTimelineUnitIds.filter((id): id is string => typeof id === "string") : [],
+      evidenceIds: Array.isArray(clip.evidenceIds) ? clip.evidenceIds.filter((id): id is string => typeof id === "string") : [],
+      startMs: Number(clip.startMs ?? 0),
+      endMs: Number(clip.endMs ?? 0),
+      role: String(clip.role ?? "context"),
+      title: String(clip.title ?? `片段 ${index + 1}`),
+      reason: String(clip.reason ?? ""),
+      riskFlags: Array.isArray(clip.riskFlags) ? clip.riskFlags.filter((flag): flag is string => typeof flag === "string") : [],
+      enabled: clip.enabled !== false,
+    };
+  });
+  const timestamp = typeof record.updatedAt === "string" ? record.updatedAt : new Date().toISOString();
+  return {
+    id: String(record.id ?? ""),
+    campaignId: String(record.campaignId ?? ""),
+    campaignVersion: Number(record.campaignVersion ?? 1),
+    jobId: String(record.jobId ?? ""),
+    revision: Number(record.revision ?? 1),
+    schemaVersion: 1,
+    status: record.status === "deleted" || record.status === "stale" ? record.status : "active",
+    sourceAssetIds: unique(Array.isArray(record.sourceAssetIds) ? record.sourceAssetIds.filter((id): id is string => typeof id === "string") : clips.map((clip) => clip.sourceAssetId)),
+    angle: String(record.angle ?? ""),
+    hypothesis: String(record.hypothesis ?? ""),
+    targetPlatform: (record.targetPlatform ?? "unknown") as OutputPlan["targetPlatform"],
+    hook: String(record.hook ?? ""),
+    storyline: Array.isArray(record.storyline) ? record.storyline.filter((item): item is string => typeof item === "string") : [],
+    caption: String(record.caption ?? ""),
+    cta: String(record.cta ?? ""),
+    riskNotes: Array.isArray(record.riskNotes) ? record.riskNotes.filter((item): item is string => typeof item === "string") : [],
+    diversityNotes: Array.isArray(record.diversityNotes) ? record.diversityNotes.filter((item): item is string => typeof item === "string") : [],
+    timeline: timelineRecord ? {
+      schemaVersion: 1,
+      clips,
+      subtitles: Array.isArray(timelineRecord.subtitles) ? clone(timelineRecord.subtitles) as OutputPlan["timeline"]["subtitles"] : [],
+      audio: timelineRecord.audio && typeof timelineRecord.audio === "object"
+        ? clone(timelineRecord.audio) as OutputPlan["timeline"]["audio"]
+        : { originalVolume: 1, bgm: null },
+    } : defaultTimeline(clips),
+    createdAt: typeof record.createdAt === "string" ? record.createdAt : timestamp,
+    updatedAt: timestamp,
+  };
+}
+
+function validate(plan: OutputPlan) {
+  if (!plan.id || !plan.campaignId || !plan.jobId) throw new Error("Output plan identity is required");
+  if (plan.timeline.schemaVersion !== 1) throw new Error("Unsupported output timeline schema");
+  for (const clip of plan.timeline.clips) {
+    if (!plan.sourceAssetIds.includes(clip.sourceAssetId)) throw new Error("Output clip source asset is outside the plan boundary");
+    if (!Number.isFinite(clip.startMs) || !Number.isFinite(clip.endMs) || clip.startMs < 0 || clip.endMs <= clip.startMs) throw new Error("Output clip time bounds are invalid");
+  }
+  for (const subtitle of plan.timeline.subtitles) {
+    if (!subtitle.text.trim() || subtitle.startMs < 0 || subtitle.endMs <= subtitle.startMs) throw new Error("Output subtitle is invalid");
+  }
+  const audio = plan.timeline.audio;
+  if (audio.originalVolume < 0 || audio.originalVolume > 1) throw new Error("Original volume must be between 0 and 1");
+  if (audio.bgm && (audio.bgm.volume < 0 || audio.bgm.volume > 1 || audio.bgm.endMs <= audio.bgm.startMs)) throw new Error("BGM settings are invalid");
+}
+
+function ensureLoaded() {
+  if (loaded) return;
+  loaded = true;
+  for (const value of Object.values(readJsonRecordFile<OutputPlan>(STORE_PATH))) {
+    const plan = migrateOutputPlan(value);
+    plans.set(plan.id, plan);
+  }
+  for (const version of Object.values(readJsonRecordFile<OutputPlanVersion>(VERSION_STORE_PATH))) versions.set(version.id, clone(version));
+}
+
+function persist() {
+  writeJsonRecordFile(STORE_PATH, Object.fromEntries([...plans.entries()].map(([id, plan]) => [id, clone(plan)])));
+  writeJsonRecordFile(VERSION_STORE_PATH, Object.fromEntries([...versions.entries()].map(([id, version]) => [id, clone(version)])));
+}
+
+export function createOutputPlansForCampaign(campaign: CampaignPlan) {
+  ensureLoaded();
+  const stored = campaign.outputs.map((output): OutputPlan => {
+    const timestamp = new Date().toISOString();
+    const clips = output.timeline.map((clip): OutputTimelineClip => ({
+      ...clone(clip), id: clip.candidateId, enabled: true,
+    }));
+    const plan: OutputPlan = {
+      id: output.id,
+      campaignId: campaign.id,
+      campaignVersion: campaign.version,
+      jobId: campaign.jobId,
+      revision: 1,
+      schemaVersion: 1,
+      status: campaign.status === "stale" ? "stale" : "active",
+      sourceAssetIds: unique(clips.map((clip) => clip.sourceAssetId)),
+      angle: output.angle,
+      hypothesis: output.hypothesis,
+      targetPlatform: output.targetPlatform,
+      hook: output.hook,
+      storyline: [...output.storyline],
+      caption: output.caption,
+      cta: output.cta,
+      riskNotes: [...output.riskNotes],
+      diversityNotes: [...output.diversityNotes],
+      timeline: defaultTimeline(clips),
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    validate(plan);
+    plans.set(plan.id, plan);
+    return clone(plan);
+  });
+  persist();
+  return stored;
+}
+
+export function getOutputPlan(id: string) {
+  ensureLoaded();
+  const plan = plans.get(id);
+  return plan ? clone(plan) : null;
+}
+
+export function listOutputPlans(filter: { campaignId?: string; jobId?: string } = {}) {
+  ensureLoaded();
+  return [...plans.values()]
+    .filter((plan) => !filter.campaignId || plan.campaignId === filter.campaignId)
+    .filter((plan) => !filter.jobId || plan.jobId === filter.jobId)
+    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+    .map(clone);
+}
+
+export function markOutputPlansStaleByCampaign(campaignId: string) {
+  ensureLoaded();
+  let changed = false;
+  for (const [id, plan] of plans) {
+    if (plan.campaignId !== campaignId || plan.status === "stale") continue;
+    plans.set(id, { ...plan, status: "stale", updatedAt: new Date().toISOString() });
+    changed = true;
+  }
+  if (changed) persist();
+  return listOutputPlans({ campaignId });
+}
+
+export function updateOutputPlan(id: string, expectedRevision: number, update: UpdateOutputPlanInput) {
+  ensureLoaded();
+  const existing = plans.get(id);
+  if (!existing) return null;
+  if (existing.revision !== expectedRevision) throw new Error(`Output plan revision conflict: expected ${expectedRevision}, current ${existing.revision}`);
+  if (existing.status !== "active") throw new Error("Only active output plans can be updated");
+  const updated: OutputPlan = {
+    ...existing,
+    angle: update.angle ?? existing.angle,
+    hypothesis: update.hypothesis ?? existing.hypothesis,
+    targetPlatform: update.targetPlatform ?? existing.targetPlatform,
+    hook: update.hook ?? existing.hook,
+    storyline: clone(update.storyline ?? existing.storyline),
+    caption: update.caption ?? existing.caption,
+    cta: update.cta ?? existing.cta,
+    riskNotes: clone(update.riskNotes ?? existing.riskNotes),
+    diversityNotes: clone(update.diversityNotes ?? existing.diversityNotes),
+    timeline: clone(update.timeline ?? existing.timeline),
+    revision: existing.revision + 1,
+    updatedAt: new Date().toISOString(),
+  };
+  validate(updated);
+  plans.set(id, updated);
+  persist();
+  return clone(updated);
+}
+
+export function createOutputPlanVersion(id: string) {
+  ensureLoaded();
+  const plan = plans.get(id);
+  if (!plan) return null;
+  const version = Math.max(0, ...[...versions.values()].filter((item) => item.outputPlanId === id).map((item) => item.version)) + 1;
+  const record: OutputPlanVersion = {
+    id: `output_plan_version_${Math.random().toString(36).slice(2, 10)}`,
+    outputPlanId: id,
+    version,
+    revision: plan.revision,
+    snapshot: clone(plan),
+    createdAt: new Date().toISOString(),
+  };
+  versions.set(record.id, record);
+  persist();
+  return clone(record);
+}
+
+export function listOutputPlanVersions(outputPlanId: string) {
+  ensureLoaded();
+  return [...versions.values()].filter((version) => version.outputPlanId === outputPlanId).sort((left, right) => right.version - left.version).map(clone);
+}
+
+export function __resetOutputPlanStoreForTests() {
+  plans.clear();
+  versions.clear();
+  loaded = true;
+  removeJsonRecordFile(STORE_PATH);
+  removeJsonRecordFile(VERSION_STORE_PATH);
+}

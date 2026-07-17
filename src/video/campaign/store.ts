@@ -30,10 +30,12 @@ export function createCampaignPlan(input: CreateCampaignPlanInput) {
   ensureLoaded();
   const timestamp = new Date().toISOString();
   const version = Math.max(0, ...[...campaigns.values()].filter((campaign) => campaign.jobId === input.jobId).map((campaign) => campaign.version)) + 1;
+  const id = `campaign_plan_${Math.random().toString(36).slice(2, 10)}`;
   const campaign: CampaignPlan = {
     ...structuredClone(input),
-    id: `campaign_plan_${Math.random().toString(36).slice(2, 10)}`,
+    id,
     version,
+    outputs: input.outputs.map((output, index) => ({ ...structuredClone(output), id: `${id}_output_${index + 1}` })),
     createdAt: timestamp,
     updatedAt: timestamp,
   };
