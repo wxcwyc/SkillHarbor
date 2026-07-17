@@ -1,0 +1,117 @@
+import { beforeEach, describe, expect, test } from "vitest";
+
+import {
+  __resetVideoPortraitStoreForTests,
+  confirmVideoPortrait,
+  createVideoPortrait,
+  getLatestVideoPortraitForJob,
+  getVideoPortrait,
+  listVideoPortraits,
+  markVideoPortraitStale,
+  updateVideoPortrait,
+} from "../../src/video/portrait/store";
+import type { CreateVideoPortraitInput } from "../../src/video/portrait/types";
+
+function input(overrides: Partial<CreateVideoPortraitInput> = {}): CreateVideoPortraitInput {
+  return {
+    jobId: "videoops_job_1",
+    sourceAssetIds: ["video_asset_1"],
+    analysisBundleIds: ["video_analysis_1"],
+    evidenceIds: ["evidence_1"],
+    entityProfileId: "entity_profile_1",
+    status: "needs_confirmation",
+    contentIdentity: {
+      contentType: "game",
+      entityName: "Valorant",
+      entityType: "game",
+      confidence: 0.9,
+    },
+    summary: "一局排位中的关键反杀。",
+    structure: ["setup", "conflict", "payoff"],
+    timelineUnits: [{
+      id: "unit_1",
+      sourceAssetId: "video_asset_1",
+      startMs: 1_000,
+      endMs: 8_000,
+      role: "payoff",
+      summary: "残局反杀",
+      evidenceIds: ["evidence_1"],
+      valueDimensions: ["skill", "emotion"],
+      riskFlags: [],
+    }],
+    valueMap: [{ dimension: "skill", score: 0.9, evidenceIds: ["evidence_1"] }],
+    clipOpportunities: [{
+      id: "opportunity_1",
+      timelineUnitIds: ["unit_1"],
+      role: "hook",
+      reason: "开场冲突明确",
+      evidenceIds: ["evidence_1"],
+      score: 0.88,
+    }],
+    integrityConstraints: ["保留击杀前的交战上下文"],
+    risks: [],
+    quality: { score: 0.82, completeness: 0.8, timedEvidenceCoverage: 1 },
+    degradedReasons: [],
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  __resetVideoPortraitStoreForTests();
+});
+
+describe("video portrait store", () => {
+  test("creates immutable versions and restores the latest portrait for a job", () => {
+    const first = createVideoPortrait(input());
+    const second = createVideoPortrait(input({ summary: "修订画像" }));
+
+    expect(first.version).toBe(1);
+    expect(second.version).toBe(2);
+    expect(getLatestVideoPortraitForJob("videoops_job_1")?.id).toBe(second.id);
+    expect(listVideoPortraits({ jobId: "videoops_job_1" }).map((item) => item.version)).toEqual([2, 1]);
+
+    second.timelineUnits[0]!.summary = "mutated";
+    expect(getVideoPortrait(second.id)?.timelineUnits[0]?.summary).toBe("残局反杀");
+  });
+
+  test("updates draft content, confirms it, and prevents confirmed content mutation", () => {
+    const created = createVideoPortrait(input());
+    const updated = updateVideoPortrait(created.id, { summary: "用户修正后的摘要" });
+    const confirmed = confirmVideoPortrait(created.id, "operator_1");
+
+    expect(updated?.summary).toBe("用户修正后的摘要");
+    expect(confirmed).toMatchObject({ status: "confirmed", confirmedBy: "operator_1" });
+    expect(confirmed?.confirmedAt).toBeTruthy();
+    expect(() => updateVideoPortrait(created.id, { summary: "禁止修改" })).toThrow(/confirmed portrait/i);
+  });
+
+  test("marks a confirmed portrait stale while preserving its provenance", () => {
+    const created = createVideoPortrait(input());
+    confirmVideoPortrait(created.id);
+    const stale = markVideoPortraitStale(created.id, "evidence_changed");
+
+    expect(stale).toMatchObject({
+      status: "stale",
+      staleReason: "evidence_changed",
+      analysisBundleIds: ["video_analysis_1"],
+      evidenceIds: ["evidence_1"],
+    });
+  });
+
+  test("rejects timeline units outside source assets and invalid time bounds", () => {
+    expect(() => createVideoPortrait(input({
+      timelineUnits: [{
+        ...input().timelineUnits[0]!,
+        sourceAssetId: "video_asset_other",
+      }],
+    }))).toThrow(/source asset/i);
+
+    expect(() => createVideoPortrait(input({
+      timelineUnits: [{
+        ...input().timelineUnits[0]!,
+        startMs: 9_000,
+        endMs: 8_000,
+      }],
+    }))).toThrow(/time bounds/i);
+  });
+});
