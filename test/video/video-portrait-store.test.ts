@@ -57,6 +57,12 @@ function input(overrides: Partial<CreateVideoPortraitInput> = {}): CreateVideoPo
     missingContext: [],
     riskBoundaries: [],
     generation: { mode: "deterministic" },
+    dependencySnapshot: {
+      analyses: [{ id: "video_analysis_1", version: 1 }],
+      evidence: [{ id: "evidence_1", updatedAt: "2026-07-16T00:00:00.000Z", isActive: true, adoptionState: "adopted" }],
+      entities: [{ id: "entity_profile_1", updatedAt: "2026-07-16T00:00:00.000Z" }],
+      confirmations: [{ analysisId: "video_analysis_1", updatedAt: "2026-07-16T00:00:00.000Z" }],
+    },
     ...overrides,
   };
 }

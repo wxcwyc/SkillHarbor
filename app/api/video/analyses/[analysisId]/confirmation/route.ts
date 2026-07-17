@@ -8,6 +8,7 @@ import type { EntityProfileType } from "../../../../../../src/video/entities/typ
 import { getVideoAsset } from "../../../../../../src/video/asset-store";
 import type { VideoClassification, VideoContentType, VideoObjective } from "../../../../../../src/video/types";
 import { isSafePublicHttpsUrl } from "../../../../../../src/video/research/registry";
+import { markVideoPortraitsStaleForAssociation } from "../../../../../../src/video/portrait/staleness";
 
 export const runtime = "nodejs";
 
@@ -190,6 +191,7 @@ export async function PATCH(
     },
     confirmedBy,
   });
+  markVideoPortraitsStaleForAssociation({ assetId: bundle.assetId, analysisBundleId: bundle.id }, "confirmation_changed");
 
   return NextResponse.json({
     analysisId: bundle.id,

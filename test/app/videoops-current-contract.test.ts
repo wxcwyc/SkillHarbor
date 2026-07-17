@@ -7,6 +7,11 @@ import { __resetVideoAssetStoreForTests, createVideoAsset } from "../../src/vide
 import { __resetClipAssetStoreForTests } from "../../src/video/clip-asset-store";
 import { __resetVideoOpsJobStoreForTests } from "../../src/video/job-store";
 import { __resetVideoEditPlanStoreForTests } from "../../src/video/plan-store";
+import { __resetVideoAnalysisStoreForTests } from "../../src/video/analysis-store";
+import { __resetEntityProfileStoreForTests, __resetVideoAnalysisConfirmationStoreForTests, confirmAnalysisEntity } from "../../src/video/entities/store";
+import { __resetEvidenceStoreForTests } from "../../src/video/evidence/store";
+import { __resetVideoPortraitStoreForTests, confirmVideoPortrait } from "../../src/video/portrait/store";
+import { generateVideoPortrait } from "../../src/video/portrait/service";
 import { __resetLocalIngestForTests, beginLocalVideoIngest } from "../../src/youtube/local-ingest";
 import type {
   VideoAsset,
@@ -79,6 +84,11 @@ beforeEach(() => {
   __resetClipAssetStoreForTests();
   __resetVideoOpsJobStoreForTests();
   __resetVideoEditPlanStoreForTests();
+  __resetVideoAnalysisStoreForTests();
+  __resetEntityProfileStoreForTests();
+  __resetVideoAnalysisConfirmationStoreForTests();
+  __resetEvidenceStoreForTests();
+  __resetVideoPortraitStoreForTests();
   __resetLocalIngestForTests();
   buildFfmpegRenderPlanMock.mockReset();
   executeFfmpegRenderPlanMock.mockReset();
@@ -160,6 +170,14 @@ describe("current VideoOps compatibility contract", () => {
     expect(analyzed.bundle.assetId).toBe(uploadBody.assetId);
     expect(analyzed.job.sourceAssetIds).toContain(uploadBody.assetId);
     expect(analyzed.job.status).toBe("analyzed");
+    confirmAnalysisEntity({
+      analysisId: analyzed.bundle.id,
+      assetId: uploadBody.assetId,
+      classification: analyzed.bundle.classification,
+      entity: { label: "Valorant", entityType: "game", confidence: 0.9 },
+    });
+    const portrait = await generateVideoPortrait({ jobId: analyzed.job.id }, { aggregate: async () => null });
+    confirmVideoPortrait(portrait.id);
 
     buildVideoEditPlanWithRefinementMock.mockResolvedValue({
       id: "edit_plan_contract",
@@ -193,7 +211,6 @@ describe("current VideoOps compatibility contract", () => {
       new Request("http://localhost/api/video/edit-plan", {
         method: "POST",
         body: JSON.stringify({
-          bundle: analyzed.bundle,
           jobId: analyzed.job.id,
           objective: "growth",
           targetPlatform: "douyin",

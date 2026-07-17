@@ -12,6 +12,7 @@ import {
 import type { EvidenceFactKind } from "../../../../src/video/evidence/types";
 import { getVideoOpsJob } from "../../../../src/video/job-store";
 import { isSafePublicHttpsUrl } from "../../../../src/video/research/registry";
+import { markVideoPortraitsStaleForAssociation } from "../../../../src/video/portrait/staleness";
 
 export const runtime = "nodejs";
 
@@ -143,6 +144,7 @@ export async function POST(request: Request) {
       capturedAt: new Date().toISOString(),
       factKind,
     });
+    markVideoPortraitsStaleForAssociation(evidence, "evidence_changed");
     return NextResponse.json({ evidence }, { status: 201 });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Invalid evidence payload" }, { status: 400 });
@@ -158,12 +160,15 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "User evidence not found" }, { status: 404 });
   }
   if (body?.action === "deactivate") {
-    return NextResponse.json({ evidence: deactivateEvidenceRecord(id) });
+    const evidence = deactivateEvidenceRecord(id);
+    if (evidence) markVideoPortraitsStaleForAssociation(evidence, "evidence_changed");
+    return NextResponse.json({ evidence });
   }
   const factKind = body?.factKind === undefined ? existing.factKind : parseFactKind(body.factKind);
   if (!factKind) return NextResponse.json({ error: "Invalid factKind" }, { status: 400 });
   const text = body?.text === undefined ? existing.text : optionalString(body.text);
   if (!text) return NextResponse.json({ error: "Evidence text is required" }, { status: 400 });
   const evidence = updateEvidenceRecord(id, { text, factKind });
+  if (evidence) markVideoPortraitsStaleForAssociation(evidence, "evidence_changed");
   return NextResponse.json({ evidence });
 }

@@ -16,6 +16,10 @@ import {
   getVideoOpsJob,
 } from "../../src/video/job-store";
 import { __resetVideoEditPlanStoreForTests } from "../../src/video/plan-store";
+import { __resetEntityProfileStoreForTests, __resetVideoAnalysisConfirmationStoreForTests, confirmAnalysisEntity } from "../../src/video/entities/store";
+import { __resetEvidenceStoreForTests } from "../../src/video/evidence/store";
+import { __resetVideoPortraitStoreForTests, confirmVideoPortrait } from "../../src/video/portrait/store";
+import { generateVideoPortrait } from "../../src/video/portrait/service";
 
 const ANALYSIS_STORE_MODULE = "../../src/video/analysis-store";
 
@@ -25,6 +29,10 @@ beforeEach(() => {
   __resetClipAssetStoreForTests();
   __resetVideoOpsJobStoreForTests();
   __resetVideoEditPlanStoreForTests();
+  __resetEntityProfileStoreForTests();
+  __resetVideoAnalysisConfirmationStoreForTests();
+  __resetEvidenceStoreForTests();
+  __resetVideoPortraitStoreForTests();
 });
 
 afterEach(() => {
@@ -66,13 +74,20 @@ describe("video analysis api routes", () => {
       id: analyzed.bundle.id,
       assetId: asset.id,
     });
+    confirmAnalysisEntity({
+      analysisId: analyzed.bundle.id,
+      assetId: asset.id,
+      classification: analyzed.bundle.classification,
+      entity: { label: "Valorant", entityType: "game", confidence: 0.9 },
+    });
+    const portrait = await generateVideoPortrait({ jobId: analyzed.job.id }, { aggregate: async () => null });
+    confirmVideoPortrait(portrait.id);
 
     const { POST: editPlanPOST } = await import("../../app/api/video/edit-plan/route");
     const planResponse = await editPlanPOST(
       new Request("http://localhost/api/video/edit-plan", {
         method: "POST",
         body: JSON.stringify({
-          bundle: analyzed.bundle,
           jobId: analyzed.job.id,
           objective: "growth",
           targetPlatform: "douyin",
@@ -85,6 +100,8 @@ describe("video analysis api routes", () => {
       status: "needs_review",
       needsReviewReason: "no_timed_candidates",
       clips: [],
+      sourcePortraitId: portrait.id,
+      sourcePortraitVersion: portrait.version,
     });
     expect(planBody.clipAssets.length).toBe(planBody.plan.clips.length);
     expect(planBody.job.planIds).toContain(planBody.plan.id);
@@ -102,7 +119,6 @@ describe("video analysis api routes", () => {
       new Request("http://localhost/api/video/edit-plan", {
         method: "POST",
         body: JSON.stringify({
-          bundle: analyzed.bundle,
           jobId: analyzed.job.id,
           objective: "growth",
           targetPlatform: "douyin",
@@ -123,7 +139,6 @@ describe("video analysis api routes", () => {
       new Request("http://localhost/api/video/edit-plan", {
         method: "POST",
         body: JSON.stringify({
-          bundle: { assetId: "asset", classification: { contentType: "other" } },
           objective: "growth",
           targetPlatform: "douyin",
           fallbackMode: "invent_highlights",
@@ -132,6 +147,23 @@ describe("video analysis api routes", () => {
     );
 
     expect(response.status).toBe(400);
+  });
+
+  test("does not accept a client bundle without a confirmed portrait", async () => {
+    const asset = createVideoAsset({ source: "local", inputType: "upload", ingestStatus: "ready", needsUpload: false });
+    const job = createVideoOpsJob({ sourceAssetIds: [asset.id] });
+    const { POST } = await import("../../app/api/video/edit-plan/route");
+    const response = await POST(new Request("http://localhost/api/video/edit-plan", {
+      method: "POST",
+      body: JSON.stringify({
+        jobId: job.id,
+        objective: "growth",
+        targetPlatform: "douyin",
+        bundle: { assetId: asset.id, classification: { contentType: "game" }, signals: [{ startMs: 0, endMs: 1000 }] },
+      }),
+    }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "portrait_confirmation_required" });
   });
 
   test("marks an existing job failed when bundle persistence fails", async () => {

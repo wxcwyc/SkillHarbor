@@ -218,6 +218,17 @@ export async function generateVideoPortrait(
     generation: aggregationResult
       ? { mode: "llm", provider: aggregationResult.provider, model: aggregationResult.model }
       : { mode: "deterministic" },
+    dependencySnapshot: {
+      analyses: storedBundles.map((bundle) => ({ id: bundle.id, version: bundle.version })),
+      evidence: evidence.map((record) => ({
+        id: record.id,
+        updatedAt: record.updatedAt,
+        isActive: record.isActive,
+        adoptionState: record.adoptionState,
+      })),
+      entities: entityProfiles.map((profile) => ({ id: profile.id, updatedAt: profile.updatedAt })),
+      confirmations: confirmed.map((confirmation) => ({ analysisId: confirmation.analysisId, updatedAt: confirmation.updatedAt })),
+    },
   };
   return createVideoPortrait(portraitInput);
 }

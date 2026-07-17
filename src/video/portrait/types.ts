@@ -65,6 +65,12 @@ export type VideoPortrait = {
   missingContext: string[];
   riskBoundaries: Array<{ code: string; summary: string; evidenceIds: string[] }>;
   generation: { mode: "llm" | "deterministic"; provider?: string; model?: string };
+  dependencySnapshot: {
+    analyses: Array<{ id: string; version: number }>;
+    evidence: Array<{ id: string; updatedAt: string; isActive: boolean; adoptionState: string }>;
+    entities: Array<{ id: string; updatedAt: string }>;
+    confirmations: Array<{ analysisId: string; updatedAt: string }>;
+  };
   confirmedBy?: string;
   confirmedAt?: string;
   staleReason?: string;

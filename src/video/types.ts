@@ -307,6 +307,8 @@ export type VideoEditPlan = {
   targetPlatform: VideoSource;
   contentType: VideoContentType;
   selectedProfileId?: string;
+  sourcePortraitId?: string;
+  sourcePortraitVersion?: number;
   clips: VideoEditClip[];
   hook: string;
   storyline: string[];
