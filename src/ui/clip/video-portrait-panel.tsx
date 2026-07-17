@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 
-type Portrait = {
+export type VideoPortraitPanelValue = {
   id: string;
   version: number;
   status: "draft" | "needs_confirmation" | "confirmed" | "stale";
@@ -22,7 +22,7 @@ type Props = {
   jobId?: string;
   analysisId?: string;
   onSelectRange?: (range: { sourceAssetId: string; startMs: number; endMs: number }) => void;
-  onStatusChange?: (portrait: Portrait | null) => void;
+  onStatusChange?: (portrait: VideoPortraitPanelValue | null) => void;
 };
 
 function time(ms: number) {
@@ -31,12 +31,12 @@ function time(ms: number) {
 }
 
 export function VideoPortraitPanel({ jobId, analysisId, onSelectRange, onStatusChange }: Props) {
-  const [portrait, setPortrait] = useState<Portrait | null>(null);
+  const [portrait, setPortrait] = useState<VideoPortraitPanelValue | null>(null);
   const [summary, setSummary] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  function apply(next: Portrait | null) {
+  function apply(next: VideoPortraitPanelValue | null) {
     setPortrait(next);
     setSummary(next?.summary ?? "");
     onStatusChange?.(next);
@@ -50,7 +50,7 @@ export function VideoPortraitPanel({ jobId, analysisId, onSelectRange, onStatusC
     let cancelled = false;
     void fetch(`/api/video/portraits?jobId=${encodeURIComponent(jobId)}`)
       .then(async (response) => response.ok ? response.json() : Promise.reject(new Error("视频画像加载失败")))
-      .then((body: { portraits?: Portrait[] }) => { if (!cancelled) apply(body.portraits?.[0] ?? null); })
+      .then((body: { portraits?: VideoPortraitPanelValue[] }) => { if (!cancelled) apply(body.portraits?.[0] ?? null); })
       .catch((reason) => { if (!cancelled) setError(reason instanceof Error ? reason.message : "视频画像加载失败"); });
     return () => { cancelled = true; };
   }, [jobId]);
@@ -65,7 +65,7 @@ export function VideoPortraitPanel({ jobId, analysisId, onSelectRange, onStatusC
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ jobId, analysisBundleIds: [analysisId] }),
       });
-      const body = await response.json() as { portrait?: Portrait; error?: string; message?: string };
+      const body = await response.json() as { portrait?: VideoPortraitPanelValue; error?: string; message?: string };
       if (!response.ok || !body.portrait) throw new Error(body.message ?? body.error ?? "视频画像生成失败");
       apply(body.portrait);
     } catch (reason) {
@@ -85,7 +85,7 @@ export function VideoPortraitPanel({ jobId, analysisId, onSelectRange, onStatusC
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const payload = await response.json() as { portrait?: Portrait; error?: string };
+      const payload = await response.json() as { portrait?: VideoPortraitPanelValue; error?: string };
       if (!response.ok || !payload.portrait) throw new Error(payload.error ?? "视频画像更新失败");
       apply(payload.portrait);
     } catch (reason) {

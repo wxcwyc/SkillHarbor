@@ -126,6 +126,17 @@ describe("VideoEditor", () => {
           generation: { mode: "deterministic" },
         }] }), { status: 200, headers: { "content-type": "application/json" } });
       }
+      if (url === "/api/video/briefs?jobId=videoops_job_123") {
+        return new Response(JSON.stringify({ briefs: [{
+          id: "brief_1", version: 1, videoPortraitId: "portrait_1", videoPortraitVersion: 1,
+          status: "confirmed", audience: "Valorant玩家", objective: "growth", targetPlatforms: ["douyin"],
+          outputCount: 2, durationRangeMs: { min: 8_000, max: 30_000 }, focusPoints: ["skill", "emotion"],
+          maxCrossOutputOverlap: 0.65, tone: "紧凑可信", cta: "关注获取复盘", strategySource: "user_provided",
+        }] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url === "/api/video/campaigns?jobId=videoops_job_123") {
+        return new Response(JSON.stringify({ campaigns: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
       if (url.startsWith("/api/video/evidence?")) {
         return new Response(JSON.stringify({ evidence: [] }), { status: 200 });
       }
@@ -146,47 +157,22 @@ describe("VideoEditor", () => {
           { status: 200, headers: { "content-type": "application/json" } }
         );
       }
-      if (url === "/api/video/edit-plan") {
-        const requestBody = JSON.parse((init?.body as string) || "{}") as { fallbackMode?: string };
-        if (requestBody.fallbackMode !== "uniform_summary") {
-          return new Response(
-            JSON.stringify({
-              plan: {
-                id: "edit_plan_review",
-                status: "needs_review",
-                needsReviewReason: "no_timed_candidates",
-                clips: []
-              },
-              clipAssets: []
-            }),
-            { status: 200, headers: { "content-type": "application/json" } }
-          );
-        }
+      if (url === "/api/video/campaigns" && init?.method === "POST") {
         return new Response(
           JSON.stringify({
-            plan: {
-              id: "edit_plan_1",
+            campaign: {
+              id: "campaign_1",
               status: "ready",
-              clips: [
-                {
-                  id: "clip_1",
-                  title: "通用视频片段 1",
-                  startMs: 0,
-                  endMs: 12_000,
-                  enabled: true
-                }
-              ]
-            },
-            clipAssets: [
-              {
-                id: "clip_asset_1",
-                title: "通用视频片段 1",
-                role: "hook",
-                startMs: 0,
-                endMs: 12000,
-                reason: "适合开头"
-              }
-            ]
+              outputs: [{
+                id: "output_1", angle: "操作视角", hypothesis: "高技巧提高关注", targetPlatform: "douyin", durationTargetMs: 12_000,
+                timeline: [{ candidateId: "candidate_1", title: "残局反杀", startMs: 0, endMs: 12_000, role: "hook" }],
+                hook: "先看结果", storyline: ["hook"], caption: "关键操作", cta: "关注复盘", riskNotes: [], diversityNotes: [],
+              }, {
+                id: "output_2", angle: "决策视角", hypothesis: "决策解释提高收藏", targetPlatform: "douyin", durationTargetMs: 10_000,
+                timeline: [{ candidateId: "candidate_2", title: "残局决策", startMs: 12_000, endMs: 22_000, role: "proof" }],
+                hook: "这一步决定结果", storyline: ["proof"], caption: "关键决策", cta: "收藏复盘", riskNotes: [], diversityNotes: [],
+              }]
+            }
           }),
           { status: 200, headers: { "content-type": "application/json" } }
         );
@@ -216,40 +202,26 @@ describe("VideoEditor", () => {
     expect(screen.getByRole("complementary", { name: "剪辑设置" })).toBeInTheDocument();
     expect(await screen.findByText("历史沉淀片段")).toBeInTheDocument();
 
-    const generateButton = await screen.findByRole("button", { name: "生成剪辑方案" });
+    const generateButton = await screen.findByRole("button", { name: "生成运营方案" });
     fireEvent.click(generateButton);
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith("/api/video/edit-plan", expect.objectContaining({ method: "POST" }));
+      expect(fetchMock).toHaveBeenCalledWith("/api/video/campaigns", expect.objectContaining({ method: "POST" }));
     });
     expect(fetchMock.mock.calls.some(([input]) => input.toString() === "/api/video/analyze")).toBe(false);
     expect(await screen.findByRole("region", { name: "分析确认" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "可信资料" })).toBeInTheDocument();
-    const firstPlanRequest = JSON.parse(fetchMock.mock.calls.find(([input]) => input.toString() === "/api/video/edit-plan")?.[1]?.body as string);
-    expect(firstPlanRequest).toEqual(
-      expect.objectContaining({
-        objective: "growth",
-        jobId: "videoops_job_123",
-        targetPlatform: "douyin"
-      })
-    );
-    expect(firstPlanRequest).not.toHaveProperty("bundle");
+    const campaignRequest = JSON.parse(fetchMock.mock.calls.find(([input, request]) => input.toString() === "/api/video/campaigns" && request?.method === "POST")?.[1]?.body as string);
+    expect(campaignRequest).toEqual({ jobId: "videoops_job_123", videoPortraitId: "portrait_1", creativeBriefId: "brief_1" });
+    expect(fetchMock.mock.calls.some(([input]) => input.toString() === "/api/video/edit-plan")).toBe(false);
     expect(fetchMock.mock.calls.map(([input]) => input.toString()).join("\n")).not.toContain(
       "/api/youtube/highlights"
     );
-    expect(await screen.findByText(/未发现可定位的可靠候选/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "均匀摘要切片" }));
-    await waitFor(() => {
-      const requests = fetchMock.mock.calls
-        .filter(([input]) => input.toString() === "/api/video/edit-plan")
-        .map(([, init]) => JSON.parse(init?.body as string));
-      expect(requests).toContainEqual(expect.objectContaining({ fallbackMode: "uniform_summary" }));
-    });
-    await waitFor(() => {
-      expect(screen.getAllByText("通用视频片段 1").length).toBeGreaterThan(0);
-    });
+    expect((await screen.findAllByText("残局反杀")).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "方案 2" }));
+    expect((await screen.findAllByText("残局决策")).length).toBeGreaterThan(0);
     expect(screen.getByText("已沉淀素材")).toBeInTheDocument();
-    expect(screen.getAllByText("通用视频片段 1").length).toBeGreaterThan(1);
+    expect(screen.getByText("决策视角")).toBeInTheDocument();
 
     expect(screen.getByText("历史方案")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "导出 MP4" }));

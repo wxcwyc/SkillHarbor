@@ -57,6 +57,21 @@ export function listCampaignPlans(filter: { jobId?: string; creativeBriefId?: st
     .map(clone);
 }
 
+export function markCampaignPlanStale(id: string, reason: string) {
+  ensureLoaded();
+  const existing = campaigns.get(id);
+  if (!existing) return null;
+  const stale: CampaignPlan = {
+    ...existing,
+    status: "stale",
+    staleReason: reason.trim() || "upstream_changed",
+    updatedAt: new Date().toISOString(),
+  };
+  campaigns.set(id, stale);
+  persist();
+  return clone(stale);
+}
+
 export function __resetCampaignPlanStoreForTests() {
   campaigns.clear();
   loaded = true;

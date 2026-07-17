@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { createCreativeBrief } from "../../src/video/brief/service";
 import { __resetCreativeBriefStoreForTests, confirmCreativeBrief } from "../../src/video/brief/store";
 import { planCampaign } from "../../src/video/campaign/planner";
+import { refreshCampaignPlanStaleness } from "../../src/video/campaign/staleness";
 import { __resetCampaignPlanStoreForTests, getCampaignPlan, listCampaignPlans } from "../../src/video/campaign/store";
 import { __resetCampaignCandidateStoreForTests } from "../../src/video/candidates/store";
 import { __resetVideoOpsJobStoreForTests, createVideoOpsJob } from "../../src/video/job-store";
@@ -123,5 +124,16 @@ describe("campaign planner", () => {
     expect(campaign.outputs).toHaveLength(3);
     expect(new Set(campaign.outputs.map((output) => output.hook)).size).toBe(3);
     expect(campaign.outputs.every((output) => output.durationTargetMs >= 8_000 && output.durationTargetMs <= 30_000)).toBe(true);
+  });
+
+  test("marks campaign and candidates stale when the source portrait becomes stale", async () => {
+    const { job, portrait, brief } = arrange(1);
+    const campaign = await planCampaign({ jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id }, { strategize: async () => null });
+    const { markVideoPortraitStale } = await import("../../src/video/portrait/store");
+    markVideoPortraitStale(portrait.id, "evidence_changed");
+
+    expect(refreshCampaignPlanStaleness(campaign.id)).toMatchObject({ status: "stale", staleReason: "portrait_stale" });
+    const { listCampaignCandidates } = await import("../../src/video/candidates/store");
+    expect(listCampaignCandidates({ creativeBriefId: brief.id }).every((candidate) => candidate.status === "stale")).toBe(true);
   });
 });

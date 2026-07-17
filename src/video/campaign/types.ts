@@ -33,7 +33,7 @@ export type CampaignPlan = {
   id: string;
   jobId: string;
   version: number;
-  status: "ready" | "needs_review";
+  status: "ready" | "needs_review" | "stale";
   needsReviewReason?: "no_timed_candidates" | "strategy_validation_failed";
   videoPortraitId: string;
   videoPortraitVersion: number;
@@ -43,8 +43,9 @@ export type CampaignPlan = {
   outputs: CampaignOutputPlan[];
   generation: { mode: "llm" | "deterministic"; provider?: string; model?: string };
   degradedReasons: string[];
+  staleReason?: string;
   createdAt: string;
   updatedAt: string;
 };
 
-export type CreateCampaignPlanInput = Omit<CampaignPlan, "id" | "version" | "createdAt" | "updatedAt">;
+export type CreateCampaignPlanInput = Omit<CampaignPlan, "id" | "version" | "staleReason" | "createdAt" | "updatedAt">;

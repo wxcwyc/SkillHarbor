@@ -19,7 +19,9 @@ export type CampaignCandidate = {
   riskFlags: string[];
   riskScore: number;
   integrityConstraints: string[];
+  status: "active" | "stale";
+  staleReason?: string;
   createdAt: string;
 };
 
-export type SaveCampaignCandidateInput = Omit<CampaignCandidate, "id" | "createdAt">;
+export type SaveCampaignCandidateInput = Omit<CampaignCandidate, "id" | "status" | "staleReason" | "createdAt">;

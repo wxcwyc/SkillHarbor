@@ -35,11 +35,24 @@ export function replaceCampaignCandidates(briefId: string, inputs: SaveCampaignC
   const stored = inputs.map((input, index): CampaignCandidate => ({
     ...structuredClone(input),
     id: `campaign_candidate_${briefId}_${index + 1}`,
+    status: "active",
     createdAt,
   }));
   for (const candidate of stored) candidates.set(candidate.id, candidate);
   persist();
   return stored.map(clone);
+}
+
+export function markCampaignCandidatesStale(briefId: string, reason: string) {
+  ensureLoaded();
+  let changed = false;
+  for (const [id, candidate] of candidates) {
+    if (candidate.creativeBriefId !== briefId || candidate.status === "stale") continue;
+    candidates.set(id, { ...candidate, status: "stale", staleReason: reason.trim() || "upstream_changed" });
+    changed = true;
+  }
+  if (changed) persist();
+  return listCampaignCandidates({ creativeBriefId: briefId });
 }
 
 export function listCampaignCandidates(filter: { jobId?: string; creativeBriefId?: string } = {}) {

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { planCampaign } from "../../../../src/video/campaign/planner";
 import { listCampaignPlans } from "../../../../src/video/campaign/store";
+import { refreshCampaignPlanStaleness } from "../../../../src/video/campaign/staleness";
 
 export const runtime = "nodejs";
 
@@ -12,7 +13,7 @@ function string(value: unknown) {
 export async function GET(request: Request) {
   const jobId = string(new URL(request.url).searchParams.get("jobId"));
   if (!jobId) return NextResponse.json({ error: "jobId is required" }, { status: 400 });
-  return NextResponse.json({ campaigns: listCampaignPlans({ jobId }) });
+  return NextResponse.json({ campaigns: listCampaignPlans({ jobId }).map((campaign) => refreshCampaignPlanStaleness(campaign.id) ?? campaign) });
 }
 
 export async function POST(request: Request) {

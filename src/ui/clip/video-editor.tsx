@@ -6,7 +6,8 @@ import { EditorTimeline, type BgmTrack, type TimelineClip } from "./editor-timel
 import { VideoPreview } from "./video-preview";
 import { AnalysisConfirmationPanel } from "./analysis-confirmation-panel";
 import { EvidencePanel } from "./evidence-panel";
-import { VideoPortraitPanel } from "./video-portrait-panel";
+import { VideoPortraitPanel, type VideoPortraitPanelValue } from "./video-portrait-panel";
+import { BriefPanel, type BriefPanelValue } from "./brief-panel";
 
 declare global {
   interface Window {
@@ -81,6 +82,27 @@ type StoredPlanPayload = {
   clips?: Array<{ id?: string; title?: string; startMs: number; endMs: number }>;
   createdAt?: string;
 };
+type CampaignOutputPayload = {
+  id: string;
+  angle: string;
+  hypothesis: string;
+  targetPlatform: string;
+  durationTargetMs: number;
+  timeline: Array<{ candidateId: string; startMs: number; endMs: number; title: string; role: string }>;
+  hook: string;
+  storyline: string[];
+  caption: string;
+  cta: string;
+  riskNotes: string[];
+  diversityNotes: string[];
+};
+type CampaignPayload = {
+  id: string;
+  status: "ready" | "needs_review" | "stale";
+  needsReviewReason?: string;
+  outputs: CampaignOutputPayload[];
+  createdAt?: string;
+};
 
 type Props = {
   videoId: string;
@@ -138,7 +160,11 @@ export function VideoEditor({
   const [activeJobId, setActiveJobId] = useState(initialJobId);
   const [activeAnalysisId, setActiveAnalysisId] = useState(initialAnalysisId);
   const [entityConfirmed, setEntityConfirmed] = useState(false);
-  const [portraitConfirmed, setPortraitConfirmed] = useState(false);
+  const [activePortrait, setActivePortrait] = useState<VideoPortraitPanelValue | null>(null);
+  const [activeBrief, setActiveBrief] = useState<BriefPanelValue | null>(null);
+  const [campaigns, setCampaigns] = useState<CampaignPayload[]>([]);
+  const [activeCampaign, setActiveCampaign] = useState<CampaignPayload | null>(null);
+  const [selectedOutputId, setSelectedOutputId] = useState<string | null>(null);
 
   // highlights generation
   const [generating, setGenerating] = useState(false);
@@ -364,47 +390,68 @@ export function VideoEditor({
     if (analyzed.bundle.id) setActiveAnalysisId(analyzed.bundle.id);
     if (analyzed.job?.id) setActiveJobId(analyzed.job.id);
     setEntityConfirmed(false);
-    setPortraitConfirmed(false);
+    setActivePortrait(null);
+    setActiveBrief(null);
+    setActiveCampaign(null);
+    setSelectedOutputId(null);
   }, [activeJobId, videoId]);
 
-  const generateVideoAssetPlan = useCallback(async (opts?: {
-    keywords?: string;
-    fallbackMode?: "uniform_summary";
-  }) => {
-    if (!activeJobId) {
-      throw new Error("请先完成视频分析");
+  const applyCampaignOutput = useCallback((output: CampaignOutputPayload | undefined) => {
+    if (!output) {
+      setClips([]);
+      setSelectedOutputId(null);
+      return;
     }
-    const planRes = await fetch("/api/video/edit-plan", {
+    setSelectedOutputId(output.id);
+    setClips(applyPalette(output.timeline.map((clip) => ({
+      id: clip.candidateId,
+      title: clip.title,
+      startMs: clip.startMs,
+      endMs: clip.endMs,
+    }))));
+  }, []);
+
+  const generateVideoAssetCampaign = useCallback(async () => {
+    if (!activeJobId || !activePortrait || !activeBrief) throw new Error("请先完成运营策略确认");
+    const response = await fetch("/api/video/campaigns", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         jobId: activeJobId,
-        objective,
-        targetPlatform,
-        keywords: opts?.keywords,
-        fallbackMode: opts?.fallbackMode,
+        videoPortraitId: activePortrait.id,
+        creativeBriefId: activeBrief.id,
       })
     });
-    const planned = await planRes.json() as {
-      plan?: StoredPlanPayload;
-      clipAssets?: ClipAssetPayload[];
-      job?: { id: string };
+    const body = await response.json() as {
+      campaign?: CampaignPayload;
       error?: string;
+      message?: string;
     };
-    if (!planRes.ok || !planned.plan) {
-      throw new Error(planned.error ?? "剪辑方案生成失败");
+    if (!response.ok || !body.campaign) throw new Error(body.message ?? body.error ?? "运营方案生成失败");
+    setActiveCampaign(body.campaign);
+    setCampaigns((current) => [body.campaign!, ...current.filter((campaign) => campaign.id !== body.campaign!.id)]);
+    applyCampaignOutput(body.campaign.outputs[0]);
+    if (body.campaign.status === "needs_review") {
+      setGenerateError("当前画像没有足够的可定位候选，请补充字幕、可信资料或重新分析后再生成。");
     }
+  }, [activeBrief, activeJobId, activePortrait, applyCampaignOutput]);
 
-    if (Array.isArray(planned.plan.clips)) {
-      setClips(applyPalette(planned.plan.clips));
-    }
-    setLatestPlan(planned.plan);
-    setStoredPlans((current) => [planned.plan!, ...current.filter((plan) => plan.id !== planned.plan!.id)]);
-    setStoredClipAssets(planned.clipAssets ?? []);
-    if (planned.plan.status === "needs_review") {
-      setGenerateError("未发现可定位的可靠候选。可补充字幕或资料后重试，或明确使用均匀摘要切片。");
-    }
-  }, [activeJobId, objective, targetPlatform, videoId]);
+  useEffect(() => {
+    if (!isGenericAsset || !activeJobId) return;
+    let cancelled = false;
+    void fetch(`/api/video/campaigns?jobId=${encodeURIComponent(activeJobId)}`)
+      .then(async (response) => response.ok ? response.json() : Promise.reject(new Error("Campaign history unavailable")))
+      .then((body: { campaigns?: CampaignPayload[] }) => {
+        if (cancelled) return;
+        const restored = body.campaigns ?? [];
+        const current = restored.find((campaign) => campaign.status !== "stale") ?? null;
+        setCampaigns(restored);
+        setActiveCampaign(current);
+        applyCampaignOutput(current?.outputs[0]);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [activeJobId, applyCampaignOutput, isGenericAsset]);
 
   const handleGenerateHighlights = useCallback(async (opts?: {
     force?: boolean;
@@ -426,10 +473,13 @@ export function VideoEditor({
         if (!entityConfirmed) {
           throw new Error("请先确认分类与对象");
         }
-        if (!portraitConfirmed) {
+        if (activePortrait?.status !== "confirmed") {
           throw new Error("请先生成并确认视频画像");
         }
-        await generateVideoAssetPlan({ keywords: opts?.keywords, fallbackMode: opts?.fallbackMode });
+        if (activeBrief?.status !== "confirmed") {
+          throw new Error("请先生成并确认运营策略");
+        }
+        await generateVideoAssetCampaign();
         return;
       }
 
@@ -451,7 +501,7 @@ export function VideoEditor({
     } finally {
       setGenerating(false);
     }
-  }, [activeAnalysisId, analyzeVideoAsset, entityConfirmed, generateVideoAssetPlan, portraitConfirmed, sourceMode, videoId, loadKeywordHistory]);
+  }, [activeAnalysisId, activeBrief?.status, activePortrait?.status, analyzeVideoAsset, entityConfirmed, generateVideoAssetCampaign, sourceMode, videoId, loadKeywordHistory]);
 
   const handleSeek = useCallback((ms: number) => {
     setCurrentMs(ms);
@@ -527,8 +577,13 @@ export function VideoEditor({
     setEntityConfirmed(Boolean(confirmation));
   }, []);
 
-  const handlePortraitStatusChange = useCallback((portrait: { status: string } | null) => {
-    setPortraitConfirmed(portrait?.status === "confirmed");
+  const handlePortraitStatusChange = useCallback((portrait: VideoPortraitPanelValue | null) => {
+    setActivePortrait(portrait);
+    if (portrait?.status !== "confirmed") setActiveBrief(null);
+  }, []);
+
+  const handleBriefStatusChange = useCallback((brief: BriefPanelValue | null) => {
+    setActiveBrief(brief);
   }, []);
 
   function buildCompositionPayload() {
@@ -623,9 +678,13 @@ export function VideoEditor({
   const generateLabel = isGenericAsset
     ? !activeAnalysisId
       ? "分析视频"
-      : entityConfirmed && portraitConfirmed
-        ? "生成剪辑方案"
-        : "继续准备"
+      : !entityConfirmed
+        ? "确认分类后继续"
+        : activePortrait?.status !== "confirmed"
+          ? "确认画像后继续"
+          : activeBrief?.status !== "confirmed"
+            ? "确认策略后继续"
+            : "生成运营方案"
     : "生成高光";
   const regenerateLabel = isGenericAsset ? "重新分析" : "重新生成高光";
 
@@ -699,11 +758,11 @@ export function VideoEditor({
             <div style={s.emptyState}>
               <p style={s.emptyHint}>{isGenericAsset ? "暂无剪辑候选片段" : "暂无高光片段"}</p>
               <p style={s.hintText}>
-                {latestPlan?.status === "needs_review"
-                  ? "当前分析没有找到可靠的时间证据。"
+                {activeCampaign?.status === "needs_review" || latestPlan?.status === "needs_review"
+                  ? "当前画像没有找到可靠的时间证据。"
                   : `点击顶部“${generateLabel}”后，候选片段会出现在这里和下方时间轴。`}
               </p>
-              {latestPlan?.status === "needs_review" ? (
+              {!isGenericAsset && latestPlan?.status === "needs_review" ? (
                 <button
                   type="button"
                   style={s.emptyAction}
@@ -832,21 +891,25 @@ export function VideoEditor({
             </div>
             <div style={s.statRow}>
               <span style={s.statLabel}>历史方案</span>
-              <span style={s.statVal}>{storedPlans.length}</span>
+              <span style={s.statVal}>{isGenericAsset ? campaigns.length : storedPlans.length}</span>
             </div>
-            <label style={s.label}>{isGenericAsset ? "剪辑关注点" : "关键词定向"}</label>
-            <input
-              style={s.input}
-              type="text"
-              placeholder="例如：痛点、反转、实测、关键时刻"
-              value={keywordInput}
-              onChange={(e) => setKeywordInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && keywordInput.trim()) {
-                  void handleGenerateHighlights({ keywords: keywordInput.trim(), force: false });
-                }
-              }}
-            />
+            {!isGenericAsset ? (
+              <>
+                <label style={s.label}>关键词定向</label>
+                <input
+                  style={s.input}
+                  type="text"
+                  placeholder="例如：痛点、反转、实测、关键时刻"
+                  value={keywordInput}
+                  onChange={(e) => setKeywordInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && keywordInput.trim()) {
+                      void handleGenerateHighlights({ keywords: keywordInput.trim(), force: false });
+                    }
+                  }}
+                />
+              </>
+            ) : null}
             {!isGenericAsset && (
               <div style={s.savedHighlights}>
                 <div style={s.inlineHeader}>
@@ -920,6 +983,44 @@ export function VideoEditor({
                   if (range.sourceAssetId === videoId) handleSeek(range.startMs);
                 }}
               />
+              <BriefPanel
+                jobId={activeJobId}
+                portrait={activePortrait}
+                objective={objective}
+                targetPlatform={targetPlatform}
+                onStatusChange={handleBriefStatusChange}
+              />
+              {activeCampaign?.outputs.length ? (
+                <section style={s.tabSection} aria-label="运营输出">
+                  <div style={s.inlineHeader}>
+                    <label style={s.label}>运营输出</label>
+                    <span style={s.statVal}>{activeCampaign.outputs.length} 个</span>
+                  </div>
+                  <div style={s.segControl}>
+                    {activeCampaign.outputs.map((output, index) => (
+                      <button
+                        key={output.id}
+                        type="button"
+                        style={{ ...s.segBtn, ...(selectedOutputId === output.id ? s.segBtnActive : {}) }}
+                        onClick={() => applyCampaignOutput(output)}
+                      >
+                        方案 {index + 1}
+                      </button>
+                    ))}
+                  </div>
+                  {(() => {
+                    const output = activeCampaign.outputs.find((item) => item.id === selectedOutputId) ?? activeCampaign.outputs[0];
+                    return output ? (
+                      <div style={s.outputSummary}>
+                        <strong>{output.angle}</strong>
+                        <span>{output.hypothesis}</span>
+                        <p>{output.caption}</p>
+                        <small>{output.cta}</small>
+                      </div>
+                    ) : null;
+                  })()}
+                </section>
+              ) : null}
             </>
           ) : null}
 
@@ -1439,7 +1540,9 @@ const s: Record<string, React.CSSProperties> = {
   segBtn: {
     flex: 1,
     height: 30,
-    border: "1px solid rgba(255,255,255,0.12)",
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: "rgba(255,255,255,0.12)",
     borderRadius: 5,
     background: "none",
     color: "rgba(255,255,255,0.45)",
@@ -1451,5 +1554,16 @@ const s: Record<string, React.CSSProperties> = {
     background: "rgba(191,90,54,0.2)",
     borderColor: "#bf5a36",
     color: "#bf5a36"
+  },
+  outputSummary: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 5,
+    padding: 9,
+    border: "1px solid rgba(255,255,255,0.08)",
+    borderRadius: 5,
+    color: "rgba(255,255,255,0.58)",
+    fontSize: 11,
+    lineHeight: 1.45
   }
 };
