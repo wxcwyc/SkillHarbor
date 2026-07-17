@@ -6,7 +6,7 @@ import {
   saveVideoAnalysisBundle,
 } from "../../src/video/analysis-store";
 import { createAnalysisCoordinator } from "../../src/video/analysis/coordinator";
-import { __resetVideoAssetStoreForTests, createVideoAsset } from "../../src/video/asset-store";
+import { __resetVideoAssetStoreForTests, createVideoAsset, updateVideoAsset } from "../../src/video/asset-store";
 import { __resetVideoOpsJobStoreForTests, createVideoOpsJob, getVideoOpsJob } from "../../src/video/job-store";
 import type { VideoAnalysisBundle } from "../../src/video/types";
 
@@ -53,6 +53,7 @@ describe("AnalysisCoordinator", () => {
     const existing = saveVideoAnalysisBundle(makeBundle(asset.id, {
       pipelineVersion: "videoops.analysis.v1",
       analysisPolicyVersion: "videoops.analysis.standard.v1",
+      technicalMetadata: { assetUpdatedAt: asset.updatedAt },
     }));
     const analyzeBase = vi.fn(async () => makeBundle(asset.id));
     const coordinator = createAnalysisCoordinator({ analyzeBase });
@@ -65,6 +66,28 @@ describe("AnalysisCoordinator", () => {
     expect(analyzeBase).toHaveBeenCalledTimes(1);
     expect(rerun.cacheHit).toBe(false);
     expect(rerun.bundle.version).toBe(2);
+  });
+
+  test("invalidates cached analysis when the source asset changes", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Before upload replacement",
+      durationMs: 60_000,
+    });
+    const analyzeBase = vi.fn(async () => makeBundle(asset.id));
+    const coordinator = createAnalysisCoordinator({ analyzeBase });
+
+    const first = await coordinator.analyze({ assetId: asset.id });
+    updateVideoAsset(asset.id, { title: "After upload replacement" });
+    const second = await coordinator.analyze({ assetId: asset.id });
+
+    expect(first.cacheHit).toBe(false);
+    expect(second.cacheHit).toBe(false);
+    expect(second.bundle.version).toBe(2);
+    expect(analyzeBase).toHaveBeenCalledTimes(2);
   });
 
   test("skips expensive stages when timed evidence is sufficient", async () => {
@@ -155,7 +178,10 @@ describe("AnalysisCoordinator", () => {
     const visualInput = runVisualAnalysis.mock.calls[0]?.[0];
     expect(visualInput.windows.length).toBeLessThanOrEqual(12);
     expect(visualInput.windows).toEqual(expect.arrayContaining([expect.objectContaining({ startMs: 20_000 })]));
-    expect(result.bundle.stageCosts.asr.status).toBe("completed");
+    expect(result.bundle.stageCosts.asr).toMatchObject({
+      status: "degraded",
+      reason: "asr_returned_no_timed_segments",
+    });
     expect(result.bundle.stageCosts.visual_llm.status).toBe("completed");
   });
 
@@ -195,5 +221,66 @@ describe("AnalysisCoordinator", () => {
     expect(result.bundle.stageCosts.visual_llm).toMatchObject({ status: "failed" });
     expect(getLatestVideoAnalysisBundleForAsset(asset.id)?.id).toBe(result.bundle.id);
     expect(getVideoOpsJob(job.id)).toMatchObject({ status: "analyzed", analysisBundleIds: [result.bundle.id] });
+  });
+
+  test("merges gap ASR timestamps with existing subtitles before recalculating coverage", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Partial subtitles",
+      durationMs: 10_000,
+      storagePath: "/tmp/partial.mp4",
+    });
+    const coordinator = createAnalysisCoordinator({
+      analyzeBase: async () => makeBundle(asset.id, {
+        metadata: { durationMs: 10_000, source: "local" },
+        transcriptText: "first",
+        transcriptSegments: [
+          { id: "subtitle_1", text: "first", startMs: 0, endMs: 6_000, source: "transcript" },
+        ],
+        transcriptQuality: {
+          score: 0.66,
+          label: "fair",
+          subtitleCoverage: 0.6,
+          coverageRatio: 0.6,
+          gapRanges: [{ startMs: 6_000, endMs: 10_000, reason: "missing_subtitles" }],
+          timestampPrecision: "segment",
+          issueFlags: ["partial_coverage"],
+        },
+        classification: { contentType: "tutorial", confidence: 0.8, reasons: [] },
+      }),
+      runGapAsr: async () => ({
+        transcriptText: "second",
+        transcriptSegments: [
+          { id: "asr_1", text: "second", startMs: 6_000, endMs: 10_000, source: "transcript" },
+        ],
+        transcriptQuality: {
+          score: 0.49,
+          label: "poor",
+          subtitleCoverage: 0.4,
+          coverageRatio: 0.4,
+          provider: "openai-whisper",
+          trackKind: "asr",
+          timestampPrecision: "segment",
+          issueFlags: ["partial_coverage"],
+        },
+      }),
+    });
+
+    const result = await coordinator.analyze({ assetId: asset.id });
+
+    expect(result.bundle.transcriptSegments).toHaveLength(2);
+    expect(result.bundle.transcriptQuality).toMatchObject({
+      coverageRatio: 1,
+      provider: "openai-whisper",
+      trackKind: "asr",
+      gapRanges: [],
+    });
+    expect(result.bundle.stageCosts.asr.status).toBe("completed");
+    expect(result.bundle.providerVersions).toMatchObject({
+      asr: "openai-whisper",
+    });
   });
 });

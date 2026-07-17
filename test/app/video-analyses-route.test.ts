@@ -40,6 +40,11 @@ describe("video analyses API", () => {
       body: JSON.stringify({ assetId: asset.id, force: true, depth: "deep" }),
     }));
     const forced = await forcedResponse.json();
+    const standardAgainResponse = await POST(new Request("http://localhost/api/video/analyze", {
+      method: "POST",
+      body: JSON.stringify({ assetId: asset.id }),
+    }));
+    const standardAgain = await standardAgainResponse.json();
 
     expect(firstResponse.status).toBe(200);
     expect(first.cacheHit).toBe(false);
@@ -50,6 +55,8 @@ describe("video analyses API", () => {
     expect(forced.bundle.id).not.toBe(first.bundle.id);
     expect(forced.bundle.version).toBe(2);
     expect(forced.bundle.analysisPolicyVersion).toBe("videoops.analysis.deep.v1");
+    expect(standardAgain.cacheHit).toBe(true);
+    expect(standardAgain.bundle.id).toBe(first.bundle.id);
   });
 
   test("returns a persisted analysis by id", async () => {

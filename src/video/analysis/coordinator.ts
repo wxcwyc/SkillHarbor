@@ -1,6 +1,6 @@
 import { analyzeVideoAsset } from "../analyze";
 import {
-  getLatestVideoAnalysisBundleForAsset,
+  listStoredVideoAnalysisBundles,
   saveVideoAnalysisBundle,
 } from "../analysis-store";
 import type {
@@ -27,6 +27,8 @@ import {
   type AnalysisPolicy,
   type AnalysisTimeRange,
 } from "./policy";
+import { createConfiguredGapAsrService } from "./asr";
+import { acquireVideoTranscript, buildTranscriptQuality } from "./transcript-resolver";
 
 type StageMetadata = {
   provider?: string;
@@ -105,14 +107,29 @@ function stageMetrics(
 
 function mergeTranscript(bundle: VideoAnalysisBundle, result: TranscriptStageResult): VideoAnalysisBundle {
   const texts = [bundle.transcriptText, result.transcriptText].filter((value): value is string => Boolean(value?.trim()));
+  const transcriptSegments = [
+    ...(bundle.transcriptSegments ?? []),
+    ...(result.transcriptSegments ?? []),
+  ].filter((segment, index, all) =>
+    all.findIndex((candidate) =>
+      candidate.startMs === segment.startMs &&
+      candidate.endMs === segment.endMs &&
+      candidate.text === segment.text
+    ) === index
+  );
+  const sourceQuality = result.transcriptQuality ?? bundle.transcriptQuality;
   return {
     ...bundle,
     transcriptText: texts.length > 0 ? [...new Set(texts)].join("\n") : undefined,
-    transcriptSegments: [
-      ...(bundle.transcriptSegments ?? []),
-      ...(result.transcriptSegments ?? []),
-    ],
-    transcriptQuality: result.transcriptQuality ?? bundle.transcriptQuality,
+    transcriptSegments,
+    transcriptQuality: buildTranscriptQuality({
+      segments: transcriptSegments,
+      durationMs: bundle.metadata.durationMs ?? 0,
+      provider: sourceQuality?.provider,
+      trackKind: sourceQuality?.trackKind,
+      language: sourceQuality?.language,
+      timestampPrecision: sourceQuality?.timestampPrecision,
+    }),
   };
 }
 
@@ -131,6 +148,12 @@ function stageMetadata(result: TranscriptStageResult | VisualStageResult): Stage
   return result.metrics ?? result;
 }
 
+function providerVersion(result: TranscriptStageResult | VisualStageResult) {
+  const metadata = stageMetadata(result);
+  const provider = metadata.provider ?? ("transcriptQuality" in result ? result.transcriptQuality?.provider : undefined);
+  return [provider, metadata.providerVersion].filter(Boolean).join("@") || undefined;
+}
+
 function ensureJob(assetId: string, jobId?: string) {
   if (jobId) {
     const job = getVideoOpsJob(jobId);
@@ -144,6 +167,8 @@ function ensureJob(assetId: string, jobId?: string) {
 
 export function createAnalysisCoordinator(dependencies: CoordinatorDependencies = {}) {
   const analyzeBase = dependencies.analyzeBase ?? analyzeVideoAsset;
+  const acquireTranscript = dependencies.acquireTranscript ?? acquireVideoTranscript;
+  const runGapAsr = dependencies.runGapAsr ?? createConfiguredGapAsrService();
 
   return {
     async analyze(input: CoordinateAnalysisInput): Promise<CoordinateAnalysisResult> {
@@ -153,19 +178,19 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
       }
 
       const policy = resolveAnalysisPolicy(input.depth ?? "standard", asset.durationMs ?? 0);
-      const latest = getLatestVideoAnalysisBundleForAsset(input.assetId);
+      const compatible = listStoredVideoAnalysisBundles({ assetId: input.assetId }).find((bundle) =>
+        bundle.pipelineVersion === ANALYSIS_PIPELINE_VERSION &&
+        bundle.analysisPolicyVersion === policy.version &&
+        bundle.technicalMetadata.assetUpdatedAt === asset.updatedAt
+      );
       const job = ensureJob(input.assetId, input.jobId);
 
-      if (
-        !input.force &&
-        latest?.pipelineVersion === ANALYSIS_PIPELINE_VERSION &&
-        latest.analysisPolicyVersion === policy.version
-      ) {
+      if (!input.force && compatible) {
         const attached = attachVideoOpsJobRecords(job.id, {
-          analysisBundleIds: [latest.id],
+          analysisBundleIds: [compatible.id],
           status: "analyzed",
         });
-        return { bundle: latest, job: attached ?? job, cacheHit: true };
+        return { bundle: compatible, job: attached ?? job, cacheHit: true };
       }
 
       updateVideoOpsJob(job.id, { status: "analyzing", lastError: undefined });
@@ -173,6 +198,7 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
       try {
         let bundle = await analyzeBase(input.assetId);
         const stageCosts = { ...(bundle.stageCosts ?? {}) };
+        const providerVersions = { ...(bundle.providerVersions ?? {}) };
         const degradedReasons = [...(bundle.degradedReasons ?? [])];
 
         stageCosts.technical_probe = stageMetrics(
@@ -187,10 +213,13 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
           bundle.signals.length > 0 ? undefined : "no_timed_media_signals",
         );
 
-        if (!evidenceState(bundle, policy).sufficient && dependencies.acquireTranscript) {
+        const canAcquirePlatformTranscript = Boolean(dependencies.acquireTranscript) || asset.source === "youtube";
+        if (!evidenceState(bundle, policy).sufficient && canAcquirePlatformTranscript) {
           try {
-            const transcript = await dependencies.acquireTranscript({ assetId: input.assetId, policy });
+            const transcript = await acquireTranscript({ assetId: input.assetId, policy });
             bundle = mergeTranscript(bundle, transcript);
+            const transcriptProviderVersion = providerVersion(transcript);
+            if (transcriptProviderVersion) providerVersions.transcript = transcriptProviderVersion;
             stageCosts.transcript_acquisition = stageMetrics(
               transcript.transcriptSegments?.length ? "completed" : "degraded",
               transcript.transcriptText?.length ?? 0,
@@ -217,14 +246,17 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
 
         let sufficient = evidenceState(bundle, policy).sufficient;
         const gaps = transcriptGapRanges(bundle.transcriptQuality, bundle.metadata.durationMs ?? 0);
-        if (!sufficient && dependencies.runGapAsr && gaps.length > 0 && asset.mediaStatus === "ready") {
+        if (!sufficient && runGapAsr && gaps.length > 0 && asset.mediaStatus === "ready") {
           try {
-            const asr = await dependencies.runGapAsr({ assetId: input.assetId, gapRanges: gaps, policy });
+            const asr = await runGapAsr({ assetId: input.assetId, gapRanges: gaps, policy });
             bundle = mergeTranscript(bundle, asr);
+            const asrProviderVersion = providerVersion(asr);
+            if (asrProviderVersion) providerVersions.asr = asrProviderVersion;
             stageCosts.asr = stageMetrics(
-              "completed",
+              asr.transcriptSegments?.length ? "completed" : "degraded",
               gaps.reduce((total, gap) => total + gap.endMs - gap.startMs, 0),
               stageMetadata(asr),
+              asr.transcriptSegments?.length ? undefined : "asr_returned_no_timed_segments",
             );
           } catch (error) {
             degradedReasons.push("asr_failed");
@@ -277,6 +309,11 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
           ...bundle,
           pipelineVersion: ANALYSIS_PIPELINE_VERSION,
           analysisPolicyVersion: policy.version,
+          providerVersions,
+          technicalMetadata: {
+            ...(bundle.technicalMetadata ?? {}),
+            assetUpdatedAt: asset.updatedAt,
+          },
           stageCosts,
           degradedReasons: [...new Set(degradedReasons)],
         };
