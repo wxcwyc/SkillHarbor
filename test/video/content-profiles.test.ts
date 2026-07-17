@@ -40,4 +40,22 @@ describe("content profiles", () => {
       expect(profile.portrait.riskRules.length).toBeGreaterThan(0);
     }
   });
+
+  test("every profile provides a content-specific slicing execution profile", () => {
+    for (const profile of DEFAULT_CONTENT_PROFILES) {
+      expect(profile.slicing.genre).toBe(profile.contentType);
+      expect(profile.slicing.roles.length).toBeGreaterThan(0);
+      expect(profile.slicing.signalWeights.transcript).toBeGreaterThanOrEqual(0);
+      expect(profile.slicing.boundary.minClipMs).toBeGreaterThan(0);
+      expect(profile.slicing.boundary.maxClipMs).toBeGreaterThanOrEqual(profile.slicing.boundary.minClipMs);
+      expect(profile.slicing.objectiveWeights.growth).toBeTruthy();
+      expect(profile.slicing.riskRules.length).toBeGreaterThan(0);
+      expect(profile.slicing.platformConstraints.douyin?.aspectRatio).toBe("9:16");
+    }
+  });
+
+  test("does not classify non-game slicing profiles as game", () => {
+    expect(resolveContentProfile("knowledge")?.slicing.genre).toBe("knowledge");
+    expect(resolveContentProfile("product_review")?.slicing.genre).toBe("product_review");
+  });
 });
