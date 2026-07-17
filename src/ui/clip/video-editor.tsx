@@ -73,6 +73,8 @@ type ClipAssetPayload = {
 };
 type StoredPlanPayload = {
   id: string;
+  status?: "ready" | "needs_review";
+  needsReviewReason?: "no_timed_candidates";
   clips?: Array<{ id?: string; title?: string; startMs: number; endMs: number }>;
   createdAt?: string;
 };
@@ -327,7 +329,10 @@ export function VideoEditor({
     }
   }, [usesYoutubeHighlightApi, videoId]);
 
-  const generateVideoAssetPlan = useCallback(async (opts?: { keywords?: string }) => {
+  const generateVideoAssetPlan = useCallback(async (opts?: {
+    keywords?: string;
+    fallbackMode?: "uniform_summary";
+  }) => {
     const analyzeRes = await fetch("/api/video/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -354,7 +359,8 @@ export function VideoEditor({
         bundle: analyzed.bundle,
         objective,
         targetPlatform,
-        keywords: opts?.keywords
+        keywords: opts?.keywords,
+        fallbackMode: opts?.fallbackMode,
       })
     });
     const planned = await planRes.json() as {
@@ -373,14 +379,21 @@ export function VideoEditor({
     setLatestPlan(planned.plan);
     setStoredPlans((current) => [planned.plan!, ...current.filter((plan) => plan.id !== planned.plan!.id)]);
     setStoredClipAssets(planned.clipAssets ?? []);
+    if (planned.plan.status === "needs_review") {
+      setGenerateError("未发现可定位的可靠候选。可补充字幕或资料后重试，或明确使用均匀摘要切片。");
+    }
   }, [objective, targetPlatform, videoId]);
 
-  const handleGenerateHighlights = useCallback(async (opts?: { force?: boolean; keywords?: string }) => {
+  const handleGenerateHighlights = useCallback(async (opts?: {
+    force?: boolean;
+    keywords?: string;
+    fallbackMode?: "uniform_summary";
+  }) => {
     setGenerating(true);
     setGenerateError(null);
     try {
       if (sourceMode === "video-asset") {
-        await generateVideoAssetPlan({ keywords: opts?.keywords });
+        await generateVideoAssetPlan({ keywords: opts?.keywords, fallbackMode: opts?.fallbackMode });
         return;
       }
 
@@ -635,7 +648,21 @@ export function VideoEditor({
           {clips.length === 0 ? (
             <div style={s.emptyState}>
               <p style={s.emptyHint}>{isGenericAsset ? "暂无剪辑候选片段" : "暂无高光片段"}</p>
-              <p style={s.hintText}>点击顶部“{generateLabel}”后，候选片段会出现在这里和下方时间轴。</p>
+              <p style={s.hintText}>
+                {latestPlan?.status === "needs_review"
+                  ? "当前分析没有找到可靠的时间证据。"
+                  : `点击顶部“${generateLabel}”后，候选片段会出现在这里和下方时间轴。`}
+              </p>
+              {latestPlan?.status === "needs_review" ? (
+                <button
+                  type="button"
+                  style={s.emptyAction}
+                  disabled={generating}
+                  onClick={() => handleGenerateHighlights({ fallbackMode: "uniform_summary" })}
+                >
+                  均匀摘要切片
+                </button>
+              ) : null}
             </div>
           ) : (
             <div style={s.clipList}>
@@ -1196,6 +1223,15 @@ const s: Record<string, React.CSSProperties> = {
     fontSize: 12,
     color: "rgba(255,255,255,0.28)",
     textAlign: "center"
+  },
+  emptyAction: {
+    border: "1px solid rgba(255,255,255,0.18)",
+    borderRadius: 4,
+    background: "rgba(255,255,255,0.08)",
+    color: "rgba(255,255,255,0.78)",
+    padding: "7px 10px",
+    cursor: "pointer",
+    fontSize: 12
   },
   assetMemoryPanel: {
     display: "flex",

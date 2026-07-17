@@ -79,9 +79,14 @@ describe("video analysis api routes", () => {
     );
     expect(planResponse.status).toBe(200);
     const planBody = await planResponse.json();
-    expect(planBody.plan.clips.length).toBeGreaterThan(0);
+    expect(planBody.plan).toMatchObject({
+      status: "needs_review",
+      needsReviewReason: "no_timed_candidates",
+      clips: [],
+    });
     expect(planBody.clipAssets.length).toBe(planBody.plan.clips.length);
     expect(planBody.job.planIds).toContain(planBody.plan.id);
+    expect(planBody.job.status).toBe("analyzed");
 
     const { GET: clipsGET } = await import("../../app/api/video/clip-assets/route");
     const clipsResponse = await clipsGET(
@@ -90,6 +95,41 @@ describe("video analysis api routes", () => {
     const clipsBody = await clipsResponse.json();
     expect(clipsResponse.status).toBe(200);
     expect(clipsBody.clipAssets.length).toBe(planBody.clipAssets.length);
+
+    const fallbackResponse = await editPlanPOST(
+      new Request("http://localhost/api/video/edit-plan", {
+        method: "POST",
+        body: JSON.stringify({
+          bundle: analyzed.bundle,
+          jobId: analyzed.job.id,
+          objective: "growth",
+          targetPlatform: "douyin",
+          fallbackMode: "uniform_summary",
+        }),
+      })
+    );
+    const fallbackBody = await fallbackResponse.json();
+    expect(fallbackResponse.status).toBe(200);
+    expect(fallbackBody.plan.status).toBe("ready");
+    expect(fallbackBody.plan.clips.length).toBeGreaterThan(0);
+    expect(fallbackBody.job.status).toBe("planned");
+  });
+
+  test("rejects unsupported edit-plan fallback modes", async () => {
+    const { POST } = await import("../../app/api/video/edit-plan/route");
+    const response = await POST(
+      new Request("http://localhost/api/video/edit-plan", {
+        method: "POST",
+        body: JSON.stringify({
+          bundle: { assetId: "asset", classification: { contentType: "other" } },
+          objective: "growth",
+          targetPlatform: "douyin",
+          fallbackMode: "invent_highlights",
+        }),
+      })
+    );
+
+    expect(response.status).toBe(400);
   });
 
   test("marks an existing job failed when bundle persistence fails", async () => {

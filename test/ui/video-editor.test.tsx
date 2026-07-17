@@ -59,7 +59,7 @@ describe("VideoEditor", () => {
 
   test("routes generic video assets through VideoOps APIs instead of YouTube highlight APIs", async () => {
     const fetchMock = vi.mocked(fetch);
-    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url === "/api/video/assets?assetId=video_asset_123") {
         return new Response(
@@ -115,10 +115,26 @@ describe("VideoEditor", () => {
         );
       }
       if (url === "/api/video/edit-plan") {
+        const requestBody = JSON.parse((init?.body as string) || "{}") as { fallbackMode?: string };
+        if (requestBody.fallbackMode !== "uniform_summary") {
+          return new Response(
+            JSON.stringify({
+              plan: {
+                id: "edit_plan_review",
+                status: "needs_review",
+                needsReviewReason: "no_timed_candidates",
+                clips: []
+              },
+              clipAssets: []
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          );
+        }
         return new Response(
           JSON.stringify({
             plan: {
               id: "edit_plan_1",
+              status: "ready",
               clips: [
                 {
                   id: "clip_1",
@@ -192,6 +208,14 @@ describe("VideoEditor", () => {
     expect(fetchMock.mock.calls.map(([input]) => input.toString()).join("\n")).not.toContain(
       "/api/youtube/highlights"
     );
+    expect(await screen.findByText(/未发现可定位的可靠候选/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "均匀摘要切片" }));
+    await waitFor(() => {
+      const requests = fetchMock.mock.calls
+        .filter(([input]) => input.toString() === "/api/video/edit-plan")
+        .map(([, init]) => JSON.parse(init?.body as string));
+      expect(requests).toContainEqual(expect.objectContaining({ fallbackMode: "uniform_summary" }));
+    });
     await waitFor(() => {
       expect(screen.getAllByText("通用视频片段 1").length).toBeGreaterThan(0);
     });

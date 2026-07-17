@@ -14,6 +14,7 @@ type BuildEditPlanOptions = {
   objective: VideoObjective;
   targetPlatform: VideoSource;
   keywords?: string;
+  fallbackMode?: "uniform_summary";
 };
 
 function makeId() {
@@ -189,7 +190,8 @@ function buildUniformClips(bundle: VideoAnalysisBundle) {
 function buildPlanFromClips(
   bundle: VideoAnalysisBundle,
   options: BuildEditPlanOptions,
-  clips: ReturnType<typeof buildUniformClips>
+  clips: ReturnType<typeof buildUniformClips>,
+  needsReviewReason?: VideoEditPlan["needsReviewReason"],
 ): VideoEditPlan {
   const profile = resolveContentProfile(bundle.classification.contentType);
   const riskNotes = [...bundle.riskSignals];
@@ -200,6 +202,8 @@ function buildPlanFromClips(
   return {
     id: makeId(),
     assetId: bundle.assetId,
+    status: needsReviewReason ? "needs_review" : "ready",
+    needsReviewReason,
     objective: options.objective,
     targetPlatform: options.targetPlatform,
     contentType: bundle.classification.contentType,
@@ -226,11 +230,13 @@ export function buildVideoEditPlan(
 ): VideoEditPlan {
   const signalProfile = buildSignalProfile(bundle, options);
   const signalCandidates = signalProfile ? runHighlightEngine(signalProfile, bundle.signals) : [];
-  const clips = signalCandidates.length > 0
-    ? candidatesToClips(signalCandidates, bundle, options)
-    : buildUniformClips(bundle);
-
-  return buildPlanFromClips(bundle, options, clips);
+  if (signalCandidates.length > 0) {
+    return buildPlanFromClips(bundle, options, candidatesToClips(signalCandidates, bundle, options));
+  }
+  if (options.fallbackMode === "uniform_summary") {
+    return buildPlanFromClips(bundle, options, buildUniformClips(bundle));
+  }
+  return buildPlanFromClips(bundle, options, [], "no_timed_candidates");
 }
 
 export async function buildVideoEditPlanWithRefinement(

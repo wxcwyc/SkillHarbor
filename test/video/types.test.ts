@@ -60,6 +60,7 @@ describe("video domain types", () => {
     const plan: VideoEditPlan = {
       id: "edit_plan_1",
       assetId: asset.id,
+      status: "ready",
       objective: "growth",
       targetPlatform: "douyin",
       contentType: "game",

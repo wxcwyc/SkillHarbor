@@ -97,6 +97,7 @@ describe("lightweight VideoOps stores", () => {
       objective: "seeding",
       targetPlatform: "xiaohongshu",
       keywords: "痛点,实测",
+      fallbackMode: "uniform_summary",
     });
 
     saveVideoEditPlan(plan, { jobId: job.id });

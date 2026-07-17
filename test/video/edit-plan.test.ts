@@ -23,16 +23,30 @@ function makeBundle(
 }
 
 describe("buildVideoEditPlan", () => {
-  test("builds a game edit plan with hook and clips", () => {
+  test("returns needs_review instead of inventing uniform clips without timed evidence", () => {
     const plan = buildVideoEditPlan(makeBundle("game"), {
       objective: "growth",
       targetPlatform: "douyin",
     });
 
     expect(plan.contentType).toBe("game");
-    expect(plan.clips.length).toBeGreaterThan(0);
+    expect(plan.status).toBe("needs_review");
+    expect(plan.needsReviewReason).toBe("no_timed_candidates");
+    expect(plan.clips).toEqual([]);
     expect(plan.hook).toBeTruthy();
     expect(plan.platformVariants[0]?.aspectRatio).toBe("9:16");
+  });
+
+  test("only builds uniform summary clips when the caller explicitly requests them", () => {
+    const plan = buildVideoEditPlan(makeBundle("game"), {
+      objective: "growth",
+      targetPlatform: "douyin",
+      fallbackMode: "uniform_summary",
+    });
+
+    expect(plan.status).toBe("ready");
+    expect(plan.needsReviewReason).toBeUndefined();
+    expect(plan.clips.length).toBeGreaterThan(0);
   });
 
   test("includes risk notes for seeding plans", () => {
@@ -69,6 +83,7 @@ describe("buildVideoEditPlan", () => {
       targetPlatform: "douyin",
     });
 
+    expect(plan.status).toBe("ready");
     expect(plan.clips[0]).toMatchObject({
       startMs: 16_500,
       endMs: 29_000,

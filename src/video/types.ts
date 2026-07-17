@@ -301,6 +301,8 @@ export type VideoPlatformVariant = {
 export type VideoEditPlan = {
   id: string;
   assetId: string;
+  status: "ready" | "needs_review";
+  needsReviewReason?: "no_timed_candidates";
   objective: VideoObjective;
   targetPlatform: VideoSource;
   contentType: VideoContentType;

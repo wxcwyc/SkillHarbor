@@ -11,15 +11,25 @@ const plans = new Map<string, VideoEditPlan>();
 const STORE_PATH = videoOpsStorePath("plans.json");
 let loaded = false;
 
-function clonePlan(plan: VideoEditPlan): VideoEditPlan {
+function normalizePlan(plan: VideoEditPlan): VideoEditPlan {
+  if (plan.status) return plan;
   return {
     ...plan,
-    clips: plan.clips.map((clip) => ({ ...clip })),
-    storyline: [...plan.storyline],
-    captionPlan: [...plan.captionPlan],
-    ctaPlan: [...plan.ctaPlan],
-    riskNotes: [...plan.riskNotes],
-    platformVariants: plan.platformVariants.map((variant) => ({ ...variant })),
+    status: plan.clips.length > 0 ? "ready" : "needs_review",
+    needsReviewReason: plan.clips.length > 0 ? undefined : "no_timed_candidates",
+  };
+}
+
+function clonePlan(plan: VideoEditPlan): VideoEditPlan {
+  const normalized = normalizePlan(plan);
+  return {
+    ...normalized,
+    clips: normalized.clips.map((clip) => ({ ...clip })),
+    storyline: [...normalized.storyline],
+    captionPlan: [...normalized.captionPlan],
+    ctaPlan: [...normalized.ctaPlan],
+    riskNotes: [...normalized.riskNotes],
+    platformVariants: normalized.platformVariants.map((variant) => ({ ...variant })),
   };
 }
 
@@ -28,7 +38,7 @@ function ensureLoaded() {
   loaded = true;
   const records = readJsonRecordFile<VideoEditPlan>(STORE_PATH);
   for (const plan of Object.values(records)) {
-    plans.set(plan.id, plan);
+    plans.set(plan.id, normalizePlan(plan));
   }
 }
 
@@ -38,12 +48,16 @@ function persist() {
 
 export function saveVideoEditPlan(plan: VideoEditPlan, options: { jobId?: string } = {}) {
   ensureLoaded();
-  plans.set(plan.id, clonePlan(plan));
+  const normalized = clonePlan(plan);
+  plans.set(plan.id, normalized);
   persist();
   if (options.jobId) {
-    attachVideoOpsJobRecords(options.jobId, { planIds: [plan.id], status: "planned" });
+    attachVideoOpsJobRecords(options.jobId, {
+      planIds: [plan.id],
+      status: normalized.status === "ready" ? "planned" : "analyzed",
+    });
   }
-  return clonePlan(plan);
+  return clonePlan(normalized);
 }
 
 export function getStoredVideoEditPlan(id: string) {

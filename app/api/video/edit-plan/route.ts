@@ -21,10 +21,14 @@ export async function POST(request: Request) {
     targetPlatform?: VideoSource;
     keywords?: string;
     jobId?: string;
+    fallbackMode?: string;
   } | null;
 
   if (!body?.bundle || !body.objective || !body.targetPlatform) {
     return NextResponse.json({ error: "Missing bundle, objective, or targetPlatform" }, { status: 400 });
+  }
+  if (body.fallbackMode !== undefined && body.fallbackMode !== "uniform_summary") {
+    return NextResponse.json({ error: "Unsupported fallbackMode" }, { status: 400 });
   }
 
   const plan = await buildVideoEditPlanWithRefinement(
@@ -33,6 +37,7 @@ export async function POST(request: Request) {
       objective: body.objective,
       targetPlatform: body.targetPlatform,
       keywords: body.keywords,
+      fallbackMode: body.fallbackMode,
     },
     {
       requestStructuredJson: async <T>(input: unknown, systemPrompt: string, usageSource: string) => {
@@ -61,7 +66,9 @@ export async function POST(request: Request) {
     contentType: body.bundle.classification.contentType,
   });
   const savedPlan = saveVideoEditPlan(plan, { jobId: existingJob.id });
-  const clipAssets = createClipAssetsFromPlan(savedPlan, { jobId: existingJob.id });
+  const clipAssets = savedPlan.status === "ready"
+    ? createClipAssetsFromPlan(savedPlan, { jobId: existingJob.id })
+    : [];
   const job = getVideoOpsJob(existingJob.id);
 
   return NextResponse.json({ plan: savedPlan, clipAssets, job });
