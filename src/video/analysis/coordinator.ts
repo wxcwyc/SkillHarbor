@@ -10,6 +10,8 @@ import type {
 } from "../analysis-types";
 import type { HighlightSignal } from "../../youtube/highlights/signals/types";
 import { getVideoAsset } from "../asset-store";
+import { classifyVideoContent } from "../classifier";
+import { resolveContentProfile } from "../content-profiles";
 import {
   attachVideoOpsJobRecords,
   createVideoOpsJob,
@@ -31,6 +33,7 @@ import {
 import { createConfiguredGapAsrService } from "./asr";
 import { acquireVideoTranscript, buildTranscriptQuality } from "./transcript-resolver";
 import { createConfiguredVisualAnalysisService } from "./visual";
+import { buildVideoSemanticSegments } from "./semantic-segments";
 
 type StageMetadata = {
   provider?: string;
@@ -155,6 +158,61 @@ function providerVersion(result: TranscriptStageResult | VisualStageResult) {
   const metadata = stageMetadata(result);
   const provider = metadata.provider ?? ("transcriptQuality" in result ? result.transcriptQuality?.provider : undefined);
   return [provider, metadata.providerVersion].filter(Boolean).join("@") || undefined;
+}
+
+function transcriptSignals(bundle: VideoAnalysisBundle): HighlightSignal[] {
+  return (bundle.transcriptSegments ?? []).map((segment) => ({
+    kind: "transcript",
+    startMs: segment.startMs,
+    endMs: segment.endMs,
+    score: segment.confidence ?? 0.72,
+    text: segment.text,
+    labels: segment.text.split(/[,，、\s]+/).filter(Boolean).slice(0, 16),
+    evidence: { transcriptSegmentId: segment.id },
+  }));
+}
+
+function dedupeSignals(signals: HighlightSignal[]) {
+  return signals.filter((signal, index, all) =>
+    all.findIndex((candidate) =>
+      candidate.kind === signal.kind &&
+      candidate.startMs === signal.startMs &&
+      candidate.endMs === signal.endMs &&
+      candidate.text === signal.text
+    ) === index
+  );
+}
+
+function finalizeUnderstanding(bundle: VideoAnalysisBundle, asset: NonNullable<ReturnType<typeof getVideoAsset>>) {
+  const signals = dedupeSignals([...bundle.signals, ...transcriptSignals(bundle)]);
+  const detected = classifyVideoContent({
+    title: bundle.metadata.title,
+    description: bundle.metadata.description,
+    transcriptText: bundle.transcriptText,
+    ocrText: bundle.ocrText,
+  });
+  const classification = asset.contentType
+    ? {
+        ...detected,
+        contentType: asset.contentType,
+        confidence: Math.max(0.85, detected.confidence),
+        selectedProfileId: resolveContentProfile(asset.contentType)?.id,
+        reasons: [`user selected content type: ${asset.contentType}`, ...detected.reasons],
+      }
+    : detected;
+  const semanticSegments = buildVideoSemanticSegments({
+    durationMs: bundle.metadata.durationMs ?? 0,
+    contentType: classification.contentType,
+    transcriptSegments: bundle.transcriptSegments ?? [],
+    signals,
+  });
+  return {
+    ...bundle,
+    signals,
+    classification,
+    classificationCandidates: [classification],
+    semanticSegments,
+  };
 }
 
 function ensureJob(assetId: string, jobId?: string) {
@@ -323,6 +381,19 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
                   : "adapter_unavailable",
           );
         }
+
+        bundle = finalizeUnderstanding(bundle, asset);
+        stageCosts.classification = stageMetrics(
+          "completed",
+          (bundle.transcriptText?.length ?? 0) + (bundle.ocrText?.join(" ").length ?? 0),
+          { provider: "deterministic-content-classifier", providerVersion: "v1" },
+        );
+        stageCosts.semantics = stageMetrics(
+          bundle.semanticSegments?.length ? "completed" : "skipped",
+          bundle.signals.length + (bundle.transcriptSegments?.length ?? 0),
+          { provider: "timeline-segmenter", providerVersion: "v1" },
+          bundle.semanticSegments?.length ? undefined : "no_timed_evidence",
+        );
 
         bundle = {
           ...bundle,

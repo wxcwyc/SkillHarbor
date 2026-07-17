@@ -290,4 +290,47 @@ describe("AnalysisCoordinator", () => {
       asr: "openai-whisper",
     });
   });
+
+  test("reclassifies and segments the video after transcript evidence arrives", async () => {
+    const asset = createVideoAsset({
+      source: "youtube",
+      inputType: "url",
+      ingestStatus: "ready",
+      needsUpload: false,
+      platformVideoId: "tutorial-demo",
+      title: "Recording",
+      durationMs: 10_000,
+    });
+    const coordinator = createAnalysisCoordinator({
+      analyzeBase: async () => makeBundle(asset.id, {
+        metadata: { title: "Recording", durationMs: 10_000, source: "youtube" },
+        transcriptText: undefined,
+        transcriptSegments: [],
+        transcriptQuality: undefined,
+        signals: [{ kind: "sceneChange", startMs: 5_000, endMs: 7_000, score: 0.8 }],
+        classification: { contentType: "unknown", confidence: 0.1, reasons: [] },
+      }),
+      acquireTranscript: async () => ({
+        transcriptText: "教程 第一步操作 第二步保存 新手也能完成",
+        transcriptSegments: [
+          { id: "t1", startMs: 0, endMs: 5_000, text: "教程 第一步操作", source: "transcript" },
+          { id: "t2", startMs: 5_000, endMs: 10_000, text: "第二步保存 新手也能完成", source: "transcript" },
+        ],
+        transcriptQuality: {
+          score: 1,
+          label: "excellent",
+          subtitleCoverage: 1,
+          coverageRatio: 1,
+          timestampPrecision: "segment",
+          issueFlags: [],
+        },
+      }),
+    });
+
+    const result = await coordinator.analyze({ assetId: asset.id });
+
+    expect(result.bundle.classification.contentType).toBe("tutorial");
+    expect(result.bundle.semanticSegments.length).toBeGreaterThan(0);
+    expect(result.bundle.stageCosts.semantics.status).toBe("completed");
+  });
 });

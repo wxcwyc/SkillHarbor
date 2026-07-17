@@ -5,11 +5,11 @@ import { extractAudioSignals, type AudioAnalyzer } from "../youtube/highlights/s
 import { extractSceneChangeSignals, type SceneDetector } from "../youtube/highlights/signals/scene-change";
 import {
   analyzeFfprobeMetadata,
-  createFfmpegAudioAnalyzer,
   createFfmpegSceneDetector,
 } from "../youtube/highlights/signals/ffmpeg";
 import type { HighlightSignal } from "../youtube/highlights/signals/types";
 import type { VideoAnalysisBundle } from "./types";
+import { extractWindowedAudioSignals } from "./analysis/audio-timeline";
 
 type AnalyzeOptions = {
   transcriptText?: string;
@@ -23,13 +23,18 @@ async function collectLocalMediaSignals(params: {
   storagePath?: string;
   audioAnalyzer?: AudioAnalyzer;
   sceneDetector?: SceneDetector;
+  durationMs?: number;
 }) {
   const signals: HighlightSignal[] = [];
-  const audioAnalyzer = params.audioAnalyzer ?? (params.storagePath ? createFfmpegAudioAnalyzer(params.storagePath) : undefined);
   const sceneDetector = params.sceneDetector ?? (params.storagePath ? createFfmpegSceneDetector(params.storagePath) : undefined);
 
   const [audio, scenes] = await Promise.all([
-    extractAudioSignals({ analyzer: audioAnalyzer }).catch(() => ({ available: false as const })),
+    (params.audioAnalyzer
+      ? extractAudioSignals({ analyzer: params.audioAnalyzer })
+      : params.storagePath
+        ? extractWindowedAudioSignals(params.storagePath, params.durationMs)
+        : extractAudioSignals()
+    ).catch(() => ({ available: false as const })),
     extractSceneChangeSignals({ detector: sceneDetector }).catch(() => ({ available: false as const })),
   ]);
 
@@ -128,6 +133,7 @@ export async function analyzeVideoAsset(
           storagePath: asset.storagePath,
           audioAnalyzer: options.audioAnalyzer,
           sceneDetector: options.sceneDetector,
+          durationMs: ffprobe?.available ? ffprobe.metadata.durationMs : asset.durationMs,
         })
       : [];
   const durationMs = ffprobe?.available ? ffprobe.metadata.durationMs : (asset.durationMs ?? 60_000);
