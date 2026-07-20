@@ -1,0 +1,107 @@
+import { execFile as nodeExecFile } from "node:child_process";
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+
+import { getVideoAsset } from "../asset-store";
+import { getOutputPlan } from "../output-plan/store";
+import type { OutputPlan } from "../output-plan/types";
+import { videoOpsStorePath } from "../persistence";
+import { buildOutputPlanFfmpegRenderPlan } from "../../youtube/highlights/render-ffmpeg";
+import { executeFfmpegRenderPlan } from "../../youtube/highlights/render-runner";
+import { createRenderArtifact, createRenderJob, findRenderJobByFingerprint, getRenderJob, updateRenderJob } from "./store";
+import type { RenderAspectRatio, RenderJob, RenderRequest, SubtitleRenderMode } from "./types";
+
+export type RenderExecutionInput = {
+  renderId: string;
+  outputPlan: OutputPlan;
+  aspectRatio: RenderAspectRatio;
+  subtitleMode: SubtitleRenderMode;
+  sourcePathByAssetId: Record<string, string>;
+  workDir: string;
+  outputPath: string;
+};
+
+type ArtifactInfo = { sizeBytes: number; durationMs: number; width: number; height: number };
+type RenderServiceDeps = {
+  schedule?: (task: () => Promise<void>) => void;
+  resolveSourcePath?: (assetId: string) => string | undefined;
+  executeRender?: (input: RenderExecutionInput) => Promise<{ outputPath: string }>;
+  inspectArtifact?: (path: string) => Promise<ArtifactInfo>;
+};
+
+const execFile = promisify(nodeExecFile);
+
+function targetSize(aspectRatio: RenderAspectRatio) {
+  if (aspectRatio === "9:16") return { width: 1080, height: 1920 };
+  if (aspectRatio === "1:1") return { width: 1080, height: 1080 };
+  return { width: 1920, height: 1080 };
+}
+
+async function defaultInspectArtifact(path: string): Promise<ArtifactInfo> {
+  const [file, probe] = await Promise.all([
+    stat(path),
+    execFile("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,duration", "-of", "json", path]),
+  ]);
+  const parsed = JSON.parse(probe.stdout) as { streams?: Array<{ width?: number; height?: number; duration?: string }> };
+  const stream = parsed.streams?.[0];
+  return { sizeBytes: file.size, durationMs: Math.round(Number(stream?.duration ?? 0) * 1000), width: Number(stream?.width ?? 0), height: Number(stream?.height ?? 0) };
+}
+
+async function defaultExecuteRender(input: RenderExecutionInput) {
+  const plan = buildOutputPlanFfmpegRenderPlan(input);
+  if (!plan.available) throw new Error(plan.reason);
+  const result = await executeFfmpegRenderPlan(plan);
+  if (result.status !== "rendered") throw new Error(result.reason);
+  return { outputPath: result.outputPath };
+}
+
+function fingerprint(request: RenderRequest) {
+  return [request.outputPlanId, request.expectedRevision, request.aspectRatio, request.subtitleMode].join(":");
+}
+
+async function executeJob(renderId: string, deps: RenderServiceDeps) {
+  const job = getRenderJob(renderId);
+  if (!job || job.status === "cancelled") return;
+  const outputPlan = getOutputPlan(job.outputPlanId);
+  if (!outputPlan || outputPlan.revision !== job.outputPlanRevision) {
+    updateRenderJob(renderId, { status: "failed", stage: "failed", retryable: true, error: "Output plan revision is no longer available" });
+    return;
+  }
+  try {
+    updateRenderJob(renderId, { status: "running", stage: "preparing", progress: 0.1, retryable: false });
+    const resolveSourcePath = deps.resolveSourcePath ?? ((assetId: string) => getVideoAsset(assetId)?.storagePath);
+    const sourcePathByAssetId: Record<string, string> = {};
+    for (const assetId of outputPlan.sourceAssetIds) {
+      const sourcePath = resolveSourcePath(assetId);
+      if (!sourcePath) throw new Error(`Missing source path for ${assetId}`);
+      sourcePathByAssetId[assetId] = sourcePath;
+    }
+    const workDir = videoOpsStorePath(join("media", "renders", renderId));
+    const outputPath = join(workDir, "output.mp4");
+    updateRenderJob(renderId, { stage: "ffmpeg", progress: 0.25 });
+    const rendered = await (deps.executeRender ?? defaultExecuteRender)({ renderId, outputPlan, aspectRatio: job.aspectRatio, subtitleMode: job.subtitleMode, sourcePathByAssetId, workDir, outputPath });
+    updateRenderJob(renderId, { stage: "inspect", progress: 0.9 });
+    const info = await (deps.inspectArtifact ?? defaultInspectArtifact)(rendered.outputPath);
+    const artifact = createRenderArtifact({ renderId, outputPlanId: outputPlan.id, outputPlanRevision: outputPlan.revision, storagePath: rendered.outputPath, mimeType: "video/mp4", ...info });
+    updateRenderJob(renderId, { status: "completed", stage: "completed", progress: 1, artifactId: artifact.id, retryable: false, error: undefined });
+  } catch (error) {
+    const current = getRenderJob(renderId);
+    updateRenderJob(renderId, { status: "failed", stage: current?.stage === "inspect" ? "inspect" : "ffmpeg", retryable: true, error: error instanceof Error ? error.message : "Video render failed" });
+  }
+}
+
+export function requestOutputPlanRender(request: RenderRequest, deps: RenderServiceDeps = {}): { job: RenderJob; reused: boolean } {
+  const outputPlan = getOutputPlan(request.outputPlanId);
+  if (!outputPlan) throw new Error("Output plan not found");
+  if (outputPlan.status !== "active") throw new Error("Only active output plans can be rendered");
+  if (outputPlan.revision !== request.expectedRevision) throw new Error(`Output plan revision conflict: expected ${request.expectedRevision}, current ${outputPlan.revision}`);
+  if (!outputPlan.timeline.clips.some((clip) => clip.enabled)) throw new Error("Output plan has no enabled clips");
+  const key = fingerprint(request);
+  const existing = findRenderJobByFingerprint(key);
+  if (existing) return { job: existing, reused: true };
+  const job = createRenderJob({ outputPlanId: outputPlan.id, outputPlanRevision: outputPlan.revision, jobId: outputPlan.jobId, fingerprint: key, aspectRatio: request.aspectRatio, subtitleMode: request.subtitleMode, status: "queued", stage: "queued", progress: 0, retryable: false });
+  const task = () => executeJob(job.id, deps);
+  (deps.schedule ?? ((callback) => { queueMicrotask(() => void callback()); }))(task);
+  return { job, reused: false };
+}

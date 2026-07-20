@@ -44,4 +44,24 @@ describe("executeFfmpegRenderPlan", () => {
     expect(result).toEqual({ status: "unavailable", reason: "Missing source path" });
     expect(execFile).not.toHaveBeenCalled();
   });
+
+  test("removes partial outputs when ffmpeg fails", async () => {
+    const failure = new Error("ffmpeg failed");
+    const rm = vi.fn().mockResolvedValue(undefined);
+    const plan: FfmpegRenderPlan = {
+      available: true,
+      concatListPath: "/tmp/render/concat.txt",
+      clipPaths: ["/tmp/render/clip-0001.mp4"],
+      outputPath: "/tmp/render/out.mp4",
+      commands: [{ file: "ffmpeg", args: ["-i", "a.mp4"] }],
+    };
+    await expect(executeFfmpegRenderPlan(plan, {
+      execFile: vi.fn().mockRejectedValue(failure),
+      mkdir: vi.fn().mockResolvedValue(undefined),
+      writeFile: vi.fn().mockResolvedValue(undefined),
+      rm,
+    })).rejects.toThrow("ffmpeg failed");
+    expect(rm).toHaveBeenCalledWith("/tmp/render/out.mp4", { force: true });
+    expect(rm).toHaveBeenCalledWith("/tmp/render/clip-0001.mp4", { force: true });
+  });
 });

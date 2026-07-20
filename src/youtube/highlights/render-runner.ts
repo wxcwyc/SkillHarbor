@@ -1,5 +1,5 @@
 import { execFile as nodeExecFile } from "node:child_process";
-import { mkdir as nodeMkdir, writeFile as nodeWriteFile } from "node:fs/promises";
+import { mkdir as nodeMkdir, rm as nodeRm, writeFile as nodeWriteFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { promisify } from "node:util";
 import type { FfmpegRenderPlan } from "./render-ffmpeg";
@@ -10,6 +10,7 @@ type ExecuteFfmpegRenderPlanDeps = {
   execFile?: ExecFile;
   mkdir?: typeof nodeMkdir;
   writeFile?: typeof nodeWriteFile;
+  rm?: typeof nodeRm;
 };
 
 export type ExecuteFfmpegRenderPlanResult =
@@ -35,12 +36,25 @@ export async function executeFfmpegRenderPlan(
   const mkdir = deps.mkdir ?? nodeMkdir;
   const writeFile = deps.writeFile ?? nodeWriteFile;
   const execFile = deps.execFile ?? execFileAsync;
+  const rm = deps.rm ?? nodeRm;
 
   await mkdir(dirname(plan.concatListPath), { recursive: true });
   await writeFile(plan.concatListPath, concatListContent(plan.clipPaths), "utf8");
+  for (const generatedFile of plan.generatedFiles ?? []) {
+    await mkdir(dirname(generatedFile.path), { recursive: true });
+    await writeFile(generatedFile.path, generatedFile.content, "utf8");
+  }
 
-  for (const command of plan.commands) {
-    await execFile(command.file, command.args);
+  try {
+    for (const command of plan.commands) {
+      await execFile(command.file, command.args);
+    }
+  } catch (error) {
+    await Promise.allSettled([
+      rm(plan.outputPath, { force: true }),
+      ...plan.clipPaths.map((path) => rm(path, { force: true })),
+    ]);
+    throw error;
   }
 
   return { status: "rendered", outputPath: plan.outputPath };

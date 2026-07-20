@@ -212,7 +212,9 @@ export function VideoEditor({
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [renderState, setRenderState] = useState<SaveState>("idle");
   const [renderMessage, setRenderMessage] = useState<string | null>(null);
+  const [renderArtifact, setRenderArtifact] = useState<null | { downloadUrl: string; sizeBytes: number; durationMs: number; width: number; height: number; outputPlanRevision: number }>(null);
   const [aspectRatio, setAspectRatio] = useState<"16:9" | "9:16" | "1:1">("16:9");
+  const [subtitleMode, setSubtitleMode] = useState<"burn_in" | "sidecar">("burn_in");
   const [exportTarget, setExportTarget] = useState<"local" | "youtube" | "tiktok">("local");
 
   // Load YouTube IFrame API
@@ -910,7 +912,35 @@ export function VideoEditor({
     if (!enabled.length) return;
     setRenderState("saving");
     setRenderMessage(null);
+    setRenderArtifact(null);
     try {
+      if (isGenericAsset && activeOutputPlan) {
+        const response = await fetch("/api/video/renders", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ outputPlanId: activeOutputPlan.id, expectedRevision: activeOutputPlan.revision, aspectRatio, subtitleMode })
+        });
+        const queued = await response.json() as { job?: { id: string; status: string }; error?: string };
+        if (!response.ok || !queued.job) throw new Error(queued.error ?? "渲染任务创建失败");
+        for (let attempt = 0; attempt < 300; attempt += 1) {
+          const statusResponse = await fetch(`/api/video/renders/${encodeURIComponent(queued.job.id)}`);
+          const status = await statusResponse.json() as {
+            job?: { status: string; progress: number; error?: string };
+            artifact?: { downloadUrl: string; sizeBytes: number; durationMs: number; width: number; height: number; outputPlanRevision: number } | null;
+          };
+          if (!statusResponse.ok || !status.job) throw new Error("渲染状态读取失败");
+          if (status.job.status === "completed" && status.artifact) {
+            setRenderArtifact(status.artifact);
+            setRenderState("saved");
+            setRenderMessage(`MP4 已生成 · ${status.artifact.width}×${status.artifact.height}`);
+            return;
+          }
+          if (status.job.status === "failed" || status.job.status === "cancelled") throw new Error(status.job.error ?? "渲染未完成");
+          setRenderMessage(`渲染中 ${Math.round(status.job.progress * 100)}%`);
+          await new Promise((resolve) => setTimeout(resolve, 1_000));
+        }
+        throw new Error("渲染超时，可稍后从任务记录继续查看");
+      }
       const res = await fetch("/api/video/render", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -926,7 +956,7 @@ export function VideoEditor({
       setRenderMessage(error instanceof Error ? error.message : "渲染失败");
       setTimeout(() => setRenderState("idle"), 3000);
     }
-  }, [videoId, clips, bgmTrack, aspectRatio, exportTarget]);
+  }, [activeOutputPlan, videoId, clips, bgmTrack, aspectRatio, exportTarget, isGenericAsset, subtitleMode]);
 
   // Load history once on mount
   useEffect(() => {
@@ -1428,7 +1458,22 @@ export function VideoEditor({
                 </button>
               ))}
             </div>
+            {activeOutputPlan?.timeline.subtitles.length ? (
+              <>
+                <label style={s.label}>字幕输出</label>
+                <div style={s.segControl}>
+                  <button type="button" style={{ ...s.segBtn, ...(subtitleMode === "burn_in" ? s.segBtnActive : {}) }} onClick={() => setSubtitleMode("burn_in")}>烧录字幕</button>
+                  <button type="button" style={{ ...s.segBtn, ...(subtitleMode === "sidecar" ? s.segBtnActive : {}) }} onClick={() => setSubtitleMode("sidecar")}>独立字幕</button>
+                </div>
+              </>
+            ) : null}
             {renderMessage ? <p style={renderState === "error" ? s.errorText : s.hintText}>{renderMessage}</p> : null}
+            {renderArtifact ? (
+              <div style={s.outputSummary} aria-label="渲染产物">
+                <span>{(renderArtifact.sizeBytes / 1024 / 1024).toFixed(1)} MB · {(renderArtifact.durationMs / 1000).toFixed(1)} 秒 · r{renderArtifact.outputPlanRevision}</span>
+                <a style={s.secondaryBtn} href={renderArtifact.downloadUrl}>下载 MP4</a>
+              </div>
+            ) : null}
             <p style={s.hintText}>本地可解析源可直接渲染 MP4；远程平台链接需要先上传源视频。</p>
           </section>
         </aside>

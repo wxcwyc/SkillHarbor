@@ -197,11 +197,14 @@ describe("VideoEditor", () => {
         }
         return new Response(JSON.stringify({ versions: [] }), { status: 200 });
       }
-      if (url === "/api/video/render") {
+      if (url === "/api/video/renders" && init?.method === "POST") {
         return new Response(
-          JSON.stringify({ outputPath: "/tmp/output.mp4" }),
-          { status: 200, headers: { "content-type": "application/json" } }
+          JSON.stringify({ job: { id: "video_render_1", status: "queued" }, reused: false }),
+          { status: 202, headers: { "content-type": "application/json" } }
         );
+      }
+      if (url === "/api/video/renders/video_render_1") {
+        return new Response(JSON.stringify({ job: { id: "video_render_1", status: "completed", progress: 1 }, artifact: { id: "artifact_1", downloadUrl: "/api/video/artifacts/artifact_1", sizeBytes: 1048576, durationMs: 10_000, width: 1080, height: 1920, outputPlanRevision: 3 } }), { status: 200 });
       }
       return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
     });
@@ -270,10 +273,11 @@ describe("VideoEditor", () => {
     fireEvent.click(screen.getByRole("button", { name: "导出 MP4" }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/video/render",
+        "/api/video/renders",
         expect.objectContaining({ method: "POST" })
       );
     });
-    expect(await screen.findByText(/已输出/)).toBeInTheDocument();
+    expect(await screen.findByText(/MP4 已生成/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "下载 MP4" })).toHaveAttribute("href", "/api/video/artifacts/artifact_1");
   });
 });

@@ -1,0 +1,80 @@
+import { readJsonRecordFile, removeJsonRecordFile, videoOpsStorePath, writeJsonRecordFile } from "../persistence";
+import type { RenderArtifact, RenderJob } from "./types";
+
+const JOBS_PATH = videoOpsStorePath("render-jobs.json");
+const ARTIFACTS_PATH = videoOpsStorePath("render-artifacts.json");
+const jobs = new Map<string, RenderJob>();
+const artifacts = new Map<string, RenderArtifact>();
+let loaded = false;
+
+function clone<T>(value: T): T { return structuredClone(value); }
+
+function ensureLoaded() {
+  if (loaded) return;
+  loaded = true;
+  for (const item of Object.values(readJsonRecordFile<RenderJob>(JOBS_PATH))) jobs.set(item.id, clone(item));
+  for (const item of Object.values(readJsonRecordFile<RenderArtifact>(ARTIFACTS_PATH))) artifacts.set(item.id, clone(item));
+}
+
+function persist() {
+  writeJsonRecordFile(JOBS_PATH, Object.fromEntries(jobs));
+  writeJsonRecordFile(ARTIFACTS_PATH, Object.fromEntries(artifacts));
+}
+
+export function createRenderJob(input: Omit<RenderJob, "id" | "createdAt" | "updatedAt">) {
+  ensureLoaded();
+  const timestamp = new Date().toISOString();
+  const job: RenderJob = { id: `video_render_${Math.random().toString(36).slice(2, 10)}`, ...input, createdAt: timestamp, updatedAt: timestamp };
+  jobs.set(job.id, job);
+  persist();
+  return clone(job);
+}
+
+export function updateRenderJob(id: string, update: Partial<Omit<RenderJob, "id" | "createdAt">>) {
+  ensureLoaded();
+  const current = jobs.get(id);
+  if (!current) return null;
+  const next = { ...current, ...clone(update), id, createdAt: current.createdAt, updatedAt: new Date().toISOString() };
+  jobs.set(id, next);
+  persist();
+  return clone(next);
+}
+
+export function getRenderJob(id: string) {
+  ensureLoaded();
+  const job = jobs.get(id);
+  return job ? clone(job) : null;
+}
+
+export function listRenderJobs(filter: { jobId?: string; outputPlanId?: string } = {}) {
+  ensureLoaded();
+  return [...jobs.values()]
+    .filter((job) => !filter.jobId || job.jobId === filter.jobId)
+    .filter((job) => !filter.outputPlanId || job.outputPlanId === filter.outputPlanId)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(clone);
+}
+
+export function findRenderJobByFingerprint(fingerprint: string) {
+  ensureLoaded();
+  const job = [...jobs.values()].find((item) => item.fingerprint === fingerprint && item.status !== "failed" && item.status !== "cancelled");
+  return job ? clone(job) : null;
+}
+
+export function createRenderArtifact(input: Omit<RenderArtifact, "id" | "createdAt">) {
+  ensureLoaded();
+  const artifact: RenderArtifact = { id: `video_artifact_${Math.random().toString(36).slice(2, 10)}`, ...input, createdAt: new Date().toISOString() };
+  artifacts.set(artifact.id, artifact);
+  persist();
+  return clone(artifact);
+}
+
+export function getRenderArtifact(id: string) {
+  ensureLoaded();
+  const artifact = artifacts.get(id);
+  return artifact ? clone(artifact) : null;
+}
+
+export function __resetRenderStoreForTests() {
+  jobs.clear(); artifacts.clear(); loaded = true;
+  removeJsonRecordFile(JOBS_PATH); removeJsonRecordFile(ARTIFACTS_PATH);
+}

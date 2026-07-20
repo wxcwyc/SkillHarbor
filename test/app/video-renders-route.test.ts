@@ -1,0 +1,39 @@
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+
+import { __resetRenderStoreForTests, createRenderArtifact, createRenderJob } from "../../src/video/render/store";
+
+const fixtureDir = join("/tmp", "skillharbor-render-route-test");
+
+beforeEach(() => __resetRenderStoreForTests());
+afterEach(() => rm(fixtureDir, { recursive: true, force: true }));
+
+describe("video renders API", () => {
+  test("returns render status without exposing the server path", async () => {
+    const job = createRenderJob({ outputPlanId: "output_api", outputPlanRevision: 3, jobId: "job_api", fingerprint: "fingerprint", aspectRatio: "9:16", subtitleMode: "burn_in", status: "completed", stage: "completed", progress: 1, retryable: false });
+    const artifact = createRenderArtifact({ renderId: job.id, outputPlanId: "output_api", outputPlanRevision: 3, storagePath: "/secret/output.mp4", mimeType: "video/mp4", sizeBytes: 42, durationMs: 3_000, width: 1080, height: 1920 });
+    const { updateRenderJob } = await import("../../src/video/render/store");
+    updateRenderJob(job.id, { artifactId: artifact.id });
+    const route = await import("../../app/api/video/renders/[renderId]/route");
+    const response = await route.GET(new Request("http://localhost"), { params: Promise.resolve({ renderId: job.id }) });
+    const body = await response.json();
+    expect(body).toMatchObject({ job: { id: job.id, status: "completed" }, artifact: { id: artifact.id, downloadUrl: `/api/video/artifacts/${artifact.id}` } });
+    expect(JSON.stringify(body)).not.toContain("/secret/output.mp4");
+  });
+
+  test("serves artifact byte ranges", async () => {
+    await mkdir(fixtureDir, { recursive: true });
+    const path = join(fixtureDir, "output.mp4");
+    await writeFile(path, Buffer.from("0123456789"));
+    const job = createRenderJob({ outputPlanId: "output_api", outputPlanRevision: 1, jobId: "job_api", fingerprint: "range", aspectRatio: "16:9", subtitleMode: "sidecar", status: "completed", stage: "completed", progress: 1, retryable: false });
+    const artifact = createRenderArtifact({ renderId: job.id, outputPlanId: "output_api", outputPlanRevision: 1, storagePath: path, mimeType: "video/mp4", sizeBytes: 10, durationMs: 1_000, width: 1920, height: 1080 });
+    const { updateRenderJob } = await import("../../src/video/render/store");
+    updateRenderJob(job.id, { artifactId: artifact.id });
+    const route = await import("../../app/api/video/artifacts/[artifactId]/route");
+    const response = await route.GET(new Request("http://localhost", { headers: { range: "bytes=2-5" } }), { params: Promise.resolve({ artifactId: artifact.id }) });
+    expect(response.status).toBe(206);
+    expect(response.headers.get("content-range")).toBe("bytes 2-5/10");
+    expect(Buffer.from(await response.arrayBuffer()).toString()).toBe("2345");
+  });
+});
