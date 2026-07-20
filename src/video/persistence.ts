@@ -39,9 +39,11 @@ export function writeJsonRecordFile<T>(path: string, data: Record<string, T>) {
     writeFileSync(temporaryPath, JSON.stringify(data, null, 2), "utf8");
     renameSync(temporaryPath, path);
   } finally {
-    if (lock !== null) closeSync(lock);
+    if (lock !== null) {
+      closeSync(lock);
+      try { unlinkSync(lockPath); } catch { /* The lock may have been cleared after a stale recovery. */ }
+    }
     try { unlinkSync(temporaryPath); } catch { /* A successful rename removes the temporary path. */ }
-    try { unlinkSync(lockPath); } catch { /* A failed lock acquisition owns no lock file. */ }
   }
 }
 

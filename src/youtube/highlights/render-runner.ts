@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { promisify } from "node:util";
 import type { FfmpegRenderPlan } from "./render-ffmpeg";
 
-type ExecFile = (file: string, args: string[]) => Promise<{ stdout: string; stderr: string }>;
+type ExecFile = (file: string, args: string[], options?: { signal?: AbortSignal }) => Promise<{ stdout: string; stderr: string }>;
 
 type ExecuteFfmpegRenderPlanDeps = {
   execFile?: ExecFile;
@@ -27,7 +27,8 @@ function concatListContent(clipPaths: string[]) {
 
 export async function executeFfmpegRenderPlan(
   plan: FfmpegRenderPlan,
-  deps: ExecuteFfmpegRenderPlanDeps = {}
+  deps: ExecuteFfmpegRenderPlanDeps = {},
+  signal?: AbortSignal
 ): Promise<ExecuteFfmpegRenderPlanResult> {
   if (!plan.available) {
     return { status: "unavailable", reason: plan.reason };
@@ -47,7 +48,8 @@ export async function executeFfmpegRenderPlan(
 
   try {
     for (const command of plan.commands) {
-      await execFile(command.file, command.args);
+      if (signal) await execFile(command.file, command.args, { signal });
+      else await execFile(command.file, command.args);
     }
   } catch (error) {
     await Promise.allSettled([

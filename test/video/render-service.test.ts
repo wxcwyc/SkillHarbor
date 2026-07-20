@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-import { createOutputPlansForCampaign, __resetOutputPlanStoreForTests } from "../../src/video/output-plan/store";
-import { __clearRenderStoreMemoryForTests, __resetRenderStoreForTests, createRenderJob, getRenderArtifact, getRenderJob } from "../../src/video/render/store";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { createOutputPlansForCampaign, __resetOutputPlanStoreForTests, updateOutputPlan } from "../../src/video/output-plan/store";
+import { __clearRenderStoreMemoryForTests, __resetRenderStoreForTests, createRenderArtifact, createRenderJob, getRenderArtifact, getRenderJob, updateRenderJob } from "../../src/video/render/store";
 import { cancelRenderJob, requestOutputPlanRender, retryRenderJob } from "../../src/video/render/service";
 import type { CampaignPlan } from "../../src/video/campaign/types";
 
@@ -81,5 +84,133 @@ describe("render service", () => {
     expect(cancelRenderJob(retried.id)).toMatchObject({ status: "cancelled", stage: "cancelled" });
     await tasks[0]!();
     expect(getRenderJob(retried.id)?.status).toBe("cancelled");
+  });
+
+  test("rejects unsafe remote BGM sources before invoking ffmpeg", async () => {
+    const plan = arrangeOutputPlan();
+    const updated = updateOutputPlan(plan.id, plan.revision, {
+      timeline: { ...plan.timeline, audio: { ...plan.timeline.audio, bgm: { url: "http://169.254.169.254/latest/meta-data", volume: 0.2, startMs: 0, endMs: 5_000, fadeInMs: 0, fadeOutMs: 0 } } },
+    })!;
+    const tasks: Array<() => Promise<void>> = [];
+    const executeRender = vi.fn();
+    const result = requestOutputPlanRender({ outputPlanId: updated.id, expectedRevision: updated.revision, aspectRatio: "16:9", subtitleMode: "burn_in" }, {
+      schedule: (task) => tasks.push(task), resolveSourcePath: () => "/data/input.mp4", executeRender,
+    });
+
+    await tasks[0]!();
+
+    expect(executeRender).not.toHaveBeenCalled();
+    expect(getRenderJob(result.job.id)).toMatchObject({ status: "failed", retryable: true });
+    expect(getRenderJob(result.job.id)?.error).toMatch(/unsafe BGM source/i);
+  });
+
+  test("aborts an active ffmpeg execution when cancelled", async () => {
+    const plan = arrangeOutputPlan();
+    const tasks: Array<() => Promise<void>> = [];
+    let abortObserved = false;
+    const executeRender = vi.fn(async (input: { signal: AbortSignal }) => new Promise<{ outputPath: string }>((_resolve, reject) => {
+      input.signal.addEventListener("abort", () => {
+        abortObserved = true;
+        reject(new DOMException("Render cancelled", "AbortError"));
+      }, { once: true });
+    }));
+    const result = requestOutputPlanRender({ outputPlanId: plan.id, expectedRevision: plan.revision, aspectRatio: "16:9", subtitleMode: "burn_in" }, {
+      schedule: (task) => tasks.push(task), resolveSourcePath: () => "/data/input.mp4", executeRender,
+    });
+
+    const running = tasks[0]!();
+    await vi.waitFor(() => expect(getRenderJob(result.job.id)?.status).toBe("running"));
+    cancelRenderJob(result.job.id);
+    await running;
+
+    expect(abortObserved).toBe(true);
+    expect(getRenderJob(result.job.id)).toMatchObject({ status: "cancelled", stage: "cancelled" });
+  });
+
+  test("does not complete a render cancelled during artifact inspection", async () => {
+    const plan = arrangeOutputPlan();
+    const tasks: Array<() => Promise<void>> = [];
+    let finishInspection!: (info: { sizeBytes: number; durationMs: number; width: number; height: number }) => void;
+    let inspectionStarted!: () => void;
+    const started = new Promise<void>((resolve) => { inspectionStarted = resolve; });
+    const result = requestOutputPlanRender({ outputPlanId: plan.id, expectedRevision: plan.revision, aspectRatio: "16:9", subtitleMode: "burn_in" }, {
+      schedule: (task) => tasks.push(task),
+      resolveSourcePath: () => "/data/input.mp4",
+      executeRender: async () => ({ outputPath: "/data/output.mp4" }),
+      inspectArtifact: () => {
+        inspectionStarted();
+        return new Promise((resolve) => { finishInspection = resolve; });
+      },
+    });
+
+    const running = tasks[0]!();
+    await started;
+    cancelRenderJob(result.job.id);
+    finishInspection({ sizeBytes: 10, durationMs: 1_000, width: 1920, height: 1080 });
+    await running;
+
+    expect(getRenderJob(result.job.id)).toMatchObject({ status: "cancelled" });
+    expect(getRenderJob(result.job.id)?.artifactId).toBeUndefined();
+  });
+
+  test("does not reuse a completed render whose artifact file is missing", () => {
+    const plan = arrangeOutputPlan();
+    const fingerprint = [plan.id, plan.revision, "16:9", "burn_in"].join(":");
+    const completed = createRenderJob({ outputPlanId: plan.id, outputPlanRevision: plan.revision, jobId: plan.jobId, fingerprint, aspectRatio: "16:9", subtitleMode: "burn_in", status: "completed", stage: "completed", progress: 1, retryable: false });
+    const artifact = createRenderArtifact({ kind: "video", renderId: completed.id, outputPlanId: plan.id, outputPlanRevision: plan.revision, storagePath: "/missing/render.mp4", mimeType: "video/mp4", sizeBytes: 42, durationMs: 5_000, width: 1920, height: 1080 });
+    updateRenderJob(completed.id, { artifactId: artifact.id, artifactIds: [artifact.id] });
+
+    const replacement = requestOutputPlanRender({ outputPlanId: plan.id, expectedRevision: plan.revision, aspectRatio: "16:9", subtitleMode: "burn_in" }, { schedule: () => undefined });
+
+    expect(replacement.reused).toBe(false);
+    expect(replacement.job.id).not.toBe(completed.id);
+    expect(getRenderJob(completed.id)).toMatchObject({ status: "failed", error: "media_missing", retryable: true });
+  });
+
+  test("does not reuse a sidecar render when its subtitle artifact is missing", async () => {
+    const plan = arrangeOutputPlan();
+    const fingerprint = [plan.id, plan.revision, "16:9", "sidecar"].join(":");
+    const completed = createRenderJob({ outputPlanId: plan.id, outputPlanRevision: plan.revision, jobId: plan.jobId, fingerprint, aspectRatio: "16:9", subtitleMode: "sidecar", status: "completed", stage: "completed", progress: 1, retryable: false });
+    const workDir = join(process.cwd(), ".data", "videoops", "test-artifacts", completed.id);
+    const videoPath = join(workDir, "output.mp4");
+    await mkdir(workDir, { recursive: true });
+    await writeFile(videoPath, "video", "utf8");
+    const video = createRenderArtifact({ kind: "video", renderId: completed.id, outputPlanId: plan.id, outputPlanRevision: plan.revision, storagePath: videoPath, mimeType: "video/mp4", sizeBytes: 5, durationMs: 5_000, width: 1920, height: 1080 });
+    const subtitle = createRenderArtifact({ kind: "subtitle", renderId: completed.id, outputPlanId: plan.id, outputPlanRevision: plan.revision, storagePath: join(workDir, "missing.srt"), mimeType: "application/x-subrip", sizeBytes: 10, durationMs: 5_000, width: 0, height: 0 });
+    updateRenderJob(completed.id, { artifactId: video.id, artifactIds: [video.id, subtitle.id] });
+
+    const replacement = requestOutputPlanRender({ outputPlanId: plan.id, expectedRevision: plan.revision, aspectRatio: "16:9", subtitleMode: "sidecar" }, { schedule: () => undefined });
+
+    expect(replacement.reused).toBe(false);
+    expect(getRenderJob(completed.id)).toMatchObject({ status: "failed", error: "media_missing", retryable: true });
+    await rm(workDir, { recursive: true, force: true });
+  });
+
+  test("persists a downloadable subtitle artifact in sidecar mode", async () => {
+    const plan = arrangeOutputPlan();
+    const updated = updateOutputPlan(plan.id, plan.revision, {
+      timeline: { ...plan.timeline, subtitles: [{ id: "subtitle_1", startMs: 0, endMs: 1_000, text: "关键时刻", stylePreset: "clean" }] },
+    })!;
+    const tasks: Array<() => Promise<void>> = [];
+    const result = requestOutputPlanRender({ outputPlanId: updated.id, expectedRevision: updated.revision, aspectRatio: "9:16", subtitleMode: "sidecar" }, {
+      schedule: (task) => tasks.push(task),
+      resolveSourcePath: () => "/data/input.mp4",
+      executeRender: async (input) => {
+        await mkdir(input.workDir, { recursive: true });
+        await writeFile(join(input.workDir, "subtitles.srt"), "1\n00:00:00,000 --> 00:00:01,000\n关键时刻\n", "utf8");
+        return { outputPath: input.outputPath };
+      },
+      inspectArtifact: async () => ({ sizeBytes: 1234, durationMs: 5_000, width: 1080, height: 1920 }),
+    });
+
+    await tasks[0]!();
+
+    const completed = getRenderJob(result.job.id)!;
+    expect(completed.artifactIds).toHaveLength(2);
+    const artifacts = completed.artifactIds!.map((id) => getRenderArtifact(id));
+    expect(artifacts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "video", mimeType: "video/mp4" }),
+      expect.objectContaining({ kind: "subtitle", mimeType: "application/x-subrip" }),
+    ]));
   });
 });

@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+
 import { readJsonRecordFile, removeJsonRecordFile, videoOpsStorePath, writeJsonRecordFile } from "../persistence";
 import type { RenderArtifact, RenderJob } from "./types";
 
@@ -14,13 +16,16 @@ function ensureLoaded() {
   loaded = true;
   let recovered = false;
   for (const item of Object.values(readJsonRecordFile<RenderJob>(JOBS_PATH))) {
+    const normalized = { ...item, artifactIds: item.artifactIds ?? (item.artifactId ? [item.artifactId] : undefined) };
     const job = item.status === "queued" || item.status === "running"
-      ? { ...item, status: "failed" as const, stage: "failed" as const, retryable: true, error: "process_interrupted", updatedAt: new Date().toISOString() }
-      : item;
+      ? { ...normalized, status: "failed" as const, stage: "failed" as const, retryable: true, error: "process_interrupted", updatedAt: new Date().toISOString() }
+      : normalized;
     if (job !== item) recovered = true;
     jobs.set(job.id, clone(job));
   }
-  for (const item of Object.values(readJsonRecordFile<RenderArtifact>(ARTIFACTS_PATH))) artifacts.set(item.id, clone(item));
+  for (const item of Object.values(readJsonRecordFile<RenderArtifact>(ARTIFACTS_PATH))) {
+    artifacts.set(item.id, clone({ ...item, kind: item.kind ?? "video" }));
+  }
   if (recovered) persist();
 }
 
@@ -65,6 +70,18 @@ export function listRenderJobs(filter: { jobId?: string; outputPlanId?: string }
 export function findRenderJobByFingerprint(fingerprint: string) {
   ensureLoaded();
   const job = [...jobs.values()].find((item) => item.fingerprint === fingerprint && item.status !== "failed" && item.status !== "cancelled");
+  if (job?.status === "completed") {
+    const artifactIds = job.artifactIds ?? (job.artifactId ? [job.artifactId] : []);
+    const hasMissingArtifact = !artifactIds.length || artifactIds.some((id) => {
+      const artifact = artifacts.get(id);
+      return !artifact || !existsSync(artifact.storagePath);
+    });
+    if (hasMissingArtifact) {
+      jobs.set(job.id, { ...job, status: "failed", stage: "failed", retryable: true, error: "media_missing", updatedAt: new Date().toISOString() });
+      persist();
+      return null;
+    }
+  }
   return job ? clone(job) : null;
 }
 

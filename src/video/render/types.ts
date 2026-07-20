@@ -14,6 +14,7 @@ export type RenderJob = {
   progress: number;
   retryable: boolean;
   artifactId?: string;
+  artifactIds?: string[];
   error?: string;
   retryOf?: string;
   createdAt: string;
@@ -22,11 +23,12 @@ export type RenderJob = {
 
 export type RenderArtifact = {
   id: string;
+  kind: "video" | "subtitle";
   renderId: string;
   outputPlanId: string;
   outputPlanRevision: number;
   storagePath: string;
-  mimeType: "video/mp4";
+  mimeType: "video/mp4" | "application/x-subrip";
   sizeBytes: number;
   durationMs: number;
   width: number;

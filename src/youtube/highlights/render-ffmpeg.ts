@@ -113,11 +113,11 @@ export function buildOutputPlanFfmpegRenderPlan(input: BuildOutputPlanRenderInpu
     if (bgm) args.push("-stream_loop", "-1", "-i", bgm.url);
     const subtitleFilter = hasSubtitles && input.subtitleMode === "burn_in" ? `subtitles='${ffmpegFilterPath(subtitlePath)}'` : null;
     if (bgm) {
-      const durationSec = clips.reduce((sum, clip) => sum + clip.endMs - clip.startMs, 0) / 1000;
-      const fadeOutStart = Math.max(0, durationSec - bgm.fadeOutMs / 1000);
+      const bgmDurationSec = Math.max(0, bgm.endMs - bgm.startMs) / 1000;
+      const fadeOutStart = Math.max(0, bgmDurationSec - bgm.fadeOutMs / 1000);
       const filters = [
         `[0:a]anull[a0]`,
-        `[1:a]volume=${bgm.volume},afade=t=in:st=0:d=${bgm.fadeInMs / 1000},afade=t=out:st=${fadeOutStart}:d=${bgm.fadeOutMs / 1000}[a1]`,
+        `[1:a]atrim=start=0:end=${bgmDurationSec},asetpts=PTS-STARTPTS,volume=${bgm.volume},afade=t=in:st=0:d=${bgm.fadeInMs / 1000},afade=t=out:st=${fadeOutStart}:d=${bgm.fadeOutMs / 1000},adelay=${bgm.startMs}|${bgm.startMs}[a1]`,
         `[a0][a1]amix=inputs=2:duration=first:dropout_transition=2[aout]`,
       ];
       if (subtitleFilter) filters.unshift(`[0:v]${subtitleFilter}[vout]`);

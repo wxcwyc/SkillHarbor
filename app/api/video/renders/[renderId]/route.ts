@@ -10,9 +10,9 @@ export async function GET(_request: Request, context: Context) {
   const { renderId } = await context.params;
   const job = getRenderJob(renderId);
   if (!job) return NextResponse.json({ error: "Render job not found" }, { status: 404 });
-  const storedArtifact = job.artifactId ? getRenderArtifact(job.artifactId) : null;
-  const artifact = storedArtifact ? {
+  const publicArtifact = (storedArtifact: NonNullable<ReturnType<typeof getRenderArtifact>>) => ({
     id: storedArtifact.id,
+    kind: storedArtifact.kind,
     renderId: storedArtifact.renderId,
     outputPlanId: storedArtifact.outputPlanId,
     outputPlanRevision: storedArtifact.outputPlanRevision,
@@ -23,8 +23,13 @@ export async function GET(_request: Request, context: Context) {
     height: storedArtifact.height,
     createdAt: storedArtifact.createdAt,
     downloadUrl: `/api/video/artifacts/${encodeURIComponent(storedArtifact.id)}`,
-  } : null;
-  return NextResponse.json({ job, artifact });
+  });
+  const artifacts = (job.artifactIds ?? (job.artifactId ? [job.artifactId] : []))
+    .map(getRenderArtifact)
+    .filter((item): item is NonNullable<typeof item> => Boolean(item))
+    .map(publicArtifact);
+  const artifact = artifacts.find((item) => item.id === job.artifactId) ?? null;
+  return NextResponse.json({ job, artifact, artifacts });
 }
 
 export async function PATCH(request: Request, context: Context) {

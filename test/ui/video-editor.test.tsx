@@ -204,7 +204,9 @@ describe("VideoEditor", () => {
         );
       }
       if (url === "/api/video/renders/video_render_1") {
-        return new Response(JSON.stringify({ job: { id: "video_render_1", status: "completed", progress: 1 }, artifact: { id: "artifact_1", downloadUrl: "/api/video/artifacts/artifact_1", sizeBytes: 1048576, durationMs: 10_000, width: 1080, height: 1920, outputPlanRevision: 3 } }), { status: 200 });
+        const artifact = { id: "artifact_1", kind: "video", downloadUrl: "/api/video/artifacts/artifact_1", sizeBytes: 1048576, durationMs: 10_000, width: 1080, height: 1920, outputPlanRevision: 3 };
+        const subtitle = { id: "artifact_srt", kind: "subtitle", downloadUrl: "/api/video/artifacts/artifact_srt", sizeBytes: 128, durationMs: 10_000, width: 0, height: 0, outputPlanRevision: 3 };
+        return new Response(JSON.stringify({ job: { id: "video_render_1", status: "completed", progress: 1 }, artifact, artifacts: [artifact, subtitle] }), { status: 200 });
       }
       return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
     });
@@ -279,5 +281,6 @@ describe("VideoEditor", () => {
     });
     expect(await screen.findByText(/MP4 已生成/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "下载 MP4" })).toHaveAttribute("href", "/api/video/artifacts/artifact_1");
+    expect(screen.getByRole("link", { name: "下载字幕" })).toHaveAttribute("href", "/api/video/artifacts/artifact_srt");
   });
 });

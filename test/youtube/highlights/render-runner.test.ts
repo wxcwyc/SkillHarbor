@@ -64,4 +64,20 @@ describe("executeFfmpegRenderPlan", () => {
     expect(rm).toHaveBeenCalledWith("/tmp/render/out.mp4", { force: true });
     expect(rm).toHaveBeenCalledWith("/tmp/render/clip-0001.mp4", { force: true });
   });
+
+  test("passes an abort signal to ffmpeg execution", async () => {
+    const signal = new AbortController().signal;
+    const execFile = vi.fn().mockResolvedValue({ stdout: "", stderr: "" });
+    const plan: FfmpegRenderPlan = {
+      available: true,
+      concatListPath: "/tmp/render/concat.txt",
+      clipPaths: ["/tmp/render/clip-0001.mp4"],
+      outputPath: "/tmp/render/out.mp4",
+      commands: [{ file: "ffmpeg", args: ["-i", "a.mp4"] }],
+    };
+
+    await executeFfmpegRenderPlan(plan, { execFile }, signal);
+
+    expect(execFile).toHaveBeenCalledWith("ffmpeg", ["-i", "a.mp4"], { signal });
+  });
 });

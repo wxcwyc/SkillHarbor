@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { NextResponse } from "next/server";
 
-import { getRenderArtifact, getRenderJob } from "../../../../../src/video/render/store";
+import { getRenderArtifact, getRenderJob, updateRenderJob } from "../../../../../src/video/render/store";
 
 export const runtime = "nodejs";
 type Context = { params: Promise<{ artifactId: string }> };
@@ -21,7 +21,8 @@ export async function GET(request: Request, context: Context) {
   const { artifactId } = await context.params;
   const artifact = getRenderArtifact(artifactId);
   const job = artifact ? getRenderJob(artifact.renderId) : null;
-  if (!artifact || !job || job.status !== "completed" || job.artifactId !== artifact.id) {
+  const artifactIds = job?.artifactIds ?? (job?.artifactId ? [job.artifactId] : []);
+  if (!artifact || !job || job.status !== "completed" || !artifactIds.includes(artifact.id)) {
     return NextResponse.json({ error: "Artifact not found" }, { status: 404 });
   }
   try {
@@ -30,11 +31,13 @@ export async function GET(request: Request, context: Context) {
     if (range && range.start >= file.size) return new Response(null, { status: 416, headers: { "content-range": `bytes */${file.size}` } });
     const start = range?.start ?? 0;
     const end = range?.end ?? file.size - 1;
-    const headers = new Headers({ "content-type": artifact.mimeType, "accept-ranges": "bytes", "content-length": String(end - start + 1), "content-disposition": `attachment; filename="${artifact.outputPlanId}.mp4"` });
+    const extension = artifact.kind === "subtitle" ? "srt" : "mp4";
+    const headers = new Headers({ "content-type": artifact.mimeType, "accept-ranges": "bytes", "content-length": String(end - start + 1), "content-disposition": `attachment; filename="${artifact.outputPlanId}.${extension}"` });
     if (range) headers.set("content-range", `bytes ${start}-${end}/${file.size}`);
     const stream = createReadStream(artifact.storagePath, { start, end });
     return new Response(Readable.toWeb(stream) as ReadableStream, { status: range ? 206 : 200, headers });
   } catch {
+    updateRenderJob(job.id, { status: "failed", stage: "failed", retryable: true, error: "media_missing" });
     return NextResponse.json({ error: "Artifact file is missing" }, { status: 410 });
   }
 }

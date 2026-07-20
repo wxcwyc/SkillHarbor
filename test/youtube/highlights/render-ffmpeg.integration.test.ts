@@ -34,7 +34,7 @@ describe("OutputPlan FFmpeg integration", () => {
       timeline: { schemaVersion: 1, clips: [
         { id: "clip_1", candidateId: "candidate_1", sourceAssetId: "asset_fixture", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_1"], evidenceIds: ["evidence_1"], startMs: 0, endMs: 1_000, role: "hook", title: "一", reason: "", riskFlags: [], enabled: true },
         { id: "clip_2", candidateId: "candidate_2", sourceAssetId: "asset_fixture", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_2"], evidenceIds: ["evidence_2"], startMs: 1_000, endMs: 2_200, role: "proof", title: "二", reason: "", riskFlags: [], enabled: true },
-      ], subtitles: [{ id: "subtitle_1", startMs: 100, endMs: 900, text: "关键时刻", stylePreset: "clean" }], audio: { originalVolume: 0.8, bgm: { url: bgmPath, volume: 0.2, startMs: 0, endMs: 2_200, fadeInMs: 100, fadeOutMs: 200 } } },
+      ], subtitles: [{ id: "subtitle_1", startMs: 100, endMs: 900, text: "关键时刻", stylePreset: "clean" }], audio: { originalVolume: 0.8, bgm: { url: bgmPath, volume: 0.2, startMs: 300, endMs: 1_800, fadeInMs: 100, fadeOutMs: 200 } } },
       createdAt: "2026-07-20T00:00:00.000Z", updatedAt: "2026-07-20T00:00:00.000Z",
     } satisfies OutputPlan;
     const renderDir = join(workDir, "render");

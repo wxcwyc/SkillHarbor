@@ -212,7 +212,8 @@ export function VideoEditor({
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [renderState, setRenderState] = useState<SaveState>("idle");
   const [renderMessage, setRenderMessage] = useState<string | null>(null);
-  const [renderArtifact, setRenderArtifact] = useState<null | { downloadUrl: string; sizeBytes: number; durationMs: number; width: number; height: number; outputPlanRevision: number }>(null);
+  type RenderArtifactValue = { kind: "video" | "subtitle"; downloadUrl: string; sizeBytes: number; durationMs: number; width: number; height: number; outputPlanRevision: number };
+  const [renderArtifacts, setRenderArtifacts] = useState<RenderArtifactValue[]>([]);
   const [aspectRatio, setAspectRatio] = useState<"16:9" | "9:16" | "1:1">("16:9");
   const [subtitleMode, setSubtitleMode] = useState<"burn_in" | "sidecar">("burn_in");
   const [exportTarget, setExportTarget] = useState<"local" | "youtube" | "tiktok">("local");
@@ -912,7 +913,7 @@ export function VideoEditor({
     if (!enabled.length) return;
     setRenderState("saving");
     setRenderMessage(null);
-    setRenderArtifact(null);
+    setRenderArtifacts([]);
     try {
       if (isGenericAsset && activeOutputPlan) {
         const response = await fetch("/api/video/renders", {
@@ -926,11 +927,12 @@ export function VideoEditor({
           const statusResponse = await fetch(`/api/video/renders/${encodeURIComponent(queued.job.id)}`);
           const status = await statusResponse.json() as {
             job?: { status: string; progress: number; error?: string };
-            artifact?: { downloadUrl: string; sizeBytes: number; durationMs: number; width: number; height: number; outputPlanRevision: number } | null;
+            artifact?: RenderArtifactValue | null;
+            artifacts?: RenderArtifactValue[];
           };
           if (!statusResponse.ok || !status.job) throw new Error("渲染状态读取失败");
           if (status.job.status === "completed" && status.artifact) {
-            setRenderArtifact(status.artifact);
+            setRenderArtifacts(status.artifacts?.length ? status.artifacts : [status.artifact]);
             setRenderState("saved");
             setRenderMessage(`MP4 已生成 · ${status.artifact.width}×${status.artifact.height}`);
             return;
@@ -1468,10 +1470,17 @@ export function VideoEditor({
               </>
             ) : null}
             {renderMessage ? <p style={renderState === "error" ? s.errorText : s.hintText}>{renderMessage}</p> : null}
-            {renderArtifact ? (
+            {renderArtifacts.find((artifact) => artifact.kind === "video") ? (
               <div style={s.outputSummary} aria-label="渲染产物">
-                <span>{(renderArtifact.sizeBytes / 1024 / 1024).toFixed(1)} MB · {(renderArtifact.durationMs / 1000).toFixed(1)} 秒 · r{renderArtifact.outputPlanRevision}</span>
-                <a style={s.secondaryBtn} href={renderArtifact.downloadUrl}>下载 MP4</a>
+                {(() => {
+                  const videoArtifact = renderArtifacts.find((artifact) => artifact.kind === "video")!;
+                  const subtitleArtifact = renderArtifacts.find((artifact) => artifact.kind === "subtitle");
+                  return <>
+                    <span>{(videoArtifact.sizeBytes / 1024 / 1024).toFixed(1)} MB · {(videoArtifact.durationMs / 1000).toFixed(1)} 秒 · r{videoArtifact.outputPlanRevision}</span>
+                    <a style={s.secondaryBtn} href={videoArtifact.downloadUrl}>下载 MP4</a>
+                    {subtitleArtifact ? <a style={s.secondaryBtn} href={subtitleArtifact.downloadUrl}>下载字幕</a> : null}
+                  </>;
+                })()}
               </div>
             ) : null}
             <p style={s.hintText}>本地可解析源可直接渲染 MP4；远程平台链接需要先上传源视频。</p>

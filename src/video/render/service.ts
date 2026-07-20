@@ -1,5 +1,7 @@
 import { execFile as nodeExecFile } from "node:child_process";
 import { stat } from "node:fs/promises";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -13,6 +15,7 @@ import { executeFfmpegRenderPlan } from "../../youtube/highlights/render-runner"
 import { createRenderArtifact, createRenderJob, findRenderJobByFingerprint, getRenderJob, updateRenderJob } from "./store";
 import type { RenderAspectRatio, RenderJob, RenderRequest, SubtitleRenderMode } from "./types";
 import { recordVideoAuditEventSafe } from "../audit/store";
+import { isSafePublicHttpsUrl } from "../research/registry";
 
 export type RenderExecutionInput = {
   renderId: string;
@@ -22,6 +25,7 @@ export type RenderExecutionInput = {
   sourcePathByAssetId: Record<string, string>;
   workDir: string;
   outputPath: string;
+  signal: AbortSignal;
 };
 
 type ArtifactInfo = { sizeBytes: number; durationMs: number; width: number; height: number };
@@ -33,11 +37,24 @@ type RenderServiceDeps = {
 };
 
 const execFile = promisify(nodeExecFile);
+const activeRenders = new Map<string, AbortController>();
 
-function targetSize(aspectRatio: RenderAspectRatio) {
-  if (aspectRatio === "9:16") return { width: 1080, height: 1920 };
-  if (aspectRatio === "1:1") return { width: 1080, height: 1080 };
-  return { width: 1920, height: 1080 };
+function isPrivateAddress(address: string) {
+  if (isIP(address) === 4) {
+    const [a, b] = address.split(".").map(Number);
+    return a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 168) || a === 0;
+  }
+  const normalized = address.toLowerCase();
+  return normalized === "::1" || normalized === "::" || normalized.startsWith("fc") || normalized.startsWith("fd") || /^fe[89ab]/.test(normalized);
+}
+
+async function assertSafeBgmSource(value: string) {
+  if (!isSafePublicHttpsUrl(value)) throw new Error("Unsafe BGM source: only public HTTPS URLs are allowed");
+  const url = new URL(value);
+  const addresses = await lookup(url.hostname, { all: true });
+  if (!addresses.length || addresses.some(({ address }) => isPrivateAddress(address))) {
+    throw new Error("Unsafe BGM source: hostname resolves to a private address");
+  }
 }
 
 async function defaultInspectArtifact(path: string): Promise<ArtifactInfo> {
@@ -53,7 +70,7 @@ async function defaultInspectArtifact(path: string): Promise<ArtifactInfo> {
 async function defaultExecuteRender(input: RenderExecutionInput) {
   const plan = buildOutputPlanFfmpegRenderPlan(input);
   if (!plan.available) throw new Error(plan.reason);
-  const result = await executeFfmpegRenderPlan(plan);
+  const result = await executeFfmpegRenderPlan(plan, {}, input.signal);
   if (result.status !== "rendered") throw new Error(result.reason);
   return { outputPath: result.outputPath };
 }
@@ -70,6 +87,12 @@ async function executeJob(renderId: string, deps: RenderServiceDeps) {
     updateRenderJob(renderId, { status: "failed", stage: "failed", retryable: true, error: "Output plan revision is no longer available" });
     return;
   }
+  const controller = new AbortController();
+  activeRenders.set(renderId, controller);
+  if (getRenderJob(renderId)?.status === "cancelled") {
+    activeRenders.delete(renderId);
+    return;
+  }
   try {
     updateRenderJob(renderId, { status: "running", stage: "preparing", progress: 0.1, retryable: false });
     const resolveSourcePath = deps.resolveSourcePath ?? ((assetId: string) => getVideoAsset(assetId)?.storagePath);
@@ -81,22 +104,36 @@ async function executeJob(renderId: string, deps: RenderServiceDeps) {
     }
     const workDir = videoOpsStorePath(join("media", "renders", renderId));
     const outputPath = join(workDir, "output.mp4");
+    if (outputPlan.timeline.audio.bgm) await assertSafeBgmSource(outputPlan.timeline.audio.bgm.url);
     updateRenderJob(renderId, { stage: "ffmpeg", progress: 0.25 });
-    const rendered = await (deps.executeRender ?? defaultExecuteRender)({ renderId, outputPlan, aspectRatio: job.aspectRatio, subtitleMode: job.subtitleMode, sourcePathByAssetId, workDir, outputPath });
+    const rendered = await (deps.executeRender ?? defaultExecuteRender)({ renderId, outputPlan, aspectRatio: job.aspectRatio, subtitleMode: job.subtitleMode, sourcePathByAssetId, workDir, outputPath, signal: controller.signal });
     if (getRenderJob(renderId)?.status === "cancelled") return;
     updateRenderJob(renderId, { stage: "inspect", progress: 0.9 });
     const info = await (deps.inspectArtifact ?? defaultInspectArtifact)(rendered.outputPath);
-    const artifact = createRenderArtifact({ renderId, outputPlanId: outputPlan.id, outputPlanRevision: outputPlan.revision, storagePath: rendered.outputPath, mimeType: "video/mp4", ...info });
-    updateRenderJob(renderId, { status: "completed", stage: "completed", progress: 1, artifactId: artifact.id, retryable: false, error: undefined });
+    const subtitlePath = join(workDir, "subtitles.srt");
+    const subtitleInfo = job.subtitleMode === "sidecar" && outputPlan.timeline.subtitles.length
+      ? await stat(subtitlePath)
+      : null;
+    if (getRenderJob(renderId)?.status === "cancelled") return;
+    const artifact = createRenderArtifact({ kind: "video", renderId, outputPlanId: outputPlan.id, outputPlanRevision: outputPlan.revision, storagePath: rendered.outputPath, mimeType: "video/mp4", ...info });
+    const artifactIds = [artifact.id];
+    if (subtitleInfo) {
+      const subtitle = createRenderArtifact({ kind: "subtitle", renderId, outputPlanId: outputPlan.id, outputPlanRevision: outputPlan.revision, storagePath: subtitlePath, mimeType: "application/x-subrip", sizeBytes: subtitleInfo.size, durationMs: info.durationMs, width: 0, height: 0 });
+      artifactIds.push(subtitle.id);
+    }
+    updateRenderJob(renderId, { status: "completed", stage: "completed", progress: 1, artifactId: artifact.id, artifactIds, retryable: false, error: undefined });
     recordVideoAuditEventSafe({ action: "render.completed", status: "succeeded", jobId: outputPlan.jobId, outputPlanId: outputPlan.id, renderId, metadata: { revision: outputPlan.revision, aspectRatio: job.aspectRatio, artifactId: artifact.id, sizeBytes: artifact.sizeBytes } });
     const parent = getVideoOpsJob(outputPlan.jobId);
     if (parent) updateVideoOpsJob(parent.id, { status: "rendered", renderResultIds: [...parent.renderResultIds, artifact.id], lastError: undefined });
   } catch (error) {
     const current = getRenderJob(renderId);
+    if (current?.status === "cancelled") return;
     updateRenderJob(renderId, { status: "failed", stage: current?.stage === "inspect" ? "inspect" : "ffmpeg", retryable: true, error: error instanceof Error ? error.message : "Video render failed" });
     recordVideoAuditEventSafe({ action: "render.failed", status: "failed", jobId: job.jobId, outputPlanId: job.outputPlanId, renderId, metadata: { stage: current?.stage, error: error instanceof Error ? error.message : "Video render failed" } });
     const parent = getVideoOpsJob(job.jobId);
     if (parent) updateVideoOpsJob(parent.id, { status: "failed", lastError: error instanceof Error ? error.message : "Video render failed" });
+  } finally {
+    activeRenders.delete(renderId);
   }
 }
 
@@ -123,6 +160,7 @@ export function cancelRenderJob(id: string) {
   if (!job) return null;
   if (job.status !== "queued" && job.status !== "running") throw new Error("Only queued or running renders can be cancelled");
   const cancelled = updateRenderJob(id, { status: "cancelled", stage: "cancelled", retryable: true, error: "cancelled_by_user" });
+  activeRenders.get(id)?.abort();
   recordVideoAuditEventSafe({ action: "render.cancelled", status: "user_action", jobId: job.jobId, outputPlanId: job.outputPlanId, renderId: id });
   return cancelled;
 }

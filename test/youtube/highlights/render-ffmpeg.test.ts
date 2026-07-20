@@ -61,7 +61,7 @@ describe("buildFfmpegRenderPlan", () => {
       timeline: { schemaVersion: 1, clips: [
         { id: "clip_a", candidateId: "candidate_a", sourceAssetId: "asset_a", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_a"], evidenceIds: ["evidence_a"], startMs: 0, endMs: 4_000, role: "hook", title: "A", reason: "", riskFlags: [], enabled: true },
         { id: "clip_b", candidateId: "candidate_b", sourceAssetId: "asset_b", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_b"], evidenceIds: ["evidence_b"], startMs: 8_000, endMs: 12_000, role: "proof", title: "B", reason: "", riskFlags: [], enabled: true },
-      ], subtitles: [{ id: "subtitle_1", startMs: 500, endMs: 2_000, text: "关键时刻", stylePreset: "emphasis" }], audio: { originalVolume: 0.8, bgm: { url: "/music.mp3", volume: 0.25, startMs: 0, endMs: 8_000, fadeInMs: 500, fadeOutMs: 800 } } },
+      ], subtitles: [{ id: "subtitle_1", startMs: 500, endMs: 2_000, text: "关键时刻", stylePreset: "emphasis" }], audio: { originalVolume: 0.8, bgm: { url: "/music.mp3", volume: 0.25, startMs: 1_000, endMs: 6_000, fadeInMs: 500, fadeOutMs: 800 } } },
       createdAt: "2026-07-16T00:00:00.000Z", updatedAt: "2026-07-16T00:00:00.000Z",
     } satisfies OutputPlan;
     const renderPlan = buildOutputPlanFfmpegRenderPlan({ outputPlan, aspectRatio: "9:16", subtitleMode: "burn_in", sourcePathByAssetId: { asset_a: "/a.mp4", asset_b: "/b.mp4" }, workDir: "/render", outputPath: "/render/output.mp4" });
@@ -70,7 +70,10 @@ describe("buildFfmpegRenderPlan", () => {
     expect(renderPlan.commands[0].args.join(" ")).toContain("scale=1080:1920");
     expect(renderPlan.commands[0].args.join(" ")).toContain("crop=1080:1920");
     expect(renderPlan.commands[1].args).toContain("/b.mp4");
-    expect(renderPlan.commands.at(-1)?.args.join(" ")).toContain("amix=inputs=2");
+    const postProcessArgs = renderPlan.commands.at(-1)?.args.join(" ") ?? "";
+    expect(postProcessArgs).toContain("amix=inputs=2");
+    expect(postProcessArgs).toContain("atrim=start=0:end=5");
+    expect(postProcessArgs).toContain("adelay=1000|1000");
     expect(renderPlan.commands.at(-1)?.args.join(" ")).toContain("subtitles=");
     expect(renderPlan.generatedFiles?.[0]).toMatchObject({ path: "/render/subtitles.srt" });
     expect(renderPlan.generatedFiles?.[0]?.content).toContain("关键时刻");
