@@ -1,53 +1,129 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
-import { describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 
-vi.mock("../../src/ui/clip/video-editor", () => ({
-  VideoEditor: ({ videoId }: { videoId: string }) => <div>videoId:{videoId}</div>
+import {
+  __resetVideoAssetStoreForTests,
+  createVideoAsset,
+  findVideoAssetBySourceAndPlatformVideoId,
+} from "../../src/video/asset-store";
+import {
+  __resetVideoOpsJobStoreForTests,
+  findLatestVideoOpsJobForAsset,
+} from "../../src/video/job-store";
+import { __resetLocalIngestForTests, beginLocalVideoIngest } from "../../src/youtube/local-ingest";
+
+const redirectMock = vi.hoisted(() =>
+  vi.fn((url: string) => {
+    throw new Error(`NEXT_REDIRECT:${url}`);
+  }),
+);
+const notFoundMock = vi.hoisted(() =>
+  vi.fn(() => {
+    throw new Error("NEXT_NOT_FOUND");
+  }),
+);
+const ingestVideoUrlMock = vi.hoisted(() => vi.fn());
+
+vi.mock("next/navigation", () => ({
+  notFound: notFoundMock,
+  redirect: redirectMock,
 }));
 
-vi.mock("../../src/ui/clip/local-video-workspace", () => ({
-  LocalVideoWorkspace: ({ videoId }: { videoId: string }) => <div>local-workspace:{videoId}</div>
+vi.mock("../../src/video/ingest", () => ({
+  ingestVideoUrl: ingestVideoUrlMock,
 }));
 
-vi.mock("../../src/ui/youtube/video-workspace", () => ({
-  VideoWorkspace: ({ model }: { model: { videoId: string } }) => <div>workspace:{model.videoId}</div>
-}));
+beforeEach(() => {
+  __resetVideoAssetStoreForTests();
+  __resetVideoOpsJobStoreForTests();
+  __resetLocalIngestForTests();
+  redirectMock.mockClear();
+  notFoundMock.mockClear();
+  ingestVideoUrlMock.mockReset();
+});
 
-const loadYoutubeVideoPageModelMock = vi.hoisted(() => vi.fn());
-
-vi.mock("../../src/youtube/view-model", () => ({
-  loadYoutubeVideoPageModel: loadYoutubeVideoPageModelMock
-}));
-
-describe("clip editor page", () => {
-  test("decodes encoded local video ids before rendering the local VideoOps workspace", async () => {
+describe("clip compatibility page", () => {
+  test("redirects asset ids to the job workspace and reuses the latest job", async () => {
+    const asset = createVideoAsset({
+      source: "youtube",
+      inputType: "url",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Existing asset",
+      platformVideoId: "mGnYYWM3Mb0",
+      originalUrl: "https://www.youtube.com/watch?v=mGnYYWM3Mb0",
+    });
     const Page = (await import("../../app/clip/[videoId]/page")).default;
 
-    render(
-      await Page({
-        params: Promise.resolve({ videoId: "local%3Aabc123" }),
-        searchParams: Promise.resolve({})
-      })
-    );
+    await expect(
+      Page({
+        params: Promise.resolve({ videoId: asset.id }),
+        searchParams: Promise.resolve({ objective: "growth" }),
+      }),
+    ).rejects.toThrow(/^NEXT_REDIRECT:\/clip\/jobs\/videoops_job_/);
 
-    expect(screen.getByRole("heading", { name: "本地视频运营剪辑" })).toBeInTheDocument();
-    expect(screen.getByText("local-workspace:local:abc123")).toBeInTheDocument();
+    const job = findLatestVideoOpsJobForAsset(asset.id);
+    expect(job?.sourceAssetIds).toEqual([asset.id]);
+    expect(redirectMock).toHaveBeenCalledWith(`/clip/jobs/${job?.id}?objective=growth`);
   });
 
-  test("renders the YouTube analysis workspace for plain YouTube video ids", async () => {
-    loadYoutubeVideoPageModelMock.mockResolvedValueOnce({ videoId: "mGnYYWM3Mb0" });
+  test("creates an asset from a historical local record before redirecting", async () => {
+    const localIngest = await beginLocalVideoIngest({
+      originalFilename: "legacy-upload.mp4",
+      mimeType: "video/mp4",
+      sizeBytes: 128,
+      storagePath: "/tmp/legacy-upload.mp4",
+      durationMs: 20_000,
+    });
     const Page = (await import("../../app/clip/[videoId]/page")).default;
 
-    render(
-      await Page({
-        params: Promise.resolve({ videoId: "mGnYYWM3Mb0" }),
-        searchParams: Promise.resolve({})
-      })
-    );
+    await expect(
+      Page({
+        params: Promise.resolve({ videoId: encodeURIComponent(localIngest.result.videoId) }),
+        searchParams: Promise.resolve({}),
+      }),
+    ).rejects.toThrow(/^NEXT_REDIRECT:\/clip\/jobs\/videoops_job_/);
 
-    expect(loadYoutubeVideoPageModelMock).toHaveBeenCalledWith("mGnYYWM3Mb0");
-    expect(screen.getByRole("heading", { name: "视频运营分析" })).toBeInTheDocument();
-    expect(screen.getByText("workspace:mGnYYWM3Mb0")).toBeInTheDocument();
+    const asset = findVideoAssetBySourceAndPlatformVideoId("local", localIngest.result.videoId);
+    expect(asset).toMatchObject({
+      source: "local",
+      platformVideoId: localIngest.result.videoId,
+      title: "legacy-upload",
+    });
+    expect(asset?.storagePath).toBe("/tmp/legacy-upload.mp4");
+    expect(findLatestVideoOpsJobForAsset(asset!.id)?.sourceAssetIds).toEqual([asset!.id]);
+  });
+
+  test("returns not found when a historical local id has no recoverable record", async () => {
+    const Page = (await import("../../app/clip/[videoId]/page")).default;
+
+    await expect(
+      Page({
+        params: Promise.resolve({ videoId: encodeURIComponent("local:missing") }),
+        searchParams: Promise.resolve({}),
+      }),
+    ).rejects.toThrow("NEXT_NOT_FOUND");
+  });
+
+  test("creates an asset for legacy youtube ids and redirects to the job workspace", async () => {
+    ingestVideoUrlMock.mockResolvedValueOnce({
+      id: "video_asset_created",
+      source: "youtube",
+      platformVideoId: "mGnYYWM3Mb0",
+      ingestStatus: "ready",
+      needsUpload: false,
+    });
+    const Page = (await import("../../app/clip/[videoId]/page")).default;
+
+    await expect(
+      Page({
+        params: Promise.resolve({ videoId: "mGnYYWM3Mb0" }),
+        searchParams: Promise.resolve({ keywords: "headshot" }),
+      }),
+    ).rejects.toThrow(/^NEXT_REDIRECT:\/clip\/jobs\/videoops_job_/);
+
+    expect(ingestVideoUrlMock).toHaveBeenCalledWith("https://www.youtube.com/watch?v=mGnYYWM3Mb0");
+    const job = findLatestVideoOpsJobForAsset("video_asset_created");
+    expect(redirectMock).toHaveBeenCalledWith(`/clip/jobs/${job?.id}?keywords=headshot`);
   });
 });

@@ -1,110 +1,165 @@
-import { describe, expect, test } from "vitest";
-import { buildVideoPortrait } from "../../src/video/portrait/service";
-import type { VideoAnalysisBundle } from "../../src/video/types";
+import { beforeEach, describe, expect, test } from "vitest";
 
-function bundle(
-  signals: VideoAnalysisBundle["signals"],
-  overrides: Partial<Omit<VideoAnalysisBundle, "assetId" | "metadata" | "signals" | "classification" | "riskSignals" | "createdAt">> = {},
-): VideoAnalysisBundle {
-  return {
-    assetId: "asset-1",
-    metadata: { title: "Demo", durationMs: 60_000, source: "local" },
-    signals,
-    classification: { contentType: "game", confidence: 0.82, reasons: ["game signals"] },
-    riskSignals: [],
-    createdAt: "2026-07-20T00:00:00.000Z",
-    ...overrides,
+import { __resetVideoAssetStoreForTests, createVideoAsset } from "../../src/video/asset-store";
+import { __resetVideoAnalysisStoreForTests, saveVideoAnalysisBundle } from "../../src/video/analysis-store";
+import { __resetVideoOpsJobStoreForTests, createVideoOpsJob, getVideoOpsJob } from "../../src/video/job-store";
+import { __resetEntityProfileStoreForTests, __resetVideoAnalysisConfirmationStoreForTests, confirmAnalysisEntity } from "../../src/video/entities/store";
+import { __resetEvidenceStoreForTests, createEvidenceRecord } from "../../src/video/evidence/store";
+import { __resetVideoPortraitStoreForTests } from "../../src/video/portrait/store";
+import { generateVideoPortrait, VideoPortraitServiceError } from "../../src/video/portrait/service";
+
+beforeEach(() => {
+  __resetVideoAssetStoreForTests();
+  __resetVideoAnalysisStoreForTests();
+  __resetVideoOpsJobStoreForTests();
+  __resetEntityProfileStoreForTests();
+  __resetVideoAnalysisConfirmationStoreForTests();
+  __resetEvidenceStoreForTests();
+  __resetVideoPortraitStoreForTests();
+});
+
+function arrangeConfirmedAnalysis() {
+  const asset = createVideoAsset({
+    source: "local",
+    inputType: "upload",
+    ingestStatus: "ready",
+    needsUpload: false,
+    title: "Valorant clutch",
+    durationMs: 60_000,
+    storagePath: "/tmp/valorant.mp4",
+  });
+  const job = createVideoOpsJob({ sourceAssetIds: [asset.id] });
+  const classification = {
+    contentType: "game" as const,
+    confidence: 0.88,
+    objective: "growth" as const,
+    reasons: ["标题、字幕和画面均为游戏对局"],
+    selectedProfileId: "content.game.default",
   };
+  const bundle = saveVideoAnalysisBundle({
+    assetId: asset.id,
+    metadata: { title: asset.title, durationMs: asset.durationMs, source: "local" },
+    transcriptText: "残局一打三，最后完成反杀",
+    transcriptSegments: [{ id: "transcript_1", startMs: 10_000, endMs: 20_000, text: "最后一个，反杀", source: "transcript" }],
+    semanticSegments: [{ id: "semantic_1", startMs: 10_000, endMs: 20_000, summary: "残局反杀", evidenceIds: ["transcript_1"], label: "payoff" }],
+    signals: [{ kind: "transcript", startMs: 10_000, endMs: 20_000, score: 0.9, text: "反杀", labels: ["payoff"] }],
+    classification,
+    riskSignals: ["toxic language at 00:18"],
+    createdAt: "2026-07-16T00:00:00.000Z",
+  }, { jobId: job.id });
+  const { entityProfile } = confirmAnalysisEntity({
+    analysisId: bundle.id,
+    assetId: asset.id,
+    classification,
+    entity: { label: "Valorant", entityType: "game", confidence: 0.92 },
+  });
+  const evidence = createEvidenceRecord({
+    jobId: job.id,
+    assetId: asset.id,
+    analysisBundleId: bundle.id,
+    kind: "user",
+    text: "这是排位赛残局，不应省略交战上下文。",
+    startMs: 9_000,
+    endMs: 21_000,
+    capturedAt: "2026-07-16T00:00:00.000Z",
+    factKind: "context",
+    adoptionState: "adopted",
+  });
+  return { asset, job, bundle, entityProfile, evidence };
 }
 
-describe("buildVideoPortrait", () => {
-  test("does not create visible timeline units or clip opportunities from technical-only signals", () => {
-    const result = buildVideoPortrait({
-      jobId: "job-1",
-      version: 1,
-      bundle: bundle([
-        { kind: "silenceBreak", startMs: 8_000, endMs: 9_000, score: 0.74 },
-        { kind: "sceneChange", startMs: 10_000, endMs: 11_000, score: 0.88, text: "镜头切换" },
-        { kind: "audioPeak", startMs: 12_000, endMs: 14_000, score: 0.92, text: "团战爆发" },
-      ]),
+describe("video portrait service", () => {
+  test("builds a reviewable portrait only from stored and confirmed task evidence", async () => {
+    const arranged = arrangeConfirmedAnalysis();
+    createEvidenceRecord({
+      jobId: "another_job",
+      assetId: arranged.asset.id,
+      kind: "user",
+      text: "不属于当前任务",
+      capturedAt: "2026-07-16T00:00:00.000Z",
+      factKind: "claim",
+      adoptionState: "adopted",
     });
-    expect(result.status).toBe("needs_confirmation");
-    expect(result.timelineUnits).toEqual([]);
-    expect(result.evidenceIds).toEqual([]);
-    expect(result.clipOpportunities).toEqual([]);
-    expect(result.quality).toBeLessThan(0.5);
-    expect(result.degradedReasons).toContain("needs_review");
-    expect(result.degradedReasons).toContain("no_semantic_evidence");
+
+    const portrait = await generateVideoPortrait({ jobId: arranged.job.id }, { aggregate: async () => null });
+
+    expect(portrait).toMatchObject({
+      jobId: arranged.job.id,
+      status: "needs_confirmation",
+      sourceAssetIds: [arranged.asset.id],
+      analysisBundleIds: [arranged.bundle.id],
+      entityProfileIds: [arranged.entityProfile.id],
+      evidenceIds: [arranged.evidence.id],
+      contentIdentity: { contentType: "game", entityName: "Valorant" },
+      risks: ["toxic language at 00:18"],
+    });
+    expect(portrait.timelineUnits[0]).toMatchObject({
+      sourceAssetId: arranged.asset.id,
+      analysisBundleId: arranged.bundle.id,
+      semanticSegmentIds: ["semantic_1"],
+      evidenceIds: [arranged.evidence.id],
+    });
+    expect(portrait.timelineUnits[0]?.evidenceIds).not.toContain("transcript_1");
+    expect(portrait.summary).toContain("残局反杀");
+    expect(portrait.integrityConstraints.length).toBeGreaterThan(0);
+    expect(portrait.degradedReasons).toContain("llm_unavailable_deterministic_portrait");
+    expect(getVideoOpsJob(arranged.job.id)).toMatchObject({
+      status: "portrait_ready",
+      portraitIds: [portrait.id],
+    });
   });
 
-  test("creates traceable semantic units from transcript and frame ocr signals", () => {
-    const result = buildVideoPortrait({
-      jobId: "job-1",
-      version: 1,
-      bundle: bundle([
-        { kind: "transcript", startMs: 2_000, endMs: 5_000, score: 0.81, text: "主播解释连招起手时机" },
-        { kind: "frameOcr", startMs: 6_000, endMs: 8_000, score: 0.72, text: "决赛圈 倒计时 00:15" },
-      ]),
-    });
-    expect(result.timelineUnits).toHaveLength(2);
-    expect(result.timelineUnits[0]).toMatchObject({
-      id: "asset-1:unit:0",
-      sourceAssetId: "asset-1",
-      startMs: 2_000,
-      endMs: 5_000,
-      summary: "主播解释连招起手时机",
-      evidenceIds: ["asset-1:signal:0"],
-    });
-    expect(result.timelineUnits[1]).toMatchObject({
-      id: "asset-1:unit:1",
-      startMs: 6_000,
-      endMs: 8_000,
-      summary: "决赛圈 倒计时 00:15",
-      evidenceIds: ["asset-1:signal:1"],
-    });
-    expect(result.evidenceIds).toEqual(["asset-1:signal:0", "asset-1:signal:1"]);
+  test("requires a confirmation for every stored analysis", async () => {
+    const asset = createVideoAsset({ source: "local", inputType: "upload", ingestStatus: "ready", needsUpload: false, durationMs: 10_000 });
+    const job = createVideoOpsJob({ sourceAssetIds: [asset.id] });
+    saveVideoAnalysisBundle({
+      assetId: asset.id,
+      metadata: { durationMs: 10_000, source: "local" },
+      signals: [],
+      classification: { contentType: "unknown", confidence: 0.2, reasons: ["insufficient evidence"] },
+      riskSignals: [],
+      createdAt: "2026-07-16T00:00:00.000Z",
+    }, { jobId: job.id });
+
+    await expect(generateVideoPortrait({ jobId: job.id })).rejects.toThrowError(VideoPortraitServiceError);
+    try {
+      await generateVideoPortrait({ jobId: job.id });
+    } catch (error) {
+      expect(error).toMatchObject({ status: 409, code: "analysis_confirmation_required" });
+    }
   });
 
-  test("uses semantic bundle context to support timed signal text and clip opportunities without inventing timing", () => {
-    const result = buildVideoPortrait({
-      jobId: "job-1",
-      version: 1,
-      bundle: bundle(
-        [{ kind: "audioPeak", startMs: 15_000, endMs: 18_000, score: 0.92, text: "主播强调反打时机" }],
-        {
-          transcriptText: "主播强调反打时机，并解释为什么这个时间点要回头反打。",
-          visualSummary: "角色残血后反打并完成收割。",
+  test("rejects analysis ids outside the requested job", async () => {
+    const arranged = arrangeConfirmedAnalysis();
+    await expect(generateVideoPortrait({ jobId: arranged.job.id, analysisBundleIds: ["video_analysis_forged"] }))
+      .rejects.toThrow(/does not belong to job/i);
+  });
+
+  test("uses an LLM aggregation without allowing it to change provenance or time bounds", async () => {
+    const arranged = arrangeConfirmedAnalysis();
+    const portrait = await generateVideoPortrait({ jobId: arranged.job.id }, {
+      aggregate: async () => ({
+        provider: "openai",
+        model: "test-model",
+        aggregation: {
+          summary: "模型聚合后的残局价值摘要",
+          structure: ["铺垫", "反杀", "结果"],
+          unitRoles: [{ unitId: `portrait_unit_${arranged.bundle.id}_1`, role: "turning_point", valueDimensions: ["skill"], opportunityReason: "反杀结果明确" }],
         },
-      ),
+      }),
     });
-    expect(result.timelineUnits).toHaveLength(1);
-    expect(result.timelineUnits[0]).toMatchObject({
-      id: "asset-1:unit:0",
-      startMs: 15_000,
-      endMs: 18_000,
-      summary: "主播强调反打时机",
-      evidenceIds: ["asset-1:signal:0", "asset-1:transcriptText", "asset-1:visualSummary"],
-    });
-    expect(result.clipOpportunities).toHaveLength(1);
-    expect(result.clipOpportunities[0]).toMatchObject({
-      timelineUnitId: "asset-1:unit:0",
-      score: 0.92,
-      evidenceIds: ["asset-1:signal:0", "asset-1:transcriptText", "asset-1:visualSummary"],
-    });
-  });
 
-  test("uses user context for the portrait summary without inventing timed units", () => {
-    const result = buildVideoPortrait({
-      jobId: "job-1",
-      version: 1,
-      bundle: bundle([{ kind: "silenceBreak", startMs: 1_000, endMs: 2_000, score: 0.9 }]),
-      userContext: {
-        entityLabel: "Kingdom Come: Deliverance",
-        backgroundText: "无解说的中世纪 RPG 世界探索",
-        trustedText: "",
-      },
+    expect(portrait).toMatchObject({
+      summary: "模型聚合后的残局价值摘要",
+      structure: ["铺垫", "反杀", "结果"],
+      generation: { mode: "llm", provider: "openai", model: "test-model" },
     });
-    expect(result.summary).toContain("无解说的中世纪 RPG 世界探索");
-    expect(result.timelineUnits).toEqual([]);
+    expect(portrait.degradedReasons).not.toContain("llm_unavailable_deterministic_portrait");
+    expect(portrait.timelineUnits[0]).toMatchObject({
+      startMs: 10_000,
+      endMs: 20_000,
+      analysisBundleId: arranged.bundle.id,
+      role: "turning_point",
+    });
   });
 });

@@ -1,10 +1,10 @@
-import React from "react";
+import { notFound, redirect } from "next/navigation";
 
-import { LocalVideoWorkspace } from "../../../src/ui/clip/local-video-workspace";
-import { VideoEditor } from "../../../src/ui/clip/video-editor";
-import { SignalDeck } from "../../../src/ui/signal-deck";
-import { VideoWorkspace } from "../../../src/ui/youtube/video-workspace";
-import { loadYoutubeVideoPageModel } from "../../../src/youtube/view-model";
+import { findVideoAssetBySourceAndPlatformVideoId, getVideoAsset } from "../../../src/video/asset-store";
+import { ingestVideoUrl } from "../../../src/video/ingest";
+import { createVideoOpsJob, findLatestVideoOpsJobForAsset } from "../../../src/video/job-store";
+import { ensureLocalVideoAsset } from "../../../src/video/job-service";
+import type { VideoAsset } from "../../../src/video/types";
 
 export const runtime = "nodejs";
 
@@ -13,50 +13,56 @@ type Props = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-function shouldUseLegacyClipEditor(videoId: string) {
-  return videoId.startsWith("video_asset_");
+function buildClipRedirectPath(
+  jobId: string,
+  searchParams: Record<string, string | string[] | undefined>,
+) {
+  const nextSearchParams = new URLSearchParams();
+  for (const [key, value] of Object.entries(searchParams)) {
+    if (typeof value === "string") {
+      nextSearchParams.set(key, value);
+      continue;
+    }
+
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        nextSearchParams.append(key, item);
+      }
+    }
+  }
+
+  const query = nextSearchParams.toString();
+  const path = `/clip/jobs/${encodeURIComponent(jobId)}`;
+  return query ? `${path}?${query}` : path;
 }
 
-export default async function ClipEditorPage({ params, searchParams }: Props) {
+function findOrCreateJob(assetId: string) {
+  return findLatestVideoOpsJobForAsset(assetId) ?? createVideoOpsJob({
+    sourceAssetIds: [assetId],
+  });
+}
+
+export default async function ClipCompatibilityPage({ params, searchParams }: Props) {
   const [{ videoId: encodedVideoId }, sp] = await Promise.all([params, searchParams]);
   const videoId = decodeURIComponent(encodedVideoId);
-  if (videoId.startsWith("local:")) {
-    return (
-      <SignalDeck
-        eyebrow="VideoOps · Local"
-        title="本地视频运营剪辑"
-        lede="本地上传视频直接生成高光、配置片段组合、BGM、画幅与发布目标。"
-      >
-        <LocalVideoWorkspace videoId={videoId} />
-      </SignalDeck>
-    );
+
+  let asset: VideoAsset | null = getVideoAsset(videoId);
+
+  if (!asset && videoId.startsWith("local:")) {
+    asset = ensureLocalVideoAsset(videoId);
   }
 
-  if (!shouldUseLegacyClipEditor(videoId)) {
-    const model = await loadYoutubeVideoPageModel(videoId);
-    return (
-      <SignalDeck
-        eyebrow="VideoOps · YouTube"
-        title="视频运营分析"
-        lede="小窗播放保留上下文，主体空间用于摘要、字幕、搜索、高光和剪辑决策。"
-      >
-        <VideoWorkspace model={model} />
-      </SignalDeck>
-    );
+  if (!asset && !videoId.startsWith("video_asset_") && !videoId.startsWith("local:")) {
+    asset = findVideoAssetBySourceAndPlatformVideoId("youtube", videoId);
+    if (!asset) {
+      asset = await ingestVideoUrl(`https://www.youtube.com/watch?v=${videoId}`);
+    }
   }
 
-  const keywords = typeof sp.keywords === "string" ? sp.keywords : undefined;
-  const game = typeof sp.game === "string" ? sp.game : undefined;
-  const contentType = typeof sp.contentType === "string" ? sp.contentType : game;
-  const objective = typeof sp.objective === "string" ? sp.objective : undefined;
-  const targetPlatform = typeof sp.targetPlatform === "string" ? sp.targetPlatform : undefined;
-  return (
-    <VideoEditor
-      videoId={videoId}
-      initialKeywords={keywords}
-      initialGame={contentType}
-      initialObjective={objective}
-      initialTargetPlatform={targetPlatform}
-    />
-  );
+  if (!asset) {
+    notFound();
+  }
+
+  const job = findOrCreateJob(asset.id);
+  redirect(buildClipRedirectPath(job.id, sp));
 }

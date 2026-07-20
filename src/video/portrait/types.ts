@@ -1,46 +1,90 @@
 import type { VideoContentType } from "../types";
+import type { EntityProfileType } from "../entities/types";
 
 export type VideoPortraitStatus = "draft" | "needs_confirmation" | "confirmed" | "stale";
-export type VideoPortraitValue = "knowledge" | "emotion" | "entertainment" | "practical" | "commercial";
-export type VideoPortraitDegradedReason = "needs_review" | "no_semantic_evidence" | "no_timeline_evidence";
 
 export type VideoPortraitTimelineUnit = {
   id: string;
   sourceAssetId: string;
+  analysisBundleId: string;
+  semanticSegmentIds: string[];
   startMs: number;
   endMs: number;
   role: string;
   summary: string;
-  valueSignals: VideoPortraitValue[];
-  riskSignals: string[];
+  evidenceIds: string[];
+  valueDimensions: string[];
+  riskFlags: string[];
+};
+
+export type VideoPortraitValue = {
+  dimension: string;
+  score: number;
   evidenceIds: string[];
 };
 
 export type VideoPortraitClipOpportunity = {
-  timelineUnitId: string;
+  id: string;
+  timelineUnitIds: string[];
+  role: string;
   reason: string;
-  score: number;
   evidenceIds: string[];
+  score: number;
+};
+
+export type VideoPortraitQuality = {
+  score: number;
+  completeness: number;
+  timedEvidenceCoverage: number;
 };
 
 export type VideoPortrait = {
   id: string;
   jobId: string;
   version: number;
-  status: VideoPortraitStatus;
   sourceAssetIds: string[];
   analysisBundleIds: string[];
   evidenceIds: string[];
-  contentType: VideoContentType;
+  entityProfileIds: string[];
+  status: VideoPortraitStatus;
+  contentIdentity: {
+    contentType: VideoContentType;
+    entityName: string;
+    entityType: EntityProfileType;
+    confidence: number;
+  };
   summary: string;
+  structure: string[];
   timelineUnits: VideoPortraitTimelineUnit[];
-  valueMap: Record<VideoPortraitValue, number>;
+  valueMap: VideoPortraitValue[];
   clipOpportunities: VideoPortraitClipOpportunity[];
   integrityConstraints: string[];
-  riskBoundaries: string[];
-  quality: number;
-  degradedReasons: VideoPortraitDegradedReason[];
+  risks: string[];
+  quality: VideoPortraitQuality;
+  degradedReasons: string[];
   missingContext: string[];
-  createdAt: string;
+  riskBoundaries: Array<{ code: string; summary: string; evidenceIds: string[] }>;
+  generation: { mode: "llm" | "deterministic"; provider?: string; model?: string };
+  dependencySnapshot: {
+    analyses: Array<{ id: string; version: number }>;
+    evidence: Array<{ id: string; updatedAt: string; isActive: boolean; adoptionState: string }>;
+    entities: Array<{ id: string; updatedAt: string }>;
+    confirmations: Array<{ analysisId: string; updatedAt: string }>;
+  };
+  confirmedBy?: string;
   confirmedAt?: string;
+  staleReason?: string;
+  createdAt: string;
+  updatedAt: string;
 };
+
+export type CreateVideoPortraitInput = Omit<
+  VideoPortrait,
+  "id" | "version" | "createdAt" | "updatedAt" | "confirmedBy" | "confirmedAt" | "staleReason"
+>;
+
+export type UpdateVideoPortraitInput = Partial<Pick<
+  VideoPortrait,
+  "contentIdentity" | "summary" | "structure" | "timelineUnits" | "valueMap" | "clipOpportunities" |
+  "integrityConstraints" | "risks" | "quality" | "degradedReasons" | "missingContext" | "riskBoundaries"
+>>;

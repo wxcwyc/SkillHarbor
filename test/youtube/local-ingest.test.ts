@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  beginLocalVideoIngest,
   ingestLocalVideo,
   getLocalVideoRecord,
   LOCAL_VIDEO_UPLOAD_DIR,
@@ -116,5 +117,34 @@ describe("ingestLocalVideo", () => {
       title: "legacy",
       storagePath
     });
+  });
+
+  it("restores a pre-existing same-id record when a reversible ingest rolls back", async () => {
+    const original = await ingestLocalVideo({
+      originalFilename: "restore.mp4",
+      mimeType: "video/mp4",
+      sizeBytes: 777,
+      storagePath: "/tmp/uploads/original.mp4",
+      durationMs: 12_000,
+    });
+
+    const started = await beginLocalVideoIngest({
+      originalFilename: "restore.mp4",
+      mimeType: "video/mp4",
+      sizeBytes: 777,
+      storagePath: "/tmp/uploads/replacement.mp4",
+      durationMs: 24_000,
+    });
+
+    expect(started.result.record).toMatchObject({
+      id: original.videoId,
+      version: original.record.version + 1,
+      storagePath: "/tmp/uploads/replacement.mp4",
+      durationMs: 24_000,
+    });
+
+    await started.rollback();
+
+    expect(getLocalVideoRecord(original.videoId)).toEqual(original.record);
   });
 });

@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "fs/promises";
 import { existsSync, readFileSync, readdirSync, statSync, unlinkSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { videoOpsStorePath } from "../video/persistence";
 import type { LocalVideoRecord } from "./types";
 
 export type IngestInput = {
@@ -19,12 +20,25 @@ export type IngestResult = {
 };
 
 export type IngestLocalVideoFn = (input: IngestInput) => Promise<IngestResult>;
+export type BeginLocalVideoIngestResult = {
+  result: IngestResult;
+  rollback: () => Promise<void>;
+};
+export type BeginLocalVideoIngestFn = (input: IngestInput) => Promise<BeginLocalVideoIngestResult>;
 
 const store = new Map<string, LocalVideoRecord>();
-export const LOCAL_VIDEO_UPLOAD_DIR = join(tmpdir(), "skillharbor-uploads");
+export const LOCAL_VIDEO_UPLOAD_DIR = videoOpsStorePath(join("media", "uploads"));
+const LEGACY_LOCAL_VIDEO_UPLOAD_DIR = join(tmpdir(), "skillharbor-uploads");
 const LOCAL_VIDEO_INDEX_PATH = join(LOCAL_VIDEO_UPLOAD_DIR, "local-videos.json");
+const LEGACY_LOCAL_VIDEO_INDEX_PATH = join(LEGACY_LOCAL_VIDEO_UPLOAD_DIR, "local-videos.json");
 
 type LocalVideoIndex = Record<string, LocalVideoRecord>;
+
+function cloneLocalVideoRecord(record: LocalVideoRecord): LocalVideoRecord {
+  return {
+    ...record,
+  };
+}
 
 function computeLocalId(filename: string, sizeBytes: number): string {
   const hash = createHash("sha1").update(`${filename}:${sizeBytes}`).digest("hex").slice(0, 12);
@@ -35,12 +49,13 @@ function titleFromFilename(filename: string): string {
   return filename.replace(/\.[^.]+$/, "");
 }
 
-export async function ingestLocalVideo(input: IngestInput): Promise<IngestResult> {
+export async function beginLocalVideoIngest(input: IngestInput): Promise<BeginLocalVideoIngestResult> {
   const { originalFilename, mimeType, sizeBytes, storagePath, durationMs } = input;
   await loadPersistedLocalVideos();
   const id = computeLocalId(originalFilename, sizeBytes);
   const now = new Date().toISOString();
   const existing = store.get(id);
+  const previousRecord = existing ? cloneLocalVideoRecord(existing) : null;
 
   const record: LocalVideoRecord = {
     id,
@@ -59,7 +74,23 @@ export async function ingestLocalVideo(input: IngestInput): Promise<IngestResult
 
   store.set(id, record);
   await persistLocalVideos();
-  return { videoId: id, record };
+  return {
+    result: { videoId: id, record },
+    rollback: async () => {
+      await loadPersistedLocalVideos();
+      if (previousRecord) {
+        store.set(id, cloneLocalVideoRecord(previousRecord));
+      } else {
+        store.delete(id);
+      }
+      await persistLocalVideos();
+    },
+  };
+}
+
+export async function ingestLocalVideo(input: IngestInput): Promise<IngestResult> {
+  const started = await beginLocalVideoIngest(input);
+  return started.result;
 }
 
 export function getLocalVideoRecord(videoId: string): LocalVideoRecord | null {
@@ -70,25 +101,23 @@ export function getLocalVideoRecord(videoId: string): LocalVideoRecord | null {
 }
 
 async function loadPersistedLocalVideos() {
-  try {
-    const raw = await readFile(LOCAL_VIDEO_INDEX_PATH, "utf8");
-    const parsed = JSON.parse(raw) as LocalVideoIndex;
-    for (const record of Object.values(parsed)) {
-      store.set(record.id, record);
+  for (const path of [LEGACY_LOCAL_VIDEO_INDEX_PATH, LOCAL_VIDEO_INDEX_PATH]) {
+    try {
+      const raw = await readFile(path, "utf8");
+      const parsed = JSON.parse(raw) as LocalVideoIndex;
+      for (const record of Object.values(parsed)) store.set(record.id, record);
+    } catch {
+      // Missing or corrupt indexes should not block fresh uploads.
     }
-  } catch {
-    // Missing or corrupt local index should not block fresh uploads.
   }
 }
 
 function loadPersistedLocalVideosSync() {
   try {
-    if (!existsSync(LOCAL_VIDEO_INDEX_PATH)) {
-      return;
-    }
-    const parsed = JSON.parse(readFileSync(LOCAL_VIDEO_INDEX_PATH, "utf8")) as LocalVideoIndex;
-    for (const record of Object.values(parsed)) {
-      store.set(record.id, record);
+    for (const path of [LEGACY_LOCAL_VIDEO_INDEX_PATH, LOCAL_VIDEO_INDEX_PATH]) {
+      if (!existsSync(path)) continue;
+      const parsed = JSON.parse(readFileSync(path, "utf8")) as LocalVideoIndex;
+      for (const record of Object.values(parsed)) store.set(record.id, record);
     }
   } catch {
     // Missing or corrupt local index should behave like an empty store.
@@ -97,16 +126,14 @@ function loadPersistedLocalVideosSync() {
 
 function recoverLegacyUploadRecord(videoId: string): LocalVideoRecord | null {
   try {
-    if (!existsSync(LOCAL_VIDEO_UPLOAD_DIR)) {
-      return null;
-    }
-
-    for (const filename of readdirSync(LOCAL_VIDEO_UPLOAD_DIR)) {
+    for (const directory of [LOCAL_VIDEO_UPLOAD_DIR, LEGACY_LOCAL_VIDEO_UPLOAD_DIR]) {
+      if (!existsSync(directory)) continue;
+      for (const filename of readdirSync(directory)) {
       if (filename === "local-videos.json") {
         continue;
       }
 
-      const storagePath = join(LOCAL_VIDEO_UPLOAD_DIR, filename);
+      const storagePath = join(directory, filename);
       const fileStat = statSync(storagePath);
       if (!fileStat.isFile()) {
         continue;
@@ -135,6 +162,7 @@ function recoverLegacyUploadRecord(videoId: string): LocalVideoRecord | null {
       store.set(id, record);
       void persistLocalVideos().catch(() => undefined);
       return record;
+      }
     }
   } catch {
     // Legacy recovery is best-effort; callers already handle a missing record.

@@ -3,6 +3,7 @@ export type HighlightSignalKind =
   | "metadata"
   | "subtitleDensity"
   | "audioPeak"
+  | "speechActivity"
   | "silenceBreak"
   | "emotion"
   | "frameOcr"

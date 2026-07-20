@@ -1,31 +1,28 @@
 "use client";
 
 import Link from "next/link";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 type UploadState = "idle" | "uploading" | "done" | "error";
+
 type VideoIngestAsset = {
   id: string;
   source?: string;
   needsUpload?: boolean;
   ingestStatus?: string;
 };
+
 type IngestResult = {
   asset: VideoIngestAsset;
-  jobId?: string;
   message: string;
-};
-
-type LocalUploadResult = {
-  error?: string;
-  job?: { id?: string };
 };
 
 const PLATFORMS = ["YouTube", "B站", "TikTok", "抖音", "小红书", "本地上传"];
 
 export function ClipInputPanel() {
   const router = useRouter();
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [url, setUrl] = useState("");
   const [urlError, setUrlError] = useState<string | null>(null);
@@ -34,60 +31,75 @@ export function ClipInputPanel() {
 
   const [uploadState, setUploadState] = useState<UploadState>("idle");
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [uploadedBytes, setUploadedBytes] = useState(0);
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const uploadRequestRef = useRef<XMLHttpRequest | null>(null);
-
-  useEffect(() => () => uploadRequestRef.current?.abort(), []);
 
   function buildJobUrl(jobId: string) {
     return `/clip/jobs/${encodeURIComponent(jobId)}`;
   }
 
+  async function createOrReuseJob(assetId: string) {
+    const response = await fetch("/api/video/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ assetId }),
+    });
+    const body = (await response.json()) as { job?: { id?: string }; error?: string };
+
+    if (!response.ok || !body.job?.id) {
+      throw new Error(body.error ?? "无法创建工作台");
+    }
+
+    return body.job.id;
+  }
+
   async function handleUrlSubmit() {
     setUrlError(null);
     setIngestResult(null);
+
     try {
       setIsIngesting(true);
-      const res = await fetch("/api/video/ingest", {
+      const response = await fetch("/api/video/ingest", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          url,
-        })
+        body: JSON.stringify({ url }),
       });
-      const body = (await res.json()) as { asset?: VideoIngestAsset; job?: { id?: string }; error?: string };
-      if (!res.ok) throw new Error(body.error ?? "无法识别的视频链接，请检查后重试");
+      const body = (await response.json()) as { asset?: VideoIngestAsset; error?: string };
+
+      if (!response.ok) {
+        throw new Error(body.error ?? "无法识别的视频链接，请检查后重试");
+      }
+
       if (body.asset?.needsUpload) {
         setIngestResult({
           asset: body.asset,
-          jobId: body.job?.id,
-          message: `已识别为 ${body.asset.source ?? "受限平台"}，该平台需要上传原视频后继续分析`
+          message: `已识别为 ${body.asset.source ?? "受限平台"}，该平台需要上传原视频后继续分析`,
         });
         setUrlError("该平台需要上传原视频后继续分析");
         return;
       }
+
       if (body.asset?.id) {
-        setIngestResult({
-          asset: body.asset,
-          jobId: body.job?.id,
-          message: `已识别为 ${body.asset.source ?? "视频平台"}，可以进入剪辑工作台`
-        });
+        const jobId = await createOrReuseJob(body.asset.id);
+        router.push(buildJobUrl(jobId));
         return;
       }
+
       setUrlError("无法识别的视频链接，请检查后重试");
-    } catch (err) {
-      setUrlError(err instanceof Error ? err.message : "无法识别的视频链接，请检查后重试");
+    } catch (error) {
+      setUrlError(error instanceof Error ? error.message : "无法识别的视频链接，请检查后重试");
     } finally {
       setIsIngesting(false);
     }
   }
 
-  function continueWithJob(jobId: string) {
-    router.push(buildJobUrl(jobId));
+  function continueWithAsset(assetId: string) {
+    void createOrReuseJob(assetId)
+      .then((jobId) => {
+        router.push(buildJobUrl(jobId));
+      })
+      .catch((error) => {
+        setUrlError(error instanceof Error ? error.message : "无法创建工作台");
+      });
   }
 
   async function handleFile(file: File) {
@@ -95,77 +107,67 @@ export function ClipInputPanel() {
       setUploadError("请上传视频文件（MP4、MKV、MOV 等）");
       return;
     }
+
     setUploadState("uploading");
     setUploadError(null);
-    setUploadFile(file);
-    setUploadProgress(0);
-    setUploadedBytes(0);
+
     try {
       const form = new FormData();
       form.append("file", file);
-      const body = await new Promise<LocalUploadResult>((resolve, reject) => {
-        const request = new XMLHttpRequest();
-        uploadRequestRef.current = request;
-        request.open("POST", "/api/youtube/local-upload");
-        request.responseType = "json";
-        request.upload.onprogress = (event) => {
-          if (!event.lengthComputable || event.total <= 0) return;
-          setUploadedBytes(event.loaded);
-          setUploadProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
-        };
-        request.onload = () => {
-          uploadRequestRef.current = null;
-          const response = request.response as LocalUploadResult | null;
-          if (request.status < 200 || request.status >= 300) {
-            reject(new Error(response?.error ?? `上传失败 (${request.status})`));
-            return;
-          }
-          resolve(response ?? {});
-        };
-        request.onerror = () => {
-          uploadRequestRef.current = null;
-          reject(new Error("上传连接中断，请检查网络后重试"));
-        };
-        request.onabort = () => {
-          uploadRequestRef.current = null;
-          reject(new Error("上传已取消"));
-        };
-        request.send(form);
+
+      if (ingestResult?.asset.needsUpload) {
+        form.append("pendingAssetId", ingestResult.asset.id);
+      }
+
+      const response = await fetch("/api/video/assets/upload", {
+        method: "POST",
+        body: form,
       });
+      const body = await response.json();
+
+      if (!response.ok) {
+        throw new Error(body.error ?? "上传失败");
+      }
+
       setUploadState("done");
-      if (!body.job?.id) throw new Error("上传成功但未创建视频任务");
-      router.push(buildJobUrl(body.job.id));
-    } catch (err) {
-      setUploadError(err instanceof Error ? err.message : "上传失败");
+      const jobId = await createOrReuseJob(body.assetId ?? body.videoId);
+      router.push(buildJobUrl(jobId));
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : "上传失败");
       setUploadState("error");
     }
   }
 
-  function formatBytes(bytes: number) {
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  function onFileChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (file) {
+      void handleFile(file);
+    }
   }
 
-  function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (file) handleFile(file);
-  }
-
-  function onDrop(e: React.DragEvent<HTMLDivElement>) {
-    e.preventDefault();
+  function onDrop(event: React.DragEvent<HTMLDivElement>) {
+    event.preventDefault();
     setIsDragging(false);
-    const file = e.dataTransfer.files[0];
-    if (file) handleFile(file);
+    const file = event.dataTransfer.files[0];
+    if (file) {
+      void handleFile(file);
+    }
+  }
+
+  function openFilePicker() {
+    fileInputRef.current?.click();
   }
 
   return (
     <div style={s.root}>
-      {/* Hero */}
       <div style={s.hero}>
         <div style={s.heroLabel}>VideoOps</div>
-        <h1 style={s.heroTitle}>创建视频任务</h1>
-        <p style={s.heroSub}>输入视频链接或上传原文件，系统会自动识别内容并生成可编辑的剪辑方案。</p>
-        <Link href="/clip/library" style={s.libraryLink}>查看素材库</Link>
+        <h1 style={s.heroTitle}>VideoOps 智能剪辑工作台</h1>
+        <p style={s.heroSub}>粘贴平台链接或上传本地视频，先识别来源，再进入后续理解、画像和剪辑流程。</p>
+        <div style={s.entryLinks}>
+          <Link href="/clip/library" style={s.libraryLink}>查看素材库</Link>
+          <Link href="/clip/library" style={s.libraryLink}>最近工作</Link>
+        </div>
       </div>
 
       <div style={s.platformBand}>
@@ -174,9 +176,7 @@ export function ClipInputPanel() {
         ))}
       </div>
 
-      {/* Input card */}
       <div style={s.inputCard}>
-        {/* URL */}
         <section style={s.section}>
           <label style={s.sectionLabel}>视频链接</label>
           <div style={s.inputRow}>
@@ -185,17 +185,24 @@ export function ClipInputPanel() {
               style={s.textInput}
               placeholder="粘贴 YouTube / B站 / TikTok / 抖音 / 小红书 视频链接"
               value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && url.trim() && handleUrlSubmit()}
+              onChange={(event) => {
+                setUrl(event.target.value);
+                setUrlError(null);
+                setIngestResult(null);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && url.trim()) {
+                  void handleUrlSubmit();
+                }
+              }}
             />
             <button
               style={{
                 ...s.primaryBtn,
-                background: "var(--accent)",
                 opacity: url.trim() ? 1 : 0.45,
-                cursor: url.trim() ? "pointer" : "not-allowed"
+                cursor: url.trim() ? "pointer" : "not-allowed",
               }}
-              onClick={handleUrlSubmit}
+              onClick={() => void handleUrlSubmit()}
               disabled={!url.trim() || isIngesting}
             >
               {isIngesting ? "识别中..." : "分析"}
@@ -206,12 +213,10 @@ export function ClipInputPanel() {
             <div style={s.resultPanel}>
               <div>
                 <strong style={s.resultTitle}>{ingestResult.message}</strong>
-                <p style={s.hint}>
-                  受限平台不会绕过登录或抓取保护内容，请上传源视频继续。
-                </p>
+                <p style={s.hint}>受限平台不会绕过登录或抓取保护内容；如需继续，请上传源视频完成同一素材。</p>
               </div>
-              {!ingestResult.asset.needsUpload && ingestResult.jobId && (
-                <button style={s.secondaryBtn} onClick={() => continueWithJob(ingestResult.jobId!)}>
+              {!ingestResult.asset.needsUpload && (
+                <button style={s.secondaryBtn} onClick={() => continueWithAsset(ingestResult.asset.id)}>
                   进入剪辑
                 </button>
               )}
@@ -222,42 +227,27 @@ export function ClipInputPanel() {
 
         <div style={s.divider}><span style={s.dividerText}>或上传本地视频</span></div>
 
-        {/* Local Upload */}
         <section style={s.section}>
           <div
             style={{ ...s.dropZone, ...(isDragging ? s.dropZoneActive : {}) }}
-            onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+            onDragOver={(event) => {
+              event.preventDefault();
+              setIsDragging(true);
+            }}
             onDragLeave={() => setIsDragging(false)}
             onDrop={onDrop}
-            onClick={() => uploadState !== "uploading" && fileInputRef.current?.click()}
-            role={uploadState === "uploading" ? undefined : "button"}
-            tabIndex={uploadState === "uploading" ? undefined : 0}
-            onKeyDown={(e) => uploadState !== "uploading" && e.key === "Enter" && fileInputRef.current?.click()}
+            onClick={openFilePicker}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                openFilePicker();
+              }
+            }}
           >
             {uploadState === "uploading" ? (
-              <div style={s.uploadProgressPanel}>
-                <div style={s.uploadProgressHeader}>
-                  <div style={s.uploadFileInfo}>
-                    <span style={s.uploadStatusDot} />
-                    <div><strong style={s.uploadFileName}>{uploadFile?.name}</strong><span style={s.uploadPhase}>{uploadProgress < 100 ? "正在上传本地视频" : "传输完成，服务器正在建档"}</span></div>
-                  </div>
-                  <strong style={s.uploadPercent}>{uploadProgress}%</strong>
-                </div>
-                <div
-                  role="progressbar"
-                  aria-label="本地视频上传进度"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={uploadProgress}
-                  style={s.uploadTrack}
-                >
-                  <span style={{ ...s.uploadTrackValue, width: `${uploadProgress}%` }} />
-                </div>
-                <div style={s.uploadProgressMeta}>
-                  <span>{formatBytes(uploadedBytes)} / {formatBytes(uploadFile?.size ?? 0)}</span>
-                  <span>{uploadProgress < 100 ? "请勿关闭页面" : "正在创建视频资产与任务"}</span>
-                </div>
-              </div>
+              <span style={s.dropZoneText}>上传中…</span>
             ) : (
               <>
                 <span style={s.dropZoneIcon}>⬆</span>
@@ -266,7 +256,13 @@ export function ClipInputPanel() {
               </>
             )}
           </div>
-          <input ref={fileInputRef} type="file" accept="video/*" style={{ display: "none" }} onChange={onFileChange} />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="video/*"
+            style={{ display: "none" }}
+            onChange={onFileChange}
+          />
           {uploadError && <p style={s.errorText}>{uploadError}</p>}
         </section>
       </div>
@@ -281,11 +277,11 @@ const s: Record<string, React.CSSProperties> = {
     alignItems: "center",
     padding: "48px 24px 80px",
     minHeight: "100vh",
-    gap: 32
+    gap: 32,
   },
   hero: {
     textAlign: "center",
-    maxWidth: 600
+    maxWidth: 600,
   },
   heroLabel: {
     display: "inline-block",
@@ -297,76 +293,33 @@ const s: Record<string, React.CSSProperties> = {
     background: "rgba(191,90,54,0.1)",
     borderRadius: 999,
     padding: "4px 14px",
-    marginBottom: 16
+    marginBottom: 16,
   },
   heroTitle: {
     margin: "0 0 12px",
     fontSize: 36,
     fontWeight: 800,
     lineHeight: 1.15,
-    color: "var(--ink)"
+    color: "var(--ink)",
   },
   heroSub: {
     margin: 0,
     fontSize: 15,
     lineHeight: 1.6,
-    color: "var(--muted)"
+    color: "var(--muted)",
+  },
+  entryLinks: {
+    display: "flex",
+    justifyContent: "center",
+    gap: 16,
+    marginTop: 16,
   },
   libraryLink: {
     display: "inline-flex",
-    marginTop: 16,
     color: "var(--accent)",
     fontSize: 14,
     fontWeight: 700,
-    textDecoration: "none"
-  },
-  gameGrid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(3, 1fr)",
-    gap: 16,
-    width: "100%",
-    maxWidth: 840
-  },
-  gameCard: {
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "flex-start",
-    gap: 4,
-    padding: "24px 20px 20px",
-    borderRadius: 14,
-    border: "none",
-    cursor: "pointer",
-    textAlign: "left",
-    position: "relative",
-    transition: "outline 0.15s, box-shadow 0.15s",
-    fontFamily: "inherit"
-  },
-  gameName: {
-    fontSize: 16,
-    fontWeight: 700,
-    lineHeight: 1.2
-  },
-  gameNameEn: {
-    fontSize: 11,
-    color: "rgba(255,255,255,0.4)",
-    fontWeight: 400,
-    marginTop: 2
-  },
-  gameTagline: {
-    fontSize: 12,
-    color: "rgba(255,255,255,0.5)",
-    marginTop: 8
-  },
-  gameActiveBadge: {
-    position: "absolute",
-    top: 12,
-    right: 12,
-    fontSize: 10,
-    fontWeight: 700,
-    color: "#fff",
-    borderRadius: 999,
-    padding: "2px 8px",
-    letterSpacing: "0.05em"
+    textDecoration: "none",
   },
   platformBand: {
     width: "100%",
@@ -374,7 +327,7 @@ const s: Record<string, React.CSSProperties> = {
     display: "flex",
     flexWrap: "wrap",
     justifyContent: "center",
-    gap: 8
+    gap: 8,
   },
   platformChip: {
     fontSize: 12,
@@ -383,74 +336,7 @@ const s: Record<string, React.CSSProperties> = {
     background: "var(--surface-strong)",
     border: "1px solid var(--line)",
     borderRadius: 999,
-    padding: "6px 12px"
-  },
-  objectiveRow: {
-    width: "100%",
-    maxWidth: 840,
-    display: "flex",
-    flexDirection: "column",
-    gap: 10
-  },
-  kwSection: {
-    width: "100%",
-    maxWidth: 840,
-    display: "flex",
-    flexDirection: "column",
-    gap: 10
-  },
-  kwLabel: {
-    fontSize: 13,
-    fontWeight: 600,
-    color: "var(--ink)"
-  },
-  kwChips: {
-    display: "flex",
-    flexWrap: "wrap",
-    gap: 8
-  },
-  kwChip: {
-    fontSize: 13,
-    fontWeight: 500,
-    borderRadius: 999,
-    padding: "6px 16px",
-    cursor: "pointer",
-    fontFamily: "inherit",
-    transition: "background 0.15s, color 0.15s"
-  },
-  kwHint: {
-    margin: 0,
-    fontSize: 12,
-    color: "var(--muted)"
-  },
-  archiveSection: {
-    width: "100%",
-    maxWidth: 840,
-    display: "flex",
-    flexDirection: "column",
-    gap: 10
-  },
-  scopeRow: {
-    display: "flex",
-    flexWrap: "wrap",
-    gap: 8
-  },
-  scopeBtn: {
-    height: 32,
-    padding: "0 14px",
-    borderRadius: 999,
-    border: "1px solid var(--line)",
-    background: "rgba(255,255,255,0.06)",
-    color: "var(--muted)",
-    cursor: "pointer",
-    fontFamily: "inherit",
-    fontSize: 12,
-    fontWeight: 600
-  },
-  scopeBtnActive: {
-    border: "1px solid var(--signal)",
-    background: "var(--signal)",
-    color: "#fff"
+    padding: "6px 12px",
   },
   inputCard: {
     width: "100%",
@@ -461,21 +347,21 @@ const s: Record<string, React.CSSProperties> = {
     padding: "32px 36px 36px",
     display: "flex",
     flexDirection: "column",
-    gap: 0
+    gap: 0,
   },
   section: {
     display: "flex",
     flexDirection: "column",
-    gap: 8
+    gap: 8,
   },
   sectionLabel: {
     fontSize: 13,
     fontWeight: 600,
-    color: "var(--ink)"
+    color: "var(--ink)",
   },
   inputRow: {
     display: "flex",
-    gap: 8
+    gap: 8,
   },
   textInput: {
     flex: 1,
@@ -487,7 +373,7 @@ const s: Record<string, React.CSSProperties> = {
     background: "var(--surface)",
     color: "var(--ink)",
     outline: "none",
-    fontFamily: "inherit"
+    fontFamily: "inherit",
   },
   primaryBtn: {
     height: 44,
@@ -499,17 +385,18 @@ const s: Record<string, React.CSSProperties> = {
     borderRadius: 8,
     fontFamily: "inherit",
     transition: "opacity 0.15s, background 0.2s",
-    whiteSpace: "nowrap"
+    whiteSpace: "nowrap",
+    background: "var(--accent)",
   },
   hint: {
     margin: 0,
     fontSize: 12,
-    color: "var(--muted)"
+    color: "var(--muted)",
   },
   errorText: {
     margin: 0,
     fontSize: 13,
-    color: "#c0392b"
+    color: "#c0392b",
   },
   resultPanel: {
     display: "flex",
@@ -519,13 +406,13 @@ const s: Record<string, React.CSSProperties> = {
     padding: 14,
     borderRadius: 10,
     border: "1px solid var(--line)",
-    background: "var(--surface)"
+    background: "var(--surface)",
   },
   resultTitle: {
     display: "block",
     marginBottom: 4,
     fontSize: 13,
-    color: "var(--ink)"
+    color: "var(--ink)",
   },
   secondaryBtn: {
     height: 36,
@@ -538,18 +425,18 @@ const s: Record<string, React.CSSProperties> = {
     background: "var(--surface-strong)",
     fontFamily: "inherit",
     whiteSpace: "nowrap",
-    cursor: "pointer"
+    cursor: "pointer",
   },
   divider: {
     display: "flex",
     alignItems: "center",
     gap: 12,
-    margin: "24px 0"
+    margin: "24px 0",
   },
   dividerText: {
     fontSize: 12,
     color: "var(--muted)",
-    whiteSpace: "nowrap"
+    whiteSpace: "nowrap",
   },
   dropZone: {
     display: "flex",
@@ -562,90 +449,23 @@ const s: Record<string, React.CSSProperties> = {
     borderRadius: 10,
     cursor: "pointer",
     transition: "border-color 0.15s, background 0.15s",
-    background: "transparent"
+    background: "transparent",
   },
   dropZoneActive: {
     borderColor: "var(--signal)",
-    background: "var(--signal-soft)"
+    background: "var(--signal-soft)",
   },
   dropZoneIcon: {
     fontSize: 24,
-    color: "var(--muted)"
+    color: "var(--muted)",
   },
   dropZoneText: {
     fontSize: 14,
     fontWeight: 500,
-    color: "var(--ink)"
+    color: "var(--ink)",
   },
   dropZoneHint: {
     fontSize: 12,
-    color: "var(--muted)"
-  },
-  uploadProgressPanel: {
-    width: "100%",
-    display: "grid",
-    gap: 14
-  },
-  uploadProgressHeader: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 16
-  },
-  uploadFileInfo: {
-    minWidth: 0,
-    display: "flex",
-    alignItems: "center",
-    gap: 10
-  },
-  uploadStatusDot: {
-    flex: "0 0 auto",
-    width: 8,
-    height: 8,
-    borderRadius: "50%",
-    background: "#28a87d",
-    boxShadow: "0 0 0 4px rgba(40,168,125,0.12)"
-  },
-  uploadFileName: {
-    display: "block",
-    maxWidth: 560,
-    overflow: "hidden",
-    color: "var(--ink)",
-    fontSize: 13,
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap"
-  },
-  uploadPhase: {
-    display: "block",
-    marginTop: 3,
     color: "var(--muted)",
-    fontSize: 11
   },
-  uploadPercent: {
-    color: "#16785b",
-    fontSize: 18,
-    fontVariantNumeric: "tabular-nums"
-  },
-  uploadTrack: {
-    height: 7,
-    overflow: "hidden",
-    borderRadius: 4,
-    background: "rgba(40,36,32,0.1)"
-  },
-  uploadTrackValue: {
-    display: "block",
-    height: "100%",
-    borderRadius: 4,
-    background: "#28a87d",
-    transition: "width 120ms linear"
-  },
-  uploadProgressMeta: {
-    display: "flex",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-    gap: 12,
-    color: "var(--muted)",
-    fontSize: 10,
-    fontVariantNumeric: "tabular-nums"
-  }
 };

@@ -1,30 +1,82 @@
-import { readJsonRecordFile, removeJsonRecordFile, videoOpsStorePath, writeJsonRecordFile } from "../persistence";
-import type { VideoPortrait } from "./types";
+import {
+  readJsonRecordFile,
+  removeJsonRecordFile,
+  videoOpsStorePath,
+  writeJsonRecordFile,
+} from "../persistence";
+import { attachVideoOpsJobRecords, updateVideoOpsJob } from "../job-store";
+import type {
+  CreateVideoPortraitInput,
+  UpdateVideoPortraitInput,
+  VideoPortrait,
+} from "./types";
+import { assertValidVideoPortrait } from "./schema";
+import { recordVideoAuditEventSafe } from "../audit/store";
 
 const STORE_PATH = videoOpsStorePath("video-portraits.json");
 const portraits = new Map<string, VideoPortrait>();
 let loaded = false;
 
-function clone(portrait: VideoPortrait): VideoPortrait {
-  return JSON.parse(JSON.stringify(portrait)) as VideoPortrait;
+function clone(portrait: VideoPortrait) {
+  return structuredClone(portrait);
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function makeId() {
+  return `video_portrait_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function unique(values: string[]) {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
 function ensureLoaded() {
   if (loaded) return;
   loaded = true;
   for (const portrait of Object.values(readJsonRecordFile<VideoPortrait>(STORE_PATH))) {
-    portraits.set(portrait.id, portrait);
+    portraits.set(portrait.id, clone(portrait));
   }
 }
 
 function persist() {
-  writeJsonRecordFile(STORE_PATH, Object.fromEntries(portraits.entries()));
+  writeJsonRecordFile(
+    STORE_PATH,
+    Object.fromEntries([...portraits.entries()].map(([id, portrait]) => [id, clone(portrait)])),
+  );
 }
 
-export function saveVideoPortrait(portrait: VideoPortrait) {
+function normalize(input: CreateVideoPortraitInput, version: number): VideoPortrait {
+  const timestamp = nowIso();
+  const portrait: VideoPortrait = {
+    ...structuredClone(input),
+    id: makeId(),
+    version,
+    sourceAssetIds: unique(input.sourceAssetIds),
+    analysisBundleIds: unique(input.analysisBundleIds),
+    evidenceIds: unique(input.evidenceIds),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+  assertValidVideoPortrait(portrait);
+  return portrait;
+}
+
+export function createVideoPortrait(input: CreateVideoPortraitInput) {
   ensureLoaded();
-  portraits.set(portrait.id, clone(portrait));
+  if (input.status !== "draft" && input.status !== "needs_confirmation") {
+    throw new Error("Video portrait initial status must require confirmation");
+  }
+  const currentVersion = Math.max(
+    0,
+    ...[...portraits.values()].filter((item) => item.jobId === input.jobId).map((item) => item.version),
+  );
+  const portrait = normalize(input, currentVersion + 1);
+  portraits.set(portrait.id, portrait);
   persist();
+  attachVideoOpsJobRecords(input.jobId, { portraitIds: [portrait.id], status: "portrait_ready" });
   return clone(portrait);
 }
 
@@ -34,24 +86,84 @@ export function getVideoPortrait(id: string) {
   return portrait ? clone(portrait) : null;
 }
 
-export function getLatestVideoPortraitForJob(jobId: string) {
+export function listVideoPortraits(filter: { jobId?: string; sourceAssetId?: string } = {}) {
   ensureLoaded();
-  const portrait = [...portraits.values()]
-    .filter((item) => item.jobId === jobId)
-    .sort((a, b) => b.version - a.version)[0];
-  return portrait ? clone(portrait) : null;
+  return [...portraits.values()]
+    .filter((portrait) => !filter.jobId || portrait.jobId === filter.jobId)
+    .filter((portrait) => !filter.sourceAssetId || portrait.sourceAssetIds.includes(filter.sourceAssetId))
+    .sort((left, right) => right.version - left.version || right.updatedAt.localeCompare(left.updatedAt))
+    .map(clone);
 }
 
-export function confirmVideoPortrait(id: string) {
-  const portrait = getVideoPortrait(id);
-  if (!portrait) return null;
-  return saveVideoPortrait({ ...portrait, status: "confirmed", confirmedAt: new Date().toISOString() });
+export function getLatestVideoPortraitForJob(jobId: string, status?: VideoPortrait["status"]) {
+  return listVideoPortraits({ jobId }).find((portrait) => !status || portrait.status === status) ?? null;
 }
 
-export function updateVideoPortrait(id: string, update: Pick<VideoPortrait, "summary">) {
-  const portrait = getVideoPortrait(id);
-  if (!portrait) return null;
-  return saveVideoPortrait({ ...portrait, summary: update.summary.trim() || portrait.summary });
+export function updateVideoPortrait(id: string, update: UpdateVideoPortraitInput) {
+  ensureLoaded();
+  const existing = portraits.get(id);
+  if (!existing) return null;
+  if (existing.status === "confirmed") {
+    throw new Error("Confirmed portrait content cannot be mutated");
+  }
+  if (existing.status === "stale") {
+    throw new Error("Stale portrait content cannot be mutated");
+  }
+  if ("status" in update) {
+    throw new Error("Video portrait status requires a lifecycle operation");
+  }
+  const updated: VideoPortrait = {
+    ...existing,
+    ...structuredClone(update),
+    id: existing.id,
+    jobId: existing.jobId,
+    version: existing.version,
+    sourceAssetIds: existing.sourceAssetIds,
+    analysisBundleIds: existing.analysisBundleIds,
+    evidenceIds: existing.evidenceIds,
+    entityProfileIds: existing.entityProfileIds,
+    createdAt: existing.createdAt,
+    updatedAt: nowIso(),
+  };
+  assertValidVideoPortrait(updated);
+  portraits.set(id, updated);
+  persist();
+  return clone(updated);
+}
+
+export function confirmVideoPortrait(id: string, confirmedBy?: string) {
+  ensureLoaded();
+  const existing = portraits.get(id);
+  if (!existing) return null;
+  if (existing.status === "stale") throw new Error("Stale portrait cannot be confirmed");
+  const timestamp = nowIso();
+  const confirmed: VideoPortrait = {
+    ...existing,
+    status: "confirmed",
+    confirmedBy: confirmedBy?.trim() || undefined,
+    confirmedAt: timestamp,
+    updatedAt: timestamp,
+  };
+  portraits.set(id, confirmed);
+  persist();
+  updateVideoOpsJob(existing.jobId, { status: "portrait_confirmed" });
+  recordVideoAuditEventSafe({ action: "portrait.confirmed", status: "user_action", jobId: existing.jobId, metadata: { portraitId: id, version: existing.version } });
+  return clone(confirmed);
+}
+
+export function markVideoPortraitStale(id: string, reason: string) {
+  ensureLoaded();
+  const existing = portraits.get(id);
+  if (!existing) return null;
+  const stale: VideoPortrait = {
+    ...existing,
+    status: "stale",
+    staleReason: reason.trim() || "upstream_changed",
+    updatedAt: nowIso(),
+  };
+  portraits.set(id, stale);
+  persist();
+  return clone(stale);
 }
 
 export function __resetVideoPortraitStoreForTests() {

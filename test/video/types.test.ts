@@ -4,6 +4,7 @@ import type {
   VideoAnalysisBundle,
   VideoAsset,
   VideoEditPlan,
+  VideoOpsJob,
   VideoSource,
 } from "../../src/video/types";
 
@@ -59,6 +60,7 @@ describe("video domain types", () => {
     const plan: VideoEditPlan = {
       id: "edit_plan_1",
       assetId: asset.id,
+      status: "ready",
       objective: "growth",
       targetPlatform: "douyin",
       contentType: "game",
@@ -87,5 +89,24 @@ describe("video domain types", () => {
     expect(bundle.assetId).toBe(asset.id);
     expect(plan.clips[0]?.role).toBe("hook");
     expect(asset.domainKey).toBe("game:valorant");
+  });
+
+  test("allows acquisition-stage jobs before objective and platform are confirmed", () => {
+    const job: VideoOpsJob = {
+      id: "videoops_job_1",
+      sourceAssetIds: ["video_asset_1"],
+      status: "pending",
+      analysisBundleIds: [],
+      clipAssetIds: [],
+      planIds: [],
+      renderResultIds: [],
+      createdAt: "2026-07-16T00:00:00.000Z",
+      updatedAt: "2026-07-16T00:00:00.000Z",
+    };
+
+    expect(job.sourceAssetIds).toEqual(["video_asset_1"]);
+    expect(job.objective).toBeUndefined();
+    expect(job.targetPlatform).toBeUndefined();
+    expect(job.contentType).toBeUndefined();
   });
 });

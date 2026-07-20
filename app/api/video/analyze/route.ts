@@ -1,58 +1,53 @@
 import { NextResponse } from "next/server";
 
-import { analyzeVideoAsset } from "../../../../src/video/analyze";
-import { saveVideoAnalysisBundle } from "../../../../src/video/analysis-store";
 import {
-  createVideoOpsJob,
-  findLatestVideoOpsJobForAsset,
-  updateVideoOpsJob,
-} from "../../../../src/video/job-store";
-import type { VideoObjective, VideoSource } from "../../../../src/video/types";
+  AnalysisCoordinatorError,
+  analysisCoordinator,
+} from "../../../../src/video/analysis/coordinator";
+import type { AnalysisDepth } from "../../../../src/video/analysis/policy";
 
 export const runtime = "nodejs";
 
-export async function POST(request: Request) {
-  const body = (await request.json().catch(() => null)) as {
-    assetId?: string;
-    transcriptText?: string;
-    ocrText?: string[];
-    visualSummary?: string;
-    objective?: VideoObjective;
-    targetPlatform?: VideoSource;
-  } | null;
+type AnalyzeRequestBody = {
+  assetId?: unknown;
+  force?: unknown;
+  depth?: unknown;
+  jobId?: unknown;
+};
 
-  if (!body?.assetId) {
+function isAnalysisDepth(value: unknown): value is AnalysisDepth {
+  return value === "standard" || value === "deep";
+}
+
+export async function POST(request: Request) {
+  const body = (await request.json().catch(() => null)) as AnalyzeRequestBody | null;
+
+  if (typeof body?.assetId !== "string" || !body.assetId.trim()) {
     return NextResponse.json({ error: "Missing assetId" }, { status: 400 });
+  }
+  if (body.depth !== undefined && !isAnalysisDepth(body.depth)) {
+    return NextResponse.json({ error: "Invalid analysis depth" }, { status: 400 });
+  }
+  if (body.force !== undefined && typeof body.force !== "boolean") {
+    return NextResponse.json({ error: "Invalid force flag" }, { status: 400 });
+  }
+  if (body.jobId !== undefined && (typeof body.jobId !== "string" || !body.jobId.trim())) {
+    return NextResponse.json({ error: "Invalid jobId" }, { status: 400 });
   }
 
   try {
-    const bundle = await analyzeVideoAsset(body.assetId, {
-      transcriptText: body.transcriptText,
-      ocrText: body.ocrText,
-      visualSummary: body.visualSummary,
+    const result = await analysisCoordinator.analyze({
+      assetId: body.assetId.trim(),
+      depth: body.depth,
+      force: body.force,
+      jobId: typeof body.jobId === "string" ? body.jobId.trim() : undefined,
     });
-    saveVideoAnalysisBundle(bundle);
-    const existing = findLatestVideoOpsJobForAsset(body.assetId);
-    const job = existing
-      ? updateVideoOpsJob(existing.id, {
-          status: "analyzed",
-          objective: body.objective ?? existing.objective,
-          targetPlatform: body.targetPlatform ?? existing.targetPlatform,
-          contentType: bundle.classification.contentType,
-          analysisBundleIds: [bundle.assetId],
-        })
-      : createVideoOpsJob({
-          sourceAssetIds: [body.assetId],
-          objective: body.objective ?? "growth",
-          targetPlatform: body.targetPlatform ?? "douyin",
-          contentType: bundle.classification.contentType,
-          status: "analyzed",
-        });
-    return NextResponse.json({ bundle, job });
+    return NextResponse.json(result);
   } catch (error) {
+    const status = error instanceof AnalysisCoordinatorError ? error.status : 500;
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Failed to analyze video" },
-      { status: 500 }
+      { status },
     );
   }
 }

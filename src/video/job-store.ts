@@ -12,9 +12,9 @@ let loaded = false;
 
 type CreateVideoOpsJobInput = {
   sourceAssetIds: string[];
-  objective: VideoObjective;
-  targetPlatform: VideoSource;
-  contentType: VideoContentType;
+  objective?: VideoObjective;
+  targetPlatform?: VideoSource;
+  contentType?: VideoContentType;
   status?: VideoOpsJobStatus;
 };
 
@@ -42,9 +42,15 @@ function ensureLoaded() {
   if (loaded) return;
   loaded = true;
   const records = readJsonRecordFile<VideoOpsJob>(STORE_PATH);
+  let recovered = false;
   for (const job of Object.values(records)) {
-    jobs.set(job.id, job);
+    const stored = job.status === "analyzing" || job.status === "portraiting" || job.status === "rendering"
+      ? { ...job, status: "failed" as const, lastError: "process_interrupted", updatedAt: nowIso() }
+      : job;
+    if (stored !== job) recovered = true;
+    jobs.set(stored.id, stored);
   }
+  if (recovered) persist();
 }
 
 function persist() {
@@ -144,4 +150,9 @@ export function __resetVideoOpsJobStoreForTests() {
   jobs.clear();
   loaded = true;
   removeJsonRecordFile(STORE_PATH);
+}
+
+export function __clearVideoOpsJobMemoryForTests() {
+  jobs.clear();
+  loaded = false;
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useRef } from "react";
+import type { OutputSubtitle } from "../../video/output-plan/types";
 
 export type TimelineClip = {
   id: string;
@@ -23,6 +24,7 @@ type Props = {
   currentMs: number;
   clips: TimelineClip[];
   bgm?: BgmTrack | null;
+  subtitles?: OutputSubtitle[];
   selectedClipId?: string | null;
   onSeek: (ms: number) => void;
   onSelectClip: (clip: TimelineClip) => void;
@@ -61,6 +63,7 @@ export function EditorTimeline({
   currentMs,
   clips,
   bgm,
+  subtitles = [],
   selectedClipId,
   onSeek,
   onSelectClip,
@@ -273,9 +276,21 @@ export function EditorTimeline({
           )}
         </div>
 
-        {/* Track 3: Captions placeholder */}
+        {/* Track 3: Captions */}
         <div style={s.track} onClick={handleRailClick}>
-          <span style={s.emptyHint}>+ 添加字幕</span>
+          {subtitles.length > 0 && durationMs ? subtitles.map((subtitle) => (
+            <div
+              key={subtitle.id}
+              title={subtitle.text}
+              style={{
+                ...s.captionSegment,
+                left: pct(subtitle.startMs),
+                width: pct(subtitle.endMs - subtitle.startMs),
+              }}
+            >
+              <span style={s.segmentLabel}>{subtitle.text}</span>
+            </div>
+          )) : <span style={s.emptyHint}>+ 添加字幕</span>}
         </div>
       </div>
     </div>
@@ -358,6 +373,18 @@ const s: Record<string, React.CSSProperties> = {
     borderBottom: "1px solid rgba(255,255,255,0.06)",
     cursor: "crosshair",
     overflow: "hidden"
+  },
+  captionSegment: {
+    position: "absolute",
+    top: 10,
+    height: 30,
+    borderRadius: 4,
+    background: "rgba(212,168,67,0.68)",
+    color: "#fff",
+    display: "flex",
+    alignItems: "center",
+    overflow: "hidden",
+    padding: "0 6px",
   },
   heatmapRow: {
     position: "absolute",

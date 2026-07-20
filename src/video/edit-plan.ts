@@ -1,4 +1,8 @@
-import { resolveContentProfile } from "./content-profiles";
+import {
+  DEFAULT_SLICING_BOUNDARY,
+  DEFAULT_SLICING_SIGNAL_WEIGHTS,
+  resolveContentProfile,
+} from "./content-profiles";
 import { runHighlightEngine, type HighlightCandidate } from "../youtube/highlights/engine";
 import { refineCandidates, type RefinerLlmClient } from "../youtube/highlights/refiner";
 import type { HighlightProfile } from "../youtube/highlights/profile-types";
@@ -14,6 +18,7 @@ type BuildEditPlanOptions = {
   objective: VideoObjective;
   targetPlatform: VideoSource;
   keywords?: string;
+  fallbackMode?: "uniform_summary";
 };
 
 function makeId() {
@@ -64,7 +69,7 @@ function buildSignalProfile(
     id: profile?.id ?? `content.${bundle.classification.contentType}.default`,
     name: profile?.name ?? "通用视频",
     scope: "video",
-    genre: "game",
+    genre: bundle.classification.contentType === "game" ? "game" : undefined,
     gameTitle: null,
     priority: 1,
     classificationHints: {
@@ -72,19 +77,7 @@ function buildSignalProfile(
       transcriptKeywords: labels,
       ocrKeywords: labels,
     },
-    signals: {
-      transcript: 0.28,
-      metadata: 0.12,
-      audioPeak: 0.24,
-      silenceBreak: 0.18,
-      subtitleDensity: 0.12,
-      emotion: 0.18,
-      sceneChange: 0.18,
-      frameOcr: 0.24,
-      hud: 0.16,
-      commentsHeat: 0.08,
-      manualMarkers: 1,
-    },
+    signals: profile?.slicing.signalWeights ?? DEFAULT_SLICING_SIGNAL_WEIGHTS,
     aiRefine: {
       enabled: true,
       topPercent: 100,
@@ -121,14 +114,7 @@ function buildSignalProfile(
         score: 0.82,
       },
     ],
-    output: {
-      targetCount: 5,
-      minClipMs: 8_000,
-      maxClipMs: 45_000,
-      paddingBeforeMs: 3_500,
-      paddingAfterMs: 5_000,
-      mergeGapMs: 6_000,
-    },
+    output: profile?.slicing.boundary ?? DEFAULT_SLICING_BOUNDARY,
     highlightDefinition: [
       `Content type: ${bundle.classification.contentType}.`,
       `Objective: ${options.objective}.`,
@@ -189,7 +175,8 @@ function buildUniformClips(bundle: VideoAnalysisBundle) {
 function buildPlanFromClips(
   bundle: VideoAnalysisBundle,
   options: BuildEditPlanOptions,
-  clips: ReturnType<typeof buildUniformClips>
+  clips: ReturnType<typeof buildUniformClips>,
+  needsReviewReason?: VideoEditPlan["needsReviewReason"],
 ): VideoEditPlan {
   const profile = resolveContentProfile(bundle.classification.contentType);
   const riskNotes = [...bundle.riskSignals];
@@ -200,6 +187,8 @@ function buildPlanFromClips(
   return {
     id: makeId(),
     assetId: bundle.assetId,
+    status: needsReviewReason ? "needs_review" : "ready",
+    needsReviewReason,
     objective: options.objective,
     targetPlatform: options.targetPlatform,
     contentType: bundle.classification.contentType,
@@ -226,11 +215,13 @@ export function buildVideoEditPlan(
 ): VideoEditPlan {
   const signalProfile = buildSignalProfile(bundle, options);
   const signalCandidates = signalProfile ? runHighlightEngine(signalProfile, bundle.signals) : [];
-  const clips = signalCandidates.length > 0
-    ? candidatesToClips(signalCandidates, bundle, options)
-    : buildUniformClips(bundle);
-
-  return buildPlanFromClips(bundle, options, clips);
+  if (signalCandidates.length > 0) {
+    return buildPlanFromClips(bundle, options, candidatesToClips(signalCandidates, bundle, options));
+  }
+  if (options.fallbackMode === "uniform_summary") {
+    return buildPlanFromClips(bundle, options, buildUniformClips(bundle));
+  }
+  return buildPlanFromClips(bundle, options, [], "no_timed_candidates");
 }
 
 export async function buildVideoEditPlanWithRefinement(

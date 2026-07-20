@@ -1,22 +1,42 @@
 import React from "react";
 import { notFound } from "next/navigation";
 
+import { getVideoAsset } from "../../../../src/video/asset-store";
 import { getVideoOpsJob } from "../../../../src/video/job-store";
 import { VideoOpsJobWorkspace } from "../../../../src/ui/clip/video-ops-job-workspace";
 
 export const runtime = "nodejs";
 
-type Props = { params: Promise<{ jobId: string }> };
+type Props = {
+  params: Promise<{ jobId: string }>;
+};
 
-export default async function VideoOpsJobPage({ params }: Props) {
+export default async function ClipJobPage({ params }: Props) {
   const { jobId } = await params;
-  const job = getVideoOpsJob(decodeURIComponent(jobId));
-  const assetId = job?.sourceAssetIds[0];
-  if (!job || !assetId) notFound();
+  const job = getVideoOpsJob(jobId);
+
+  if (!job) {
+    notFound();
+  }
+
+  const sourceAssets = job.sourceAssetIds.map((assetId) => {
+    const asset = getVideoAsset(assetId);
+    if (!asset) {
+      return null;
+    }
+
+    const { storagePath: _storagePath, ...safeAsset } = asset;
+    return safeAsset;
+  });
+
+  if (sourceAssets.some((asset) => asset === null)) {
+    notFound();
+  }
 
   return (
-    <div className="videoops-job-page">
-      <VideoOpsJobWorkspace job={job} assetId={assetId} />
-    </div>
+    <VideoOpsJobWorkspace
+      initialJob={job}
+      initialSourceAssets={sourceAssets.filter((asset) => asset !== null)}
+    />
   );
 }

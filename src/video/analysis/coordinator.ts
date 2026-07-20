@@ -1,0 +1,427 @@
+import { analyzeVideoAsset } from "../analyze";
+import {
+  listStoredVideoAnalysisBundles,
+  saveVideoAnalysisBundle,
+} from "../analysis-store";
+import type {
+  VideoAnalysisStageMetrics,
+  VideoTranscriptQuality,
+  VideoTranscriptSegment,
+} from "../analysis-types";
+import type { HighlightSignal } from "../../youtube/highlights/signals/types";
+import { getVideoAsset } from "../asset-store";
+import { classifyVideoContent } from "../classifier";
+import { resolveContentProfile } from "../content-profiles";
+import {
+  attachVideoOpsJobRecords,
+  createVideoOpsJob,
+  findLatestVideoOpsJobForAsset,
+  getVideoOpsJob,
+  updateVideoOpsJob,
+} from "../job-store";
+import type { StoredVideoAnalysisBundle, VideoAnalysisBundle, VideoOpsJob } from "../types";
+import {
+  ANALYSIS_PIPELINE_VERSION,
+  buildAnalysisCandidateWindows,
+  evaluateAnalysisEvidence,
+  resolveAnalysisPolicy,
+  transcriptGapRanges,
+  type AnalysisDepth,
+  type AnalysisPolicy,
+  type AnalysisTimeRange,
+} from "./policy";
+import { createConfiguredGapAsrService } from "./asr";
+import { acquireVideoTranscript, buildTranscriptQuality } from "./transcript-resolver";
+import { createConfiguredVisualAnalysisService } from "./visual";
+import { buildVideoSemanticSegments } from "./semantic-segments";
+
+type StageMetadata = {
+  provider?: string;
+  providerVersion?: string;
+  cacheHit?: boolean;
+  costUnits?: number;
+};
+
+type TranscriptStageResult = StageMetadata & {
+  transcriptText?: string;
+  transcriptSegments?: VideoTranscriptSegment[];
+  transcriptQuality?: VideoTranscriptQuality;
+  metrics?: StageMetadata;
+};
+
+type VisualStageResult = StageMetadata & {
+  visualSummary?: string;
+  ocrText?: string[];
+  signals?: HighlightSignal[];
+  metrics?: StageMetadata;
+};
+
+type CoordinatorDependencies = {
+  analyzeBase?: typeof analyzeVideoAsset;
+  acquireTranscript?: (input: {
+    assetId: string;
+    policy: AnalysisPolicy;
+  }) => Promise<TranscriptStageResult>;
+  runGapAsr?: (input: {
+    assetId: string;
+    gapRanges: AnalysisTimeRange[];
+    policy: AnalysisPolicy;
+  }) => Promise<TranscriptStageResult>;
+  runVisualAnalysis?: (input: {
+    assetId: string;
+    windows: AnalysisTimeRange[];
+    policy: AnalysisPolicy;
+  }) => Promise<VisualStageResult>;
+};
+
+export type CoordinateAnalysisInput = {
+  assetId: string;
+  jobId?: string;
+  force?: boolean;
+  depth?: AnalysisDepth;
+};
+
+export type CoordinateAnalysisResult = {
+  bundle: StoredVideoAnalysisBundle;
+  job: VideoOpsJob;
+  cacheHit: boolean;
+};
+
+export class AnalysisCoordinatorError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message);
+    this.name = "AnalysisCoordinatorError";
+  }
+}
+
+function stageMetrics(
+  status: VideoAnalysisStageMetrics["status"],
+  inputSize: number,
+  metadata: StageMetadata = {},
+  reason?: string,
+): VideoAnalysisStageMetrics {
+  return {
+    status,
+    reason,
+    inputSize,
+    cacheHit: metadata.cacheHit ?? false,
+    costUnits: metadata.costUnits ?? 0,
+    provider: metadata.provider,
+    providerVersion: metadata.providerVersion,
+  };
+}
+
+function mergeTranscript(bundle: VideoAnalysisBundle, result: TranscriptStageResult): VideoAnalysisBundle {
+  const texts = [bundle.transcriptText, result.transcriptText].filter((value): value is string => Boolean(value?.trim()));
+  const transcriptSegments = [
+    ...(bundle.transcriptSegments ?? []),
+    ...(result.transcriptSegments ?? []),
+  ].filter((segment, index, all) =>
+    all.findIndex((candidate) =>
+      candidate.startMs === segment.startMs &&
+      candidate.endMs === segment.endMs &&
+      candidate.text === segment.text
+    ) === index
+  );
+  const sourceQuality = result.transcriptQuality ?? bundle.transcriptQuality;
+  return {
+    ...bundle,
+    transcriptText: texts.length > 0 ? [...new Set(texts)].join("\n") : undefined,
+    transcriptSegments,
+    transcriptQuality: buildTranscriptQuality({
+      segments: transcriptSegments,
+      durationMs: bundle.metadata.durationMs ?? 0,
+      provider: sourceQuality?.provider,
+      trackKind: sourceQuality?.trackKind,
+      language: sourceQuality?.language,
+      timestampPrecision: sourceQuality?.timestampPrecision,
+    }),
+  };
+}
+
+function evidenceState(bundle: VideoAnalysisBundle, policy: AnalysisPolicy) {
+  return evaluateAnalysisEvidence({
+    transcriptCoverage:
+      bundle.transcriptQuality?.coverageRatio ?? bundle.transcriptQuality?.subtitleCoverage ?? 0,
+    timedTranscriptSegmentCount: bundle.transcriptSegments?.length ?? 0,
+    classificationConfidence: bundle.classification.confidence,
+    signalCount: bundle.signals.length,
+    policy,
+  });
+}
+
+function stageMetadata(result: TranscriptStageResult | VisualStageResult): StageMetadata {
+  return result.metrics ?? result;
+}
+
+function providerVersion(result: TranscriptStageResult | VisualStageResult) {
+  const metadata = stageMetadata(result);
+  const provider = metadata.provider ?? ("transcriptQuality" in result ? result.transcriptQuality?.provider : undefined);
+  return [provider, metadata.providerVersion].filter(Boolean).join("@") || undefined;
+}
+
+function transcriptSignals(bundle: VideoAnalysisBundle): HighlightSignal[] {
+  return (bundle.transcriptSegments ?? []).map((segment) => ({
+    kind: "transcript",
+    startMs: segment.startMs,
+    endMs: segment.endMs,
+    score: segment.confidence ?? 0.72,
+    text: segment.text,
+    labels: segment.text.split(/[,，、\s]+/).filter(Boolean).slice(0, 16),
+    evidence: { transcriptSegmentId: segment.id },
+  }));
+}
+
+function dedupeSignals(signals: HighlightSignal[]) {
+  return signals.filter((signal, index, all) =>
+    all.findIndex((candidate) =>
+      candidate.kind === signal.kind &&
+      candidate.startMs === signal.startMs &&
+      candidate.endMs === signal.endMs &&
+      candidate.text === signal.text
+    ) === index
+  );
+}
+
+function finalizeUnderstanding(bundle: VideoAnalysisBundle, asset: NonNullable<ReturnType<typeof getVideoAsset>>) {
+  const signals = dedupeSignals([...bundle.signals, ...transcriptSignals(bundle)]);
+  const detected = classifyVideoContent({
+    title: bundle.metadata.title,
+    description: bundle.metadata.description,
+    transcriptText: bundle.transcriptText,
+    ocrText: bundle.ocrText,
+  });
+  const classification = asset.contentType
+    ? {
+        ...detected,
+        contentType: asset.contentType,
+        confidence: Math.max(0.85, detected.confidence),
+        selectedProfileId: resolveContentProfile(asset.contentType)?.id,
+        reasons: [`user selected content type: ${asset.contentType}`, ...detected.reasons],
+      }
+    : detected;
+  const semanticSegments = buildVideoSemanticSegments({
+    durationMs: bundle.metadata.durationMs ?? 0,
+    contentType: classification.contentType,
+    transcriptSegments: bundle.transcriptSegments ?? [],
+    signals,
+  });
+  return {
+    ...bundle,
+    signals,
+    classification,
+    classificationCandidates: [classification],
+    semanticSegments,
+  };
+}
+
+function ensureJob(assetId: string, jobId?: string) {
+  if (jobId) {
+    const job = getVideoOpsJob(jobId);
+    if (!job || !job.sourceAssetIds.includes(assetId)) {
+      throw new AnalysisCoordinatorError(404, "VideoOps job not found for asset");
+    }
+    return job;
+  }
+  return findLatestVideoOpsJobForAsset(assetId) ?? createVideoOpsJob({ sourceAssetIds: [assetId] });
+}
+
+export function createAnalysisCoordinator(dependencies: CoordinatorDependencies = {}) {
+  const analyzeBase = dependencies.analyzeBase ?? analyzeVideoAsset;
+  const acquireTranscript = dependencies.acquireTranscript ?? acquireVideoTranscript;
+  const runGapAsr = dependencies.runGapAsr ?? createConfiguredGapAsrService();
+  const runVisualAnalysis = dependencies.runVisualAnalysis ?? createConfiguredVisualAnalysisService();
+
+  return {
+    async analyze(input: CoordinateAnalysisInput): Promise<CoordinateAnalysisResult> {
+      const asset = getVideoAsset(input.assetId);
+      if (!asset) {
+        throw new AnalysisCoordinatorError(404, "Missing video asset");
+      }
+
+      const policy = resolveAnalysisPolicy(input.depth ?? "standard", asset.durationMs ?? 0);
+      const compatible = listStoredVideoAnalysisBundles({ assetId: input.assetId }).find((bundle) =>
+        bundle.pipelineVersion === ANALYSIS_PIPELINE_VERSION &&
+        bundle.analysisPolicyVersion === policy.version &&
+        bundle.technicalMetadata.assetUpdatedAt === asset.updatedAt
+      );
+      const job = ensureJob(input.assetId, input.jobId);
+
+      if (!input.force && compatible) {
+        const attached = attachVideoOpsJobRecords(job.id, {
+          analysisBundleIds: [compatible.id],
+          status: "analyzed",
+        });
+        return { bundle: compatible, job: attached ?? job, cacheHit: true };
+      }
+
+      updateVideoOpsJob(job.id, { status: "analyzing", lastError: undefined });
+
+      try {
+        let bundle = await analyzeBase(input.assetId);
+        const stageCosts = { ...(bundle.stageCosts ?? {}) };
+        const providerVersions = { ...(bundle.providerVersions ?? {}) };
+        const degradedReasons = [...(bundle.degradedReasons ?? [])];
+
+        stageCosts.technical_probe = stageMetrics(
+          "completed",
+          Object.keys(bundle.metadata).length,
+          { provider: asset.storagePath ? "ffprobe" : "asset_metadata" },
+        );
+        stageCosts.audio_scene_analysis = stageMetrics(
+          bundle.signals.length > 0 ? "completed" : "degraded",
+          bundle.signals.length,
+          { provider: asset.storagePath ? "ffmpeg" : "stored_signals" },
+          bundle.signals.length > 0 ? undefined : "no_timed_media_signals",
+        );
+
+        const canAcquirePlatformTranscript = Boolean(dependencies.acquireTranscript) || asset.source === "youtube";
+        if (!evidenceState(bundle, policy).sufficient && canAcquirePlatformTranscript) {
+          try {
+            const transcript = await acquireTranscript({ assetId: input.assetId, policy });
+            bundle = mergeTranscript(bundle, transcript);
+            const transcriptProviderVersion = providerVersion(transcript);
+            if (transcriptProviderVersion) providerVersions.transcript = transcriptProviderVersion;
+            stageCosts.transcript_acquisition = stageMetrics(
+              transcript.transcriptSegments?.length ? "completed" : "degraded",
+              transcript.transcriptText?.length ?? 0,
+              stageMetadata(transcript),
+              transcript.transcriptSegments?.length ? undefined : "transcript_has_no_timestamps",
+            );
+          } catch (error) {
+            degradedReasons.push("transcript_acquisition_failed");
+            stageCosts.transcript_acquisition = stageMetrics(
+              "failed",
+              0,
+              {},
+              error instanceof Error ? error.message : "transcript acquisition failed",
+            );
+          }
+        } else {
+          stageCosts.transcript_acquisition = stageMetrics(
+            "skipped",
+            0,
+            {},
+            evidenceState(bundle, policy).sufficient ? "sufficient_evidence" : "adapter_unavailable",
+          );
+        }
+
+        let sufficient = evidenceState(bundle, policy).sufficient;
+        const gaps = transcriptGapRanges(bundle.transcriptQuality, bundle.metadata.durationMs ?? 0);
+        if (!sufficient && runGapAsr && gaps.length > 0 && asset.mediaStatus === "ready") {
+          try {
+            const asr = await runGapAsr({ assetId: input.assetId, gapRanges: gaps, policy });
+            bundle = mergeTranscript(bundle, asr);
+            const asrProviderVersion = providerVersion(asr);
+            if (asrProviderVersion) providerVersions.asr = asrProviderVersion;
+            stageCosts.asr = stageMetrics(
+              asr.transcriptSegments?.length ? "completed" : "degraded",
+              gaps.reduce((total, gap) => total + gap.endMs - gap.startMs, 0),
+              stageMetadata(asr),
+              asr.transcriptSegments?.length ? undefined : "asr_returned_no_timed_segments",
+            );
+          } catch (error) {
+            degradedReasons.push("asr_failed");
+            stageCosts.asr = stageMetrics("failed", gaps.length, {}, error instanceof Error ? error.message : "ASR failed");
+          }
+        } else {
+          stageCosts.asr = stageMetrics(
+            "skipped",
+            gaps.length,
+            {},
+            sufficient ? "sufficient_evidence" : asset.mediaStatus !== "ready" ? "media_unavailable" : "adapter_unavailable",
+          );
+        }
+
+        sufficient = evidenceState(bundle, policy).sufficient;
+        const windows = buildAnalysisCandidateWindows({
+          durationMs: bundle.metadata.durationMs ?? 0,
+          budget: policy.visualWindowBudget,
+          gapRanges: gaps,
+          signalRanges: bundle.signals.map((signal) => ({ startMs: signal.startMs, endMs: signal.endMs })),
+        });
+        if (
+          (!sufficient || policy.forceVisualAnalysis) &&
+          runVisualAnalysis &&
+          windows.length > 0 &&
+          asset.mediaStatus === "ready" &&
+          Boolean(asset.storagePath)
+        ) {
+          try {
+            const visual = await runVisualAnalysis({ assetId: input.assetId, windows, policy });
+            bundle = {
+              ...bundle,
+              visualSummary: visual.visualSummary ?? bundle.visualSummary,
+              ocrText: [...new Set([...(bundle.ocrText ?? []), ...(visual.ocrText ?? [])])],
+              signals: [...bundle.signals, ...(visual.signals ?? [])],
+            };
+            const visualProviderVersion = providerVersion(visual);
+            if (visualProviderVersion) providerVersions.visual = visualProviderVersion;
+            stageCosts.visual_llm = stageMetrics("completed", windows.length, stageMetadata(visual));
+          } catch (error) {
+            degradedReasons.push("visual_analysis_failed");
+            stageCosts.visual_llm = stageMetrics(
+              "failed",
+              windows.length,
+              {},
+              error instanceof Error ? error.message : "visual analysis failed",
+            );
+          }
+        } else {
+          stageCosts.visual_llm = stageMetrics(
+            "skipped",
+            windows.length,
+            {},
+            sufficient && !policy.forceVisualAnalysis
+              ? "sufficient_evidence"
+              : windows.length === 0
+                ? "no_candidate_windows"
+                : asset.mediaStatus !== "ready" || !asset.storagePath
+                  ? "media_unavailable"
+                  : "adapter_unavailable",
+          );
+        }
+
+        bundle = finalizeUnderstanding(bundle, asset);
+        stageCosts.classification = stageMetrics(
+          "completed",
+          (bundle.transcriptText?.length ?? 0) + (bundle.ocrText?.join(" ").length ?? 0),
+          { provider: "deterministic-content-classifier", providerVersion: "v1" },
+        );
+        stageCosts.semantics = stageMetrics(
+          bundle.semanticSegments?.length ? "completed" : "skipped",
+          bundle.signals.length + (bundle.transcriptSegments?.length ?? 0),
+          { provider: "timeline-segmenter", providerVersion: "v1" },
+          bundle.semanticSegments?.length ? undefined : "no_timed_evidence",
+        );
+
+        bundle = {
+          ...bundle,
+          pipelineVersion: ANALYSIS_PIPELINE_VERSION,
+          analysisPolicyVersion: policy.version,
+          providerVersions,
+          technicalMetadata: {
+            ...(bundle.technicalMetadata ?? {}),
+            assetUpdatedAt: asset.updatedAt,
+          },
+          stageCosts,
+          degradedReasons: [...new Set(degradedReasons)],
+        };
+        const saved = saveVideoAnalysisBundle(bundle, { jobId: job.id });
+        const updatedJob = getVideoOpsJob(job.id);
+        if (!updatedJob) {
+          throw new AnalysisCoordinatorError(500, "VideoOps job disappeared during analysis");
+        }
+        return { bundle: saved, job: updatedJob, cacheHit: false };
+      } catch (error) {
+        updateVideoOpsJob(job.id, {
+          status: "failed",
+          lastError: error instanceof Error ? error.message : "Video analysis failed",
+        });
+        throw error;
+      }
+    },
+  };
+}
+
+export const analysisCoordinator = createAnalysisCoordinator();
