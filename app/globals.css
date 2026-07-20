@@ -1576,7 +1576,7 @@ textarea:focus-visible {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 22px;
-  align-items: end;
+  align-items: flex-end;
   padding: 18px 20px;
   border: 1px solid var(--yt-line);
   border-radius: 22px;
@@ -2276,6 +2276,568 @@ textarea:focus-visible {
   }
 }
 
+/* VideoOps persistent editor workspace */
+.videoops-job-page {
+  width: min(100%, 1580px);
+  margin: 0 auto;
+}
+
+.videoops-job-workspace {
+  grid-template-columns: 180px minmax(240px, 0.75fr) minmax(420px, 1.35fr);
+  grid-template-areas:
+    "toolbar toolbar toolbar"
+    "process context player"
+    "workspace workspace workspace";
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid rgba(40, 36, 32, 0.14);
+  border-radius: 8px;
+  background: rgba(40, 36, 32, 0.12);
+}
+
+.videoops-workspace-toolbar {
+  grid-area: toolbar;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 54px;
+  padding: 8px 16px;
+  background: #f7f6f3;
+}
+
+.videoops-workspace-toolbar strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.videoops-workspace-toolbar > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.videoops-panel-label {
+  margin: 0 0 3px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.videoops-process-panel {
+  grid-area: process;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-height: 410px;
+  padding: 14px 10px;
+  background: #f7f6f3;
+}
+
+.videoops-process-panel button {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.videoops-process-panel button span {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid rgba(40, 36, 32, 0.15);
+  border-radius: 50%;
+  font-size: 10px;
+}
+
+.videoops-process-panel button.is-active {
+  background: #242321;
+  color: #fff;
+}
+
+.videoops-process-panel button:disabled {
+  cursor: not-allowed;
+  opacity: 0.38;
+}
+
+.videoops-context-panel,
+.videoops-player-panel {
+  min-width: 0;
+  background: #fbfaf8;
+}
+
+.videoops-context-panel {
+  grid-area: context;
+  padding: 14px;
+}
+
+.videoops-player-panel {
+  grid-area: player;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.videoops-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 38px;
+  padding: 0 12px;
+  border-bottom: 1px solid rgba(40, 36, 32, 0.1);
+}
+
+.videoops-panel-header .videoops-panel-label {
+  margin: 0;
+}
+
+.videoops-panel-header span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.videoops-player-stage {
+  display: grid;
+  place-items: center;
+  min-height: 370px;
+  padding: 18px;
+  background: #e9e8e4;
+}
+
+.videoops-player-stage .video-preview-shell,
+.videoops-player-stage .youtube-player-shell {
+  width: min(100%, 720px);
+  margin: 0;
+}
+
+.videoops-player-empty {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.videoops-context-facts {
+  display: grid;
+  gap: 0;
+  margin: 4px 0 18px;
+}
+
+.videoops-context-facts div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(40, 36, 32, 0.08);
+}
+
+.videoops-context-facts dt,
+.videoops-context-facts dd {
+  margin: 0;
+  font-size: 12px;
+}
+
+.videoops-context-facts dt { color: var(--muted); }
+.videoops-context-facts dd { color: var(--ink); font-weight: 700; text-align: right; }
+
+.videoops-evidence-details {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.videoops-evidence-details summary {
+  color: var(--ink);
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.videoops-evidence-details ul {
+  max-height: 140px;
+  overflow: auto;
+  padding-left: 18px;
+}
+
+.videoops-stage-workspace {
+  grid-area: workspace;
+  min-width: 0;
+  padding: 18px;
+  background: #f7f6f3;
+}
+
+.videoops-stage-workspace .videoops-stage-panel {
+  min-height: 170px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.videoops-stage-workspace .videoops-analysis-stage {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  align-items: stretch;
+  justify-content: stretch;
+  gap: 14px;
+}
+
+.videoops-analysis-heading {
+  display: flex;
+  align-items: stretch;
+  flex-direction: column;
+  gap: 18px;
+  margin: 0;
+  padding: 18px;
+  border: 1px solid rgba(40, 36, 32, 0.13);
+  border-radius: 8px;
+  background: #eeece7;
+}
+
+.videoops-analysis-copy {
+  display: grid;
+  gap: 0;
+}
+
+.videoops-analysis-copy h2 {
+  margin-top: 7px;
+  font-size: 21px;
+}
+
+.videoops-analysis-copy > p:last-child {
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.videoops-analysis-control-state {
+  display: grid;
+  gap: 5px;
+  padding: 12px 0;
+  border-top: 1px solid rgba(40, 36, 32, 0.1);
+  border-bottom: 1px solid rgba(40, 36, 32, 0.1);
+}
+
+.videoops-analysis-control-state span {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 850;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.videoops-analysis-control-state strong {
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.videoops-analysis-control-state.is-running strong { color: #16785b; }
+.videoops-analysis-control-state.is-error strong { color: #a13d32; }
+
+.videoops-analysis-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.videoops-analysis-actions .videoops-primary-action,
+.videoops-analysis-actions .videoops-secondary-action {
+  width: 100%;
+}
+
+.videoops-secondary-action {
+  min-height: 42px;
+  padding: 0 16px;
+  border: 1px solid rgba(40, 36, 32, 0.18);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.videoops-secondary-action:disabled {
+  cursor: wait;
+  opacity: 0.5;
+}
+
+.videoops-analysis-console {
+  min-width: 0;
+  min-height: 360px;
+  overflow: hidden;
+  border: 1px solid #303a40;
+  border-radius: 8px;
+  background: #11171a;
+  color: #dce6e8;
+  box-shadow: 0 14px 34px rgba(18, 24, 27, 0.16);
+}
+
+.videoops-analysis-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 15px 18px 12px;
+  border-bottom: 1px solid rgba(180, 215, 220, 0.12);
+}
+
+.videoops-analysis-summary > div:first-child {
+  display: grid;
+  gap: 5px;
+}
+
+.videoops-analysis-summary strong {
+  color: #edf5f6;
+  font-size: 15px;
+  letter-spacing: 0;
+}
+
+.videoops-analysis-kicker {
+  color: #6f9299;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.videoops-analysis-runtime {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.videoops-analysis-runtime span {
+  padding: 3px 6px;
+  border: 1px solid rgba(90, 225, 181, 0.42);
+  border-radius: 3px;
+  color: #67dfb4;
+  font-size: 9px;
+  font-weight: 900;
+}
+
+.videoops-analysis-runtime b {
+  min-width: 48px;
+  color: #a9bdc1;
+  font-size: 12px;
+  text-align: right;
+}
+
+.videoops-analysis-console.is-error .videoops-analysis-runtime span {
+  border-color: rgba(255, 111, 111, 0.48);
+  color: #ff8b8b;
+}
+
+.videoops-analysis-track {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 4px;
+  height: 4px;
+  margin: 0 18px;
+  padding-top: 12px;
+  box-sizing: content-box;
+}
+
+.videoops-analysis-track span {
+  overflow: hidden;
+  border-radius: 2px;
+  background: #2c383d;
+}
+
+.videoops-analysis-track span.is-complete { background: #45c99b; }
+.videoops-analysis-track span.is-degraded { background: #d9a94d; }
+.videoops-analysis-track span.is-error { background: #ed6868; }
+.videoops-analysis-track span.is-running {
+  background: #263d43;
+  position: relative;
+}
+
+.videoops-analysis-track span.is-running::after {
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: #4bc4d4;
+  content: "";
+  animation: videoops-analysis-scan 1.15s ease-in-out infinite alternate;
+}
+
+@keyframes videoops-analysis-scan {
+  from { transform: translateX(-20%); }
+  to { transform: translateX(175%); }
+}
+
+.videoops-analysis-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  margin-top: 12px;
+  background: rgba(180, 215, 220, 0.1);
+  border-top: 1px solid rgba(180, 215, 220, 0.1);
+  border-bottom: 1px solid rgba(180, 215, 220, 0.1);
+}
+
+.videoops-analysis-step {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 64px;
+  padding: 9px 13px;
+  background: #151d20;
+}
+
+.videoops-analysis-step i {
+  width: 7px;
+  height: 7px;
+  border: 1px solid #52666b;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.videoops-analysis-step.is-complete i { border-color: #45c99b; background: #45c99b; box-shadow: 0 0 9px rgba(69, 201, 155, 0.54); }
+.videoops-analysis-step.is-degraded i { border-color: #d9a94d; background: #d9a94d; }
+.videoops-analysis-step.is-error i { border-color: #ed6868; background: #ed6868; }
+.videoops-analysis-step.is-running i { border-color: #4bc4d4; background: #4bc4d4; box-shadow: 0 0 10px rgba(75, 196, 212, 0.7); animation: videoops-analysis-pulse 1s ease-in-out infinite; }
+
+@keyframes videoops-analysis-pulse {
+  50% { opacity: 0.35; }
+}
+
+.videoops-analysis-step > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.videoops-analysis-step strong {
+  color: #dce6e8;
+  font-size: 11px;
+}
+
+.videoops-analysis-step span {
+  overflow: hidden;
+  color: #82979c;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.videoops-analysis-step small {
+  color: #60757a;
+  font-size: 9px;
+  font-weight: 800;
+}
+
+.videoops-analysis-step.is-complete small { color: #62d7ae; }
+.videoops-analysis-step.is-degraded small { color: #e0b65f; }
+.videoops-analysis-step.is-error small { color: #ff8585; }
+.videoops-analysis-step.is-running small { color: #61cbd8; }
+
+.videoops-analysis-log {
+  min-height: 166px;
+  max-height: 270px;
+  overflow: auto;
+  padding: 0 16px 14px;
+  background-color: #0d1214;
+  background-image: linear-gradient(rgba(132, 166, 172, 0.035) 1px, transparent 1px);
+  background-size: 100% 22px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.videoops-analysis-logbar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  background: #0d1214;
+  color: #668086;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.videoops-analysis-logbar span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #45c99b;
+}
+
+.videoops-analysis-logbar b {
+  margin-left: auto;
+  color: #405459;
+  font-size: inherit;
+}
+
+.videoops-analysis-log ol {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.videoops-analysis-log li {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 9px;
+  color: #a8b9bd;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.videoops-analysis-log time { color: #4c696f; }
+.videoops-analysis-log li:last-child span { color: #d9e8ea; }
+
+@media (prefers-reduced-motion: reduce) {
+  .videoops-analysis-track span.is-running::after,
+  .videoops-analysis-step.is-running i { animation: none; }
+}
+
+@media (max-width: 1000px) {
+  .videoops-job-workspace {
+    grid-template-columns: 170px minmax(0, 1fr);
+    grid-template-areas:
+      "toolbar toolbar"
+      "process player"
+      "context context"
+      "workspace workspace";
+  }
+
+  .videoops-process-panel { min-height: 360px; }
+}
+
+@media (max-width: 860px) {
+  .videoops-stage-workspace .videoops-analysis-stage { grid-template-columns: 1fr; }
+  .videoops-analysis-heading { min-height: 0; }
+  .videoops-analysis-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 680px) {
+  .videoops-job-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "toolbar" "player" "process" "context" "workspace";
+  }
+
+  .videoops-workspace-toolbar > span { display: none; }
+  .videoops-process-panel { min-height: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .videoops-process-panel .videoops-panel-label { grid-column: 1 / -1; }
+  .videoops-process-panel button { grid-template-columns: 1fr; justify-items: center; text-align: center; }
+  .videoops-process-panel button span { display: none; }
+  .videoops-player-stage { min-height: 240px; padding: 10px; }
+  .videoops-stage-workspace { padding: 12px; }
+  .videoops-analysis-actions { grid-template-columns: 1fr; }
+  .videoops-analysis-steps { grid-template-columns: 1fr; }
+}
+
 
 .youtube-highlight-list {
   display: grid;
@@ -2338,4 +2900,421 @@ textarea:focus-visible {
   color: var(--muted);
   font-size: 13px;
   line-height: 1.55;
+}
+
+.videoops-job-workspace {
+  display: grid;
+  gap: 18px;
+}
+
+.videoops-stage-nav {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid rgba(69, 52, 38, 0.1);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.58);
+}
+
+.videoops-stage-nav button {
+  min-height: 40px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.videoops-stage-nav button:hover,
+.videoops-stage-nav button.is-active {
+  background: var(--ink);
+  color: #fff;
+}
+
+.videoops-stage-nav button:disabled {
+  cursor: not-allowed;
+  opacity: 0.38;
+}
+
+.videoops-stage-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 180px;
+  padding: 26px;
+  border: 1px solid rgba(69, 52, 38, 0.1);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.videoops-stage-panel h2 {
+  margin: 4px 0 8px;
+  color: var(--ink);
+  font-size: 24px;
+}
+
+.videoops-stage-panel p:not(.videoops-eyebrow) {
+  max-width: 620px;
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.videoops-eyebrow {
+  margin: 0;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.videoops-primary-action {
+  flex: 0 0 auto;
+  min-height: 42px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.videoops-primary-action:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+.videoops-field {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.videoops-field select,
+.videoops-field input,
+.videoops-field textarea {
+  min-width: 240px;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid rgba(69, 52, 38, 0.16);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+}
+
+.videoops-field textarea {
+  min-height: 88px;
+  padding-top: 10px;
+  resize: vertical;
+}
+
+.videoops-confirmation-stage {
+  display: block;
+}
+
+.videoops-confirmation-shell {
+  width: 100%;
+  margin-top: 18px;
+}
+
+.videoops-confirmation-intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding-bottom: 16px;
+}
+
+.videoops-confirmation-intro > span {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.videoops-confirmation-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 0.78fr) minmax(420px, 1.35fr);
+  overflow: hidden;
+  border: 1px solid rgba(40, 36, 32, 0.16);
+  border-radius: 8px 8px 0 0;
+}
+
+.videoops-detection-panel,
+.videoops-context-form {
+  min-width: 0;
+  padding: 20px;
+}
+
+.videoops-detection-panel {
+  background: #242321;
+  color: #f3f1ed;
+}
+
+.videoops-context-form {
+  background: #fff;
+}
+
+.videoops-confirm-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 30px;
+  margin-bottom: 20px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(40, 36, 32, 0.1);
+}
+
+.videoops-detection-panel .videoops-confirm-section-heading {
+  border-bottom-color: rgba(255, 255, 255, 0.12);
+}
+
+.videoops-confirm-section-heading > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.videoops-confirm-section-heading span {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  color: var(--accent);
+  font-size: 9px;
+  font-weight: 900;
+}
+
+.videoops-confirm-section-heading strong {
+  font-size: 13px;
+}
+
+.videoops-confirm-section-heading small {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.videoops-detection-panel .videoops-confirm-section-heading small {
+  color: #aaa7a1;
+}
+
+.videoops-detection-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 4px 12px;
+  margin-bottom: 12px;
+}
+
+.videoops-detection-result > span {
+  grid-column: 1 / -1;
+  color: #aaa7a1;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.videoops-detection-result strong {
+  overflow-wrap: anywhere;
+  font-size: 22px;
+  line-height: 1.2;
+}
+
+.videoops-detection-result em {
+  color: #70d9b1;
+  font-size: 14px;
+  font-style: normal;
+  font-weight: 850;
+}
+
+.videoops-detection-panel meter {
+  display: block;
+  width: 100%;
+  height: 5px;
+  margin: 0 0 12px;
+  border: 0;
+  background: #484642;
+}
+
+.videoops-detection-panel meter::-webkit-meter-bar {
+  border: 0;
+  border-radius: 2px;
+  background: #484642;
+}
+
+.videoops-detection-panel meter::-webkit-meter-optimum-value {
+  border-radius: 2px;
+  background: #70d9b1;
+}
+
+.videoops-detection-panel meter::-moz-meter-bar {
+  border-radius: 2px;
+  background: #70d9b1;
+}
+
+.videoops-detection-panel .videoops-detection-note {
+  margin-bottom: 14px;
+  color: #bcb8b1;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.videoops-detection-reasons {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 18px;
+  padding: 0;
+  color: #cac7c1;
+  font-size: 10px;
+  list-style: none;
+}
+
+.videoops-detection-reasons li {
+  padding-left: 12px;
+  position: relative;
+}
+
+.videoops-detection-reasons li::before {
+  position: absolute;
+  left: 0;
+  color: #70d9b1;
+  content: "+";
+}
+
+.videoops-detection-panel .videoops-field {
+  margin: 0;
+  color: #f3f1ed;
+}
+
+.videoops-confirmation-shell .videoops-field input,
+.videoops-confirmation-shell .videoops-field select,
+.videoops-confirmation-shell .videoops-field textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.videoops-detection-panel .videoops-field select {
+  border-color: #5a5752;
+  background: #302f2c;
+  color: #f3f1ed;
+}
+
+.videoops-context-form > .videoops-field:nth-of-type(2) textarea {
+  min-height: 106px;
+}
+
+.videoops-trusted-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.videoops-context-caution {
+  padding-left: 10px;
+  border-left: 2px solid rgba(191, 90, 54, 0.45);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.videoops-confirmation-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 18px;
+  min-height: 70px;
+  padding: 12px 16px;
+  border: 1px solid rgba(40, 36, 32, 0.16);
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+  background: #eeece7;
+}
+
+.videoops-confirmation-footer > div {
+  display: grid;
+  gap: 3px;
+}
+
+.videoops-confirmation-footer strong {
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.videoops-confirmation-footer span {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.videoops-confirmation-footer > p {
+  color: #a13d32;
+  font-size: 11px;
+}
+
+.videoops-portrait {
+  width: min(720px, 100%);
+}
+
+.videoops-portrait-units {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+}
+
+.videoops-portrait-unit {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid rgba(69, 52, 38, 0.12);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+
+.videoops-portrait-unit span {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+@media (max-width: 720px) {
+  .videoops-stage-nav {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .videoops-stage-panel {
+    align-items: stretch;
+    flex-direction: column;
+    padding: 20px;
+  }
+
+  .videoops-confirmation-intro,
+  .videoops-confirmation-footer {
+    align-items: stretch;
+    grid-template-columns: 1fr;
+  }
+
+  .videoops-confirmation-intro { display: grid; gap: 8px; }
+  .videoops-confirmation-grid { grid-template-columns: 1fr; }
+  .videoops-trusted-fields { grid-template-columns: 1fr; }
+  .videoops-confirmation-footer .videoops-primary-action { width: 100%; }
 }

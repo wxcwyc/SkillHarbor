@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 
 import { buildDomainKey, parseReuseScope, parseTags } from "../../../../src/video/archive";
 import { createVideoAsset } from "../../../../src/video/asset-store";
+import { createVideoOpsJob } from "../../../../src/video/job-store";
 import type { VideoContentType } from "../../../../src/video/types";
 import { ingestLocalVideo, LOCAL_VIDEO_UPLOAD_DIR } from "../../../../src/youtube/local-ingest";
 import type { IngestLocalVideoFn } from "../../../../src/youtube/local-ingest";
@@ -97,7 +98,14 @@ export async function handleUpload(
         unavailableSignals: media.unavailable
       }
     });
-    return NextResponse.json({ videoId: result.videoId, assetId: asset.id, asset });
+    const job = createVideoOpsJob({
+      sourceAssetIds: [asset.id],
+      objective: "growth",
+      targetPlatform: "douyin",
+      contentType: asset.contentType ?? "unknown",
+      status: "pending",
+    });
+    return NextResponse.json({ videoId: result.videoId, assetId: asset.id, asset, job });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Upload failed" },

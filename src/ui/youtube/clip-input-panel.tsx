@@ -1,9 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { extractYoutubeVideoId } from "../../youtube/youtube-url";
 
 type UploadState = "idle" | "uploading" | "done" | "error";
 type VideoIngestAsset = {
@@ -14,162 +13,43 @@ type VideoIngestAsset = {
 };
 type IngestResult = {
   asset: VideoIngestAsset;
+  jobId?: string;
   message: string;
 };
 
-type ContentProfileOption = {
-  id: string;
-  name: string;
-  label: string;
-  tagline: string;
-  color: string;
-  bg: string;
-  keywords: string[];
+type LocalUploadResult = {
+  error?: string;
+  job?: { id?: string };
 };
 
-const CONTENT_TYPES: ContentProfileOption[] = [
-  {
-    id: "game",
-    name: "游戏",
-    label: "Game",
-    tagline: "操作、反杀、团战、关键战局",
-    color: "#4caf7d",
-    bg: "linear-gradient(135deg,rgba(30,58,38,0.95) 0%,rgba(18,40,28,0.98) 100%)",
-    keywords: ["团战", "击杀", "反杀", "Boss战", "关键时刻"]
-  },
-  {
-    id: "short_drama",
-    name: "短剧/剧情",
-    label: "Drama",
-    tagline: "冲突、误会、反转、悬念",
-    color: "#c9943a",
-    bg: "linear-gradient(135deg,rgba(58,40,18,0.95) 0%,rgba(40,26,10,0.98) 100%)",
-    keywords: ["反转", "冲突", "误会", "真相", "下一秒"]
-  },
-  {
-    id: "seeding",
-    name: "种草/带货",
-    label: "Commerce",
-    tagline: "痛点、实测、卖点、合规 CTA",
-    color: "#d06b54",
-    bg: "linear-gradient(135deg,rgba(76,32,28,0.95) 0%,rgba(42,18,16,0.98) 100%)",
-    keywords: ["痛点", "实测", "适合", "产品", "购买"]
-  },
-  {
-    id: "knowledge",
-    name: "知识科普",
-    label: "Knowledge",
-    tagline: "问题、结论、例子、总结",
-    color: "#6ab4d8",
-    bg: "linear-gradient(135deg,rgba(18,38,58,0.95) 0%,rgba(10,24,40,0.98) 100%)",
-    keywords: ["为什么", "原理", "误区", "结论", "例子"]
-  },
-  {
-    id: "local_life",
-    name: "探店/本地生活",
-    label: "Local",
-    tagline: "环境、体验、避坑、推荐",
-    color: "#6fa84e",
-    bg: "linear-gradient(135deg,rgba(36,58,24,0.95) 0%,rgba(18,35,14,0.98) 100%)",
-    keywords: ["探店", "环境", "人均", "避坑", "推荐"]
-  },
-  {
-    id: "tutorial",
-    name: "教程/评测",
-    label: "How-to",
-    tagline: "步骤、对比、结果、适用人群",
-    color: "#7b5ea7",
-    bg: "linear-gradient(135deg,rgba(45,34,70,0.95) 0%,rgba(26,20,44,0.98) 100%)",
-    keywords: ["教程", "步骤", "评测", "对比", "优缺点"]
-  }
-];
-
 const PLATFORMS = ["YouTube", "B站", "TikTok", "抖音", "小红书", "本地上传"];
-const TARGET_PLATFORMS = [
-  { label: "抖音", value: "douyin" },
-  { label: "TikTok", value: "tiktok" },
-  { label: "小红书", value: "xiaohongshu" },
-  { label: "YouTube", value: "youtube" },
-  { label: "B站", value: "bilibili" }
-];
-const OBJECTIVES = [
-  { label: "传播增长", value: "growth" },
-  { label: "引流种草", value: "seeding" },
-  { label: "知识转化", value: "education" },
-  { label: "品牌曝光", value: "brand" }
-];
 
 export function ClipInputPanel() {
   const router = useRouter();
-
-  const [selectedContent, setSelectedContent] = useState<ContentProfileOption | null>(null);
-  const [activeKeywords, setActiveKeywords] = useState<string[]>([]);
 
   const [url, setUrl] = useState("");
   const [urlError, setUrlError] = useState<string | null>(null);
   const [isIngesting, setIsIngesting] = useState(false);
   const [ingestResult, setIngestResult] = useState<IngestResult | null>(null);
-  const [objective, setObjective] = useState(OBJECTIVES[0].value);
-  const [targetPlatform, setTargetPlatform] = useState(TARGET_PLATFORMS[0].value);
-  const [domainLabel, setDomainLabel] = useState("");
-  const [reuseScope, setReuseScope] = useState<"asset" | "domain" | "global">("domain");
 
   const [uploadState, setUploadState] = useState<UploadState>("idle");
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadedBytes, setUploadedBytes] = useState(0);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadRequestRef = useRef<XMLHttpRequest | null>(null);
 
-  function selectContent(profile: ContentProfileOption) {
-    if (selectedContent?.id === profile.id) {
-      setSelectedContent(null);
-      setActiveKeywords([]);
-    } else {
-      setSelectedContent(profile);
-      setActiveKeywords([]);
-    }
-  }
+  useEffect(() => () => uploadRequestRef.current?.abort(), []);
 
-  function toggleKeyword(kw: string) {
-    setActiveKeywords((prev) =>
-      prev.includes(kw) ? prev.filter((k) => k !== kw) : [...prev, kw]
-    );
-  }
-
-  function buildClipUrl(videoId: string) {
-    const params = new URLSearchParams();
-    if (selectedContent) params.set("contentType", selectedContent.id);
-    params.set("objective", objective);
-    params.set("targetPlatform", targetPlatform);
-    const kws = activeKeywords.length > 0 ? activeKeywords : (selectedContent?.keywords.slice(0, 3) ?? []);
-    if (kws.length > 0) params.set("keywords", kws.join(","));
-    const qs = params.toString();
-    return `/clip/${encodeURIComponent(videoId)}${qs ? `?${qs}` : ""}`;
-  }
-
-  function domainPlaceholder() {
-    switch (selectedContent?.id) {
-      case "game":
-        return "例如：Valorant、王者荣耀、原神";
-      case "short_drama":
-        return "例如：剧名、账号名、人物线";
-      case "seeding":
-        return "例如：品牌/品类/产品名";
-      case "local_life":
-        return "例如：城市/店名/品类";
-      default:
-        return "例如：具体系列、主题、产品或账号";
-    }
+  function buildJobUrl(jobId: string) {
+    return `/clip/jobs/${encodeURIComponent(jobId)}`;
   }
 
   async function handleUrlSubmit() {
     setUrlError(null);
     setIngestResult(null);
-    const videoId = extractYoutubeVideoId(url);
-    if (videoId) {
-      router.push(buildClipUrl(videoId));
-      return;
-    }
-
     try {
       setIsIngesting(true);
       const res = await fetch("/api/video/ingest", {
@@ -177,21 +57,14 @@ export function ClipInputPanel() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           url,
-          contentType: selectedContent?.id,
-          domainLabel: domainLabel.trim() || undefined,
-          reuseScope,
-          tags: [
-            ...(activeKeywords.length > 0 ? activeKeywords : (selectedContent?.keywords.slice(0, 3) ?? [])),
-            targetPlatform,
-            objective
-          ].join(",")
         })
       });
-      const body = (await res.json()) as { asset?: VideoIngestAsset; error?: string };
+      const body = (await res.json()) as { asset?: VideoIngestAsset; job?: { id?: string }; error?: string };
       if (!res.ok) throw new Error(body.error ?? "无法识别的视频链接，请检查后重试");
       if (body.asset?.needsUpload) {
         setIngestResult({
           asset: body.asset,
+          jobId: body.job?.id,
           message: `已识别为 ${body.asset.source ?? "受限平台"}，该平台需要上传原视频后继续分析`
         });
         setUrlError("该平台需要上传原视频后继续分析");
@@ -200,6 +73,7 @@ export function ClipInputPanel() {
       if (body.asset?.id) {
         setIngestResult({
           asset: body.asset,
+          jobId: body.job?.id,
           message: `已识别为 ${body.asset.source ?? "视频平台"}，可以进入剪辑工作台`
         });
         return;
@@ -212,8 +86,8 @@ export function ClipInputPanel() {
     }
   }
 
-  function continueWithAsset(assetId: string) {
-    router.push(buildClipUrl(assetId));
+  function continueWithJob(jobId: string) {
+    router.push(buildJobUrl(jobId));
   }
 
   async function handleFile(file: File) {
@@ -223,33 +97,53 @@ export function ClipInputPanel() {
     }
     setUploadState("uploading");
     setUploadError(null);
+    setUploadFile(file);
+    setUploadProgress(0);
+    setUploadedBytes(0);
     try {
       const form = new FormData();
       form.append("file", file);
-      if (selectedContent) {
-        form.append("contentType", selectedContent.id);
-      }
-      if (domainLabel.trim()) {
-        form.append("domainLabel", domainLabel.trim());
-      }
-      form.append("reuseScope", reuseScope);
-      const tags = [
-        ...(activeKeywords.length > 0 ? activeKeywords : (selectedContent?.keywords.slice(0, 3) ?? [])),
-        targetPlatform,
-        objective
-      ];
-      if (tags.length > 0) {
-        form.append("tags", tags.join(","));
-      }
-      const res = await fetch("/api/youtube/local-upload", { method: "POST", body: form });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error ?? "上传失败");
+      const body = await new Promise<LocalUploadResult>((resolve, reject) => {
+        const request = new XMLHttpRequest();
+        uploadRequestRef.current = request;
+        request.open("POST", "/api/youtube/local-upload");
+        request.responseType = "json";
+        request.upload.onprogress = (event) => {
+          if (!event.lengthComputable || event.total <= 0) return;
+          setUploadedBytes(event.loaded);
+          setUploadProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+        };
+        request.onload = () => {
+          uploadRequestRef.current = null;
+          const response = request.response as LocalUploadResult | null;
+          if (request.status < 200 || request.status >= 300) {
+            reject(new Error(response?.error ?? `上传失败 (${request.status})`));
+            return;
+          }
+          resolve(response ?? {});
+        };
+        request.onerror = () => {
+          uploadRequestRef.current = null;
+          reject(new Error("上传连接中断，请检查网络后重试"));
+        };
+        request.onabort = () => {
+          uploadRequestRef.current = null;
+          reject(new Error("上传已取消"));
+        };
+        request.send(form);
+      });
       setUploadState("done");
-      router.push(buildClipUrl(body.assetId ?? body.videoId));
+      if (!body.job?.id) throw new Error("上传成功但未创建视频任务");
+      router.push(buildJobUrl(body.job.id));
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : "上传失败");
       setUploadState("error");
     }
+  }
+
+  function formatBytes(bytes: number) {
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
   function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -269,8 +163,8 @@ export function ClipInputPanel() {
       {/* Hero */}
       <div style={s.hero}>
         <div style={s.heroLabel}>VideoOps</div>
-        <h1 style={s.heroTitle}>VideoOps 智能剪辑工作台</h1>
-        <p style={s.heroSub}>粘贴平台链接或上传本地视频，先识别来源与内容类型，再生成面向传播、引流、种草的剪辑方案。</p>
+        <h1 style={s.heroTitle}>创建视频任务</h1>
+        <p style={s.heroSub}>输入视频链接或上传原文件，系统会自动识别内容并生成可编辑的剪辑方案。</p>
         <Link href="/clip/library" style={s.libraryLink}>查看素材库</Link>
       </div>
 
@@ -278,138 +172,6 @@ export function ClipInputPanel() {
         {PLATFORMS.map((platform) => (
           <span key={platform} style={s.platformChip}>{platform}</span>
         ))}
-      </div>
-
-      <div style={s.objectiveRow}>
-        <span style={s.kwLabel}>运营目标</span>
-        <div style={s.kwChips}>
-          {OBJECTIVES.map((item) => {
-            const active = objective === item.value;
-            return (
-              <button
-                key={item.value}
-                style={{
-                  ...s.kwChip,
-                  background: active ? "var(--accent)" : "rgba(255,255,255,0.06)",
-                  color: active ? "#fff" : "var(--muted)",
-                  border: active ? "1px solid var(--accent)" : "1px solid var(--line)"
-                }}
-                onClick={() => setObjective(item.value)}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div style={s.objectiveRow}>
-        <span style={s.kwLabel}>目标平台</span>
-        <div style={s.kwChips}>
-          {TARGET_PLATFORMS.map((item) => {
-            const active = targetPlatform === item.value;
-            return (
-              <button
-                key={item.value}
-                style={{
-                  ...s.kwChip,
-                  background: active ? "var(--signal)" : "rgba(255,255,255,0.06)",
-                  color: active ? "#fff" : "var(--muted)",
-                  border: active ? "1px solid var(--signal)" : "1px solid var(--line)"
-                }}
-                onClick={() => setTargetPlatform(item.value)}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Content profile cards */}
-      <div style={s.gameGrid}>
-        {CONTENT_TYPES.map((profile) => {
-          const active = selectedContent?.id === profile.id;
-          return (
-            <button
-              key={profile.id}
-              style={{
-                ...s.gameCard,
-                background: profile.bg,
-                outline: active ? `2.5px solid ${profile.color}` : "2px solid transparent",
-                boxShadow: active ? `0 0 0 1px ${profile.color}40, 0 8px 32px ${profile.color}22` : "0 2px 12px rgba(0,0,0,0.3)"
-              }}
-              onClick={() => selectContent(profile)}
-            >
-              <span style={s.gameNameEn}>{profile.label}</span>
-              <span style={{ ...s.gameName, color: profile.color }}>{profile.name}</span>
-              <span style={s.gameTagline}>{profile.tagline}</span>
-              {active && (
-                <span style={{ ...s.gameActiveBadge, background: profile.color }}>已选</span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Keyword chips — shown when a content profile is selected */}
-      {selectedContent && (
-        <div style={s.kwSection}>
-          <span style={s.kwLabel}>剪辑关注点（可多选）</span>
-          <div style={s.kwChips}>
-            {selectedContent.keywords.map((kw) => {
-              const on = activeKeywords.includes(kw);
-              return (
-                <button
-                  key={kw}
-                  style={{
-                    ...s.kwChip,
-                    background: on ? selectedContent.color : "rgba(255,255,255,0.06)",
-                    color: on ? "#fff" : "rgba(255,255,255,0.65)",
-                    border: on ? `1px solid ${selectedContent.color}` : "1px solid rgba(255,255,255,0.12)"
-                  }}
-                  onClick={() => toggleKeyword(kw)}
-                >
-                  {kw}
-                </button>
-              );
-            })}
-          </div>
-          <p style={s.kwHint}>未选则使用该内容类型的默认关注点</p>
-        </div>
-      )}
-
-      <div style={s.archiveSection}>
-        <label style={s.sectionLabel} htmlFor="clip-domain-label">具体名称</label>
-        <input
-          id="clip-domain-label"
-          aria-label="具体名称"
-          type="text"
-          style={s.textInput}
-          placeholder={domainPlaceholder()}
-          value={domainLabel}
-          onChange={(event) => setDomainLabel(event.target.value)}
-        />
-        <div style={s.scopeRow} aria-label="复用范围">
-          {[
-            { label: "仅本视频", value: "asset" as const },
-            { label: "同类可复用", value: "domain" as const },
-            { label: "全局素材", value: "global" as const }
-          ].map((item) => (
-            <button
-              key={item.value}
-              type="button"
-              style={{
-                ...s.scopeBtn,
-                ...(reuseScope === item.value ? s.scopeBtnActive : {})
-              }}
-              onClick={() => setReuseScope(item.value)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-        <p style={s.kwHint}>用于素材入库和复用边界；同一游戏、产品或系列内才会推荐复用。</p>
       </div>
 
       {/* Input card */}
@@ -429,7 +191,7 @@ export function ClipInputPanel() {
             <button
               style={{
                 ...s.primaryBtn,
-                background: selectedContent ? selectedContent.color : "var(--accent)",
+                background: "var(--accent)",
                 opacity: url.trim() ? 1 : 0.45,
                 cursor: url.trim() ? "pointer" : "not-allowed"
               }}
@@ -445,15 +207,11 @@ export function ClipInputPanel() {
               <div>
                 <strong style={s.resultTitle}>{ingestResult.message}</strong>
                 <p style={s.hint}>
-                  当前目标：
-                  {OBJECTIVES.find((item) => item.value === objective)?.label}
-                  {" / "}
-                  {TARGET_PLATFORMS.find((item) => item.value === targetPlatform)?.label}
-                  。受限平台不会绕过登录或抓取保护内容，请上传源视频继续。
+                  受限平台不会绕过登录或抓取保护内容，请上传源视频继续。
                 </p>
               </div>
-              {!ingestResult.asset.needsUpload && (
-                <button style={s.secondaryBtn} onClick={() => continueWithAsset(ingestResult.asset.id)}>
+              {!ingestResult.asset.needsUpload && ingestResult.jobId && (
+                <button style={s.secondaryBtn} onClick={() => continueWithJob(ingestResult.jobId!)}>
                   进入剪辑
                 </button>
               )}
@@ -471,13 +229,35 @@ export function ClipInputPanel() {
             onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
             onDragLeave={() => setIsDragging(false)}
             onDrop={onDrop}
-            onClick={() => fileInputRef.current?.click()}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => e.key === "Enter" && fileInputRef.current?.click()}
+            onClick={() => uploadState !== "uploading" && fileInputRef.current?.click()}
+            role={uploadState === "uploading" ? undefined : "button"}
+            tabIndex={uploadState === "uploading" ? undefined : 0}
+            onKeyDown={(e) => uploadState !== "uploading" && e.key === "Enter" && fileInputRef.current?.click()}
           >
             {uploadState === "uploading" ? (
-              <span style={s.dropZoneText}>上传中…</span>
+              <div style={s.uploadProgressPanel}>
+                <div style={s.uploadProgressHeader}>
+                  <div style={s.uploadFileInfo}>
+                    <span style={s.uploadStatusDot} />
+                    <div><strong style={s.uploadFileName}>{uploadFile?.name}</strong><span style={s.uploadPhase}>{uploadProgress < 100 ? "正在上传本地视频" : "传输完成，服务器正在建档"}</span></div>
+                  </div>
+                  <strong style={s.uploadPercent}>{uploadProgress}%</strong>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label="本地视频上传进度"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={uploadProgress}
+                  style={s.uploadTrack}
+                >
+                  <span style={{ ...s.uploadTrackValue, width: `${uploadProgress}%` }} />
+                </div>
+                <div style={s.uploadProgressMeta}>
+                  <span>{formatBytes(uploadedBytes)} / {formatBytes(uploadFile?.size ?? 0)}</span>
+                  <span>{uploadProgress < 100 ? "请勿关闭页面" : "正在创建视频资产与任务"}</span>
+                </div>
+              </div>
             ) : (
               <>
                 <span style={s.dropZoneIcon}>⬆</span>
@@ -800,5 +580,72 @@ const s: Record<string, React.CSSProperties> = {
   dropZoneHint: {
     fontSize: 12,
     color: "var(--muted)"
+  },
+  uploadProgressPanel: {
+    width: "100%",
+    display: "grid",
+    gap: 14
+  },
+  uploadProgressHeader: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 16
+  },
+  uploadFileInfo: {
+    minWidth: 0,
+    display: "flex",
+    alignItems: "center",
+    gap: 10
+  },
+  uploadStatusDot: {
+    flex: "0 0 auto",
+    width: 8,
+    height: 8,
+    borderRadius: "50%",
+    background: "#28a87d",
+    boxShadow: "0 0 0 4px rgba(40,168,125,0.12)"
+  },
+  uploadFileName: {
+    display: "block",
+    maxWidth: 560,
+    overflow: "hidden",
+    color: "var(--ink)",
+    fontSize: 13,
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap"
+  },
+  uploadPhase: {
+    display: "block",
+    marginTop: 3,
+    color: "var(--muted)",
+    fontSize: 11
+  },
+  uploadPercent: {
+    color: "#16785b",
+    fontSize: 18,
+    fontVariantNumeric: "tabular-nums"
+  },
+  uploadTrack: {
+    height: 7,
+    overflow: "hidden",
+    borderRadius: 4,
+    background: "rgba(40,36,32,0.1)"
+  },
+  uploadTrackValue: {
+    display: "block",
+    height: "100%",
+    borderRadius: 4,
+    background: "#28a87d",
+    transition: "width 120ms linear"
+  },
+  uploadProgressMeta: {
+    display: "flex",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    gap: 12,
+    color: "var(--muted)",
+    fontSize: 10,
+    fontVariantNumeric: "tabular-nums"
   }
 };

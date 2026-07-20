@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { analyzeVideoAsset } from "../../../../src/video/analyze";
+import { saveVideoAnalysisBundle } from "../../../../src/video/analysis-store";
 import {
   createVideoOpsJob,
   findLatestVideoOpsJobForAsset,
@@ -30,6 +31,7 @@ export async function POST(request: Request) {
       ocrText: body.ocrText,
       visualSummary: body.visualSummary,
     });
+    saveVideoAnalysisBundle(bundle);
     const existing = findLatestVideoOpsJobForAsset(body.assetId);
     const job = existing
       ? updateVideoOpsJob(existing.id, {

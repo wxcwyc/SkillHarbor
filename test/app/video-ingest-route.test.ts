@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, test } from "vitest";
 
 import { __resetVideoAssetStoreForTests } from "../../src/video/asset-store";
+import { __resetVideoOpsJobStoreForTests } from "../../src/video/job-store";
 
 beforeEach(() => {
   __resetVideoAssetStoreForTests();
+  __resetVideoOpsJobStoreForTests();
 });
 
 describe("video ingest api route", () => {
@@ -27,6 +29,7 @@ describe("video ingest api route", () => {
       needsUpload: false,
       platformVideoId: "dQw4w9WgXcQ",
     });
+    expect(payload.job.sourceAssetIds).toEqual([payload.asset.id]);
   });
 
   test("stores archive metadata from the request payload", async () => {
@@ -54,6 +57,7 @@ describe("video ingest api route", () => {
       reuseScope: "domain",
       tags: ["团战", "douyin", "growth"],
     });
+    expect(payload.job.sourceAssetIds).toEqual([payload.asset.id]);
   });
 
   test("rejects missing URL input", async () => {

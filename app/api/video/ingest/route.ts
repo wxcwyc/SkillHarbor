@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { buildDomainKey, parseReuseScope } from "../../../../src/video/archive";
 import { ingestVideoUrl } from "../../../../src/video/ingest";
+import { createVideoOpsJob } from "../../../../src/video/job-store";
 import type { VideoContentType } from "../../../../src/video/types";
 
 export const runtime = "nodejs";
@@ -56,5 +57,12 @@ export async function POST(request: Request) {
     reuseScope,
     tags: parseTags(payload?.tags),
   });
-  return NextResponse.json({ asset });
+  const job = createVideoOpsJob({
+    sourceAssetIds: [asset.id],
+    objective: "growth",
+    targetPlatform: "douyin",
+    contentType: asset.contentType ?? "unknown",
+    status: "pending",
+  });
+  return NextResponse.json({ asset, job });
 }

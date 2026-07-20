@@ -137,6 +137,9 @@ export type VideoOpsJobStatus =
   | "pending"
   | "analyzing"
   | "analyzed"
+  | "portraiting"
+  | "portrait_ready"
+  | "portrait_confirmed"
   | "planned"
   | "rendering"
   | "rendered"
@@ -150,6 +153,7 @@ export type VideoOpsJob = {
   contentType: VideoContentType;
   status: VideoOpsJobStatus;
   analysisBundleIds: string[];
+  portraitIds: string[];
   clipAssetIds: string[];
   planIds: string[];
   renderResultIds: string[];

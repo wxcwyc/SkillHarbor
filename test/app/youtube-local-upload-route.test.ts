@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { handleUpload } from "../../app/api/youtube/local-upload/handler";
 import { __resetVideoAssetStoreForTests } from "../../src/video/asset-store";
+import { __resetVideoOpsJobStoreForTests } from "../../src/video/job-store";
 
 const mockIngest = vi.fn();
 const noopSaveFile = vi.fn().mockResolvedValue(undefined);
@@ -22,6 +23,7 @@ function makeFormData(filename: string, type: string, sizeBytes = 32): FormData 
 
 beforeEach(() => {
   __resetVideoAssetStoreForTests();
+  __resetVideoOpsJobStoreForTests();
   mockIngest.mockReset();
   noopSaveFile.mockReset();
   noopAnalyzeMedia.mockReset();
@@ -36,6 +38,7 @@ describe("handleUpload", () => {
     const body = await res.json();
     expect(body.videoId).toBe("local:abc123");
     expect(body.assetId).toMatch(/^video_asset_/);
+    expect(body.job.sourceAssetIds).toEqual([body.assetId]);
   });
 
   it("passes analyzed media duration into local ingest", async () => {
