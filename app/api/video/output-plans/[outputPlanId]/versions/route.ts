@@ -10,8 +10,15 @@ export async function GET(_request: Request, context: Context) {
   return NextResponse.json({ versions: listOutputPlanVersions(outputPlanId) });
 }
 
-export async function POST(_request: Request, context: Context) {
+export async function POST(request: Request, context: Context) {
   const { outputPlanId } = await context.params;
-  const version = createOutputPlanVersion(outputPlanId);
-  return version ? NextResponse.json({ version }, { status: 201 }) : NextResponse.json({ error: "Output plan not found" }, { status: 404 });
+  const body = await request.json().catch(() => ({})) as { expectedRevision?: number };
+  if (!Number.isInteger(body.expectedRevision)) return NextResponse.json({ error: "expectedRevision is required" }, { status: 400 });
+  try {
+    const version = createOutputPlanVersion(outputPlanId, body.expectedRevision);
+    return version ? NextResponse.json({ version }, { status: 201 }) : NextResponse.json({ error: "Output plan not found" }, { status: 404 });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Output plan version failed";
+    return NextResponse.json({ error: message }, { status: /revision conflict/i.test(message) ? 409 : 422 });
+  }
 }

@@ -161,8 +161,41 @@ export function listOutputPlans(filter: { campaignId?: string; jobId?: string } 
   return [...plans.values()]
     .filter((plan) => !filter.campaignId || plan.campaignId === filter.campaignId)
     .filter((plan) => !filter.jobId || plan.jobId === filter.jobId)
+    .filter((plan) => plan.status !== "deleted")
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
     .map(clone);
+}
+
+export function duplicateOutputPlan(id: string) {
+  ensureLoaded();
+  const existing = plans.get(id);
+  if (!existing || existing.status === "deleted") return null;
+  const timestamp = new Date().toISOString();
+  const duplicate: OutputPlan = {
+    ...clone(existing),
+    id: `${existing.campaignId}_output_copy_${Math.random().toString(36).slice(2, 10)}`,
+    revision: 1,
+    status: "active",
+    angle: `${existing.angle}（副本）`,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+  validate(duplicate);
+  plans.set(duplicate.id, duplicate);
+  persist();
+  return clone(duplicate);
+}
+
+export function deleteOutputPlan(id: string, expectedRevision: number) {
+  ensureLoaded();
+  const existing = plans.get(id);
+  if (!existing) return null;
+  if (existing.revision !== expectedRevision) throw new Error(`Output plan revision conflict: expected ${expectedRevision}, current ${existing.revision}`);
+  if (existing.status !== "active") throw new Error("Only active output plans can be deleted");
+  const deleted: OutputPlan = { ...existing, status: "deleted", revision: existing.revision + 1, updatedAt: new Date().toISOString() };
+  plans.set(id, deleted);
+  persist();
+  return clone(deleted);
 }
 
 export function markOutputPlansStaleByCampaign(campaignId: string) {
@@ -204,10 +237,11 @@ export function updateOutputPlan(id: string, expectedRevision: number, update: U
   return clone(updated);
 }
 
-export function createOutputPlanVersion(id: string) {
+export function createOutputPlanVersion(id: string, expectedRevision?: number) {
   ensureLoaded();
   const plan = plans.get(id);
   if (!plan) return null;
+  if (expectedRevision !== undefined && plan.revision !== expectedRevision) throw new Error(`Output plan revision conflict: expected ${expectedRevision}, current ${plan.revision}`);
   const version = Math.max(0, ...[...versions.values()].filter((item) => item.outputPlanId === id).map((item) => item.version)) + 1;
   const record: OutputPlanVersion = {
     id: `output_plan_version_${Math.random().toString(36).slice(2, 10)}`,
@@ -220,6 +254,26 @@ export function createOutputPlanVersion(id: string) {
   versions.set(record.id, record);
   persist();
   return clone(record);
+}
+
+export function restoreOutputPlanVersion(id: string, versionId: string, expectedRevision: number) {
+  ensureLoaded();
+  const existing = plans.get(id);
+  const version = versions.get(versionId);
+  if (!existing || !version || version.outputPlanId !== id) return null;
+  if (existing.revision !== expectedRevision) throw new Error(`Output plan revision conflict: expected ${expectedRevision}, current ${existing.revision}`);
+  const restored: OutputPlan = {
+    ...clone(version.snapshot),
+    id,
+    revision: existing.revision + 1,
+    status: "active",
+    createdAt: existing.createdAt,
+    updatedAt: new Date().toISOString(),
+  };
+  validate(restored);
+  plans.set(id, restored);
+  persist();
+  return clone(restored);
 }
 
 export function listOutputPlanVersions(outputPlanId: string) {

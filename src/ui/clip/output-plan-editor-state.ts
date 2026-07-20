@@ -1,0 +1,84 @@
+import type { OutputAudioSettings, OutputSubtitle, OutputTimelineV1 } from "../../video/output-plan/types";
+
+function clone(timeline: OutputTimelineV1) {
+  return structuredClone(timeline);
+}
+
+export function reorderClip(timeline: OutputTimelineV1, clipId: string, targetId: string) {
+  const next = clone(timeline);
+  const from = next.clips.findIndex((clip) => clip.id === clipId);
+  const to = next.clips.findIndex((clip) => clip.id === targetId);
+  if (from < 0 || to < 0 || from === to) return next;
+  const [clip] = next.clips.splice(from, 1);
+  next.clips.splice(to, 0, clip!);
+  return next;
+}
+
+export function trimClip(timeline: OutputTimelineV1, clipId: string, update: { startMs?: number; endMs?: number }) {
+  const next = clone(timeline);
+  const clip = next.clips.find((item) => item.id === clipId);
+  if (!clip) return next;
+  const startMs = Math.max(0, update.startMs ?? clip.startMs);
+  const endMs = update.endMs ?? clip.endMs;
+  if (endMs - startMs < 500) return next;
+  clip.startMs = startMs;
+  clip.endMs = endMs;
+  return next;
+}
+
+export function splitClip(timeline: OutputTimelineV1, clipId: string, atMs: number) {
+  const next = clone(timeline);
+  const index = next.clips.findIndex((clip) => clip.id === clipId);
+  if (index < 0) return next;
+  const clip = next.clips[index]!;
+  if (atMs - clip.startMs < 500 || clip.endMs - atMs < 500) throw new Error("Split point must leave at least 500ms on both sides");
+  const suffix = Math.round(atMs);
+  next.clips.splice(index, 1,
+    { ...clip, id: `${clip.id}_a_${suffix}`, endMs: atMs, title: `${clip.title} A` },
+    { ...clip, id: `${clip.id}_b_${suffix}`, startMs: atMs, title: `${clip.title} B` },
+  );
+  return next;
+}
+
+export function deleteClip(timeline: OutputTimelineV1, clipId: string) {
+  const next = clone(timeline);
+  next.clips = next.clips.filter((clip) => clip.id !== clipId);
+  return next;
+}
+
+export function toggleClipEnabled(timeline: OutputTimelineV1, clipId: string) {
+  const next = clone(timeline);
+  const clip = next.clips.find((item) => item.id === clipId);
+  if (clip) clip.enabled = !clip.enabled;
+  return next;
+}
+
+export function addSubtitle(timeline: OutputTimelineV1, subtitle: Omit<OutputSubtitle, "id">) {
+  if (!subtitle.text.trim() || subtitle.endMs <= subtitle.startMs) throw new Error("Subtitle text and time range are required");
+  const next = clone(timeline);
+  next.subtitles.push({ ...subtitle, text: subtitle.text.trim(), id: `subtitle_${Math.random().toString(36).slice(2, 10)}` });
+  return next;
+}
+
+export function updateSubtitle(timeline: OutputTimelineV1, id: string, update: Partial<Omit<OutputSubtitle, "id">>) {
+  const next = clone(timeline);
+  const subtitle = next.subtitles.find((item) => item.id === id);
+  if (!subtitle) return next;
+  Object.assign(subtitle, update);
+  return next;
+}
+
+export function deleteSubtitle(timeline: OutputTimelineV1, id: string) {
+  const next = clone(timeline);
+  next.subtitles = next.subtitles.filter((subtitle) => subtitle.id !== id);
+  return next;
+}
+
+export function updateAudio(timeline: OutputTimelineV1, update: Partial<OutputAudioSettings>) {
+  const next = clone(timeline);
+  next.audio = {
+    originalVolume: update.originalVolume ?? next.audio.originalVolume,
+    bgm: update.bgm === undefined ? next.audio.bgm : structuredClone(update.bgm),
+  };
+  return next;
+}

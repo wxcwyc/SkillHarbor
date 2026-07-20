@@ -8,6 +8,18 @@ import { AnalysisConfirmationPanel } from "./analysis-confirmation-panel";
 import { EvidencePanel } from "./evidence-panel";
 import { VideoPortraitPanel, type VideoPortraitPanelValue } from "./video-portrait-panel";
 import { BriefPanel, type BriefPanelValue } from "./brief-panel";
+import type { OutputPlan, OutputPlanVersion, OutputTimelineV1 } from "../../video/output-plan/types";
+import {
+  addSubtitle,
+  deleteClip as deleteOutputClip,
+  deleteSubtitle,
+  reorderClip,
+  splitClip,
+  toggleClipEnabled,
+  trimClip,
+  updateAudio,
+  updateSubtitle,
+} from "./output-plan-editor-state";
 
 declare global {
   interface Window {
@@ -145,6 +157,12 @@ export function VideoEditor({
   const playerRef = useRef<YTPlayer | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const clipStopRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const outputSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const outputSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const outputPlanRef = useRef<OutputPlan | null>(null);
+  const outputSaveSequenceRef = useRef(0);
+  const undoRef = useRef<OutputTimelineV1[]>([]);
+  const redoRef = useRef<OutputTimelineV1[]>([]);
 
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
@@ -165,6 +183,16 @@ export function VideoEditor({
   const [campaigns, setCampaigns] = useState<CampaignPayload[]>([]);
   const [activeCampaign, setActiveCampaign] = useState<CampaignPayload | null>(null);
   const [selectedOutputId, setSelectedOutputId] = useState<string | null>(null);
+  const [activeOutputPlan, setActiveOutputPlan] = useState<OutputPlan | null>(null);
+  const [extraOutputPlans, setExtraOutputPlans] = useState<OutputPlan[]>([]);
+  const [deletedOutputIds, setDeletedOutputIds] = useState<string[]>([]);
+  const [outputVersions, setOutputVersions] = useState<OutputPlanVersion[]>([]);
+  const [outputSaveState, setOutputSaveState] = useState<SaveState>("idle");
+  const [subtitleText, setSubtitleText] = useState("");
+  const [subtitleStyle, setSubtitleStyle] = useState<"clean" | "emphasis" | "minimal">("clean");
+  const [bgmVolume, setBgmVolume] = useState(0.3);
+  const [bgmFadeInMs, setBgmFadeInMs] = useState(500);
+  const [bgmFadeOutMs, setBgmFadeOutMs] = useState(800);
 
   // highlights generation
   const [generating, setGenerating] = useState(false);
@@ -248,6 +276,9 @@ export function VideoEditor({
     return () => {
       if (clipStopRef.current) {
         clearInterval(clipStopRef.current);
+      }
+      if (outputSaveTimerRef.current) {
+        clearTimeout(outputSaveTimerRef.current);
       }
     };
   }, []);
@@ -411,6 +442,160 @@ export function VideoEditor({
     }))));
   }, []);
 
+  const persistOutputPlan = useCallback(async (snapshot: OutputPlan, sequence: number) => {
+    setOutputSaveState("saving");
+    try {
+      const response = await fetch(`/api/video/output-plans/${encodeURIComponent(snapshot.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expectedRevision: snapshot.revision,
+          angle: snapshot.angle,
+          hypothesis: snapshot.hypothesis,
+          targetPlatform: snapshot.targetPlatform,
+          hook: snapshot.hook,
+          storyline: snapshot.storyline,
+          caption: snapshot.caption,
+          cta: snapshot.cta,
+          timeline: snapshot.timeline,
+        }),
+      });
+      const body = await response.json() as { outputPlan?: OutputPlan; error?: string };
+      if (!response.ok || !body.outputPlan) throw new Error(body.error ?? "输出方案保存失败");
+      const latest = outputPlanRef.current;
+      if (latest?.id === snapshot.id) {
+        const merged = { ...latest, revision: body.outputPlan.revision, updatedAt: body.outputPlan.updatedAt };
+        outputPlanRef.current = merged;
+        setActiveOutputPlan(merged);
+      }
+      if (sequence === outputSaveSequenceRef.current) {
+        setOutputSaveState("saved");
+        setTimeout(() => setOutputSaveState("idle"), 1200);
+      }
+    } catch (error) {
+      setOutputSaveState("error");
+      setGenerateError(error instanceof Error ? error.message : "输出方案保存失败");
+    }
+  }, []);
+
+  const queueOutputSave = useCallback((plan: OutputPlan) => {
+    const sequence = ++outputSaveSequenceRef.current;
+    if (outputSaveTimerRef.current) clearTimeout(outputSaveTimerRef.current);
+    outputSaveTimerRef.current = setTimeout(() => {
+      outputSaveQueueRef.current = outputSaveQueueRef.current.then(async () => {
+        const latest = outputPlanRef.current;
+        if (latest?.id === plan.id) await persistOutputPlan(latest, sequence);
+      });
+    }, 600);
+  }, [persistOutputPlan]);
+
+  const applyOutputTimeline = useCallback((timeline: OutputTimelineV1, recordHistory = true) => {
+    const current = outputPlanRef.current;
+    if (!current) return;
+    if (recordHistory) {
+      undoRef.current.push(structuredClone(current.timeline));
+      if (undoRef.current.length > 50) undoRef.current.shift();
+      redoRef.current = [];
+    }
+    const next = { ...current, timeline: structuredClone(timeline) };
+    outputPlanRef.current = next;
+    setActiveOutputPlan(next);
+    setClips(applyPalette(next.timeline.clips.map((clip) => ({
+      id: clip.id, title: clip.title, startMs: clip.startMs, endMs: clip.endMs,
+    }))).map((clip) => ({ ...clip, enabled: next.timeline.clips.find((item) => item.id === clip.id)?.enabled ?? true })));
+    const bgm = next.timeline.audio.bgm;
+    setBgmTrack(bgm ? { url: bgm.url, startMs: bgm.startMs, endMs: bgm.endMs } : null);
+    queueOutputSave(next);
+  }, [queueOutputSave]);
+
+  const loadOutputPlan = useCallback(async (output: CampaignOutputPayload | undefined) => {
+    applyCampaignOutput(output);
+    setActiveOutputPlan(null);
+    outputPlanRef.current = null;
+    undoRef.current = [];
+    redoRef.current = [];
+    setOutputVersions([]);
+    if (!output) return;
+    try {
+      const response = await fetch(`/api/video/output-plans/${encodeURIComponent(output.id)}`);
+      if (!response.ok) return;
+      const body = await response.json() as { outputPlan?: OutputPlan };
+      if (!body.outputPlan) return;
+      outputPlanRef.current = body.outputPlan;
+      setActiveOutputPlan(body.outputPlan);
+      setClips(applyPalette(body.outputPlan.timeline.clips.map((clip) => ({ id: clip.id, title: clip.title, startMs: clip.startMs, endMs: clip.endMs })))
+        .map((clip) => ({ ...clip, enabled: body.outputPlan!.timeline.clips.find((item) => item.id === clip.id)?.enabled ?? true })));
+      const bgm = body.outputPlan.timeline.audio.bgm;
+      setBgmTrack(bgm ? { url: bgm.url, startMs: bgm.startMs, endMs: bgm.endMs } : null);
+      if (bgm) {
+        setBgmVolume(bgm.volume);
+        setBgmFadeInMs(bgm.fadeInMs);
+        setBgmFadeOutMs(bgm.fadeOutMs);
+      }
+      void fetch(`/api/video/output-plans/${encodeURIComponent(output.id)}/versions`)
+        .then(async (result) => result.ok ? result.json() : Promise.reject(new Error("versions unavailable")))
+        .then((value: { versions?: OutputPlanVersion[] }) => setOutputVersions(value.versions ?? []))
+        .catch(() => {});
+    } catch {
+      // Campaign output remains previewable when an older server has no OutputPlan endpoint.
+    }
+  }, [applyCampaignOutput]);
+
+  const applyLoadedOutputPlan = useCallback((plan: OutputPlan) => {
+    outputPlanRef.current = plan;
+    setActiveOutputPlan(plan);
+    setSelectedOutputId(plan.id);
+    setClips(applyPalette(plan.timeline.clips.map((clip) => ({ id: clip.id, title: clip.title, startMs: clip.startMs, endMs: clip.endMs })))
+      .map((clip) => ({ ...clip, enabled: plan.timeline.clips.find((item) => item.id === clip.id)?.enabled ?? true })));
+    const bgm = plan.timeline.audio.bgm;
+    setBgmTrack(bgm ? { url: bgm.url, startMs: bgm.startMs, endMs: bgm.endMs } : null);
+    undoRef.current = [];
+    redoRef.current = [];
+  }, []);
+
+  const duplicateActiveOutput = useCallback(async () => {
+    if (!activeOutputPlan) return;
+    const response = await fetch(`/api/video/output-plans/${encodeURIComponent(activeOutputPlan.id)}/duplicate`, { method: "POST" });
+    const body = await response.json() as { outputPlan?: OutputPlan; error?: string };
+    if (!response.ok || !body.outputPlan) throw new Error(body.error ?? "复制输出方案失败");
+    setExtraOutputPlans((current) => [...current.filter((plan) => plan.id !== body.outputPlan!.id), body.outputPlan!]);
+    setOutputVersions([]);
+    applyLoadedOutputPlan(body.outputPlan);
+  }, [activeOutputPlan, applyLoadedOutputPlan]);
+
+  const deleteActiveOutput = useCallback(async () => {
+    if (!activeOutputPlan) return;
+    const response = await fetch(`/api/video/output-plans/${encodeURIComponent(activeOutputPlan.id)}`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expectedRevision: activeOutputPlan.revision }),
+    });
+    const body = await response.json() as { error?: string };
+    if (!response.ok) throw new Error(body.error ?? "删除输出方案失败");
+    setDeletedOutputIds((current) => [...new Set([...current, activeOutputPlan.id])]);
+    setExtraOutputPlans((current) => current.filter((plan) => plan.id !== activeOutputPlan.id));
+    const next = activeCampaign?.outputs.find((output) => output.id !== activeOutputPlan.id && !deletedOutputIds.includes(output.id));
+    if (next) void loadOutputPlan(next);
+    else {
+      outputPlanRef.current = null;
+      setActiveOutputPlan(null);
+      setSelectedOutputId(null);
+      setClips([]);
+    }
+  }, [activeCampaign, activeOutputPlan, deletedOutputIds, loadOutputPlan]);
+
+  const restoreOutputVersion = useCallback(async (versionId: string) => {
+    if (!activeOutputPlan) return;
+    const response = await fetch(`/api/video/output-plans/${encodeURIComponent(activeOutputPlan.id)}/versions/${encodeURIComponent(versionId)}/restore`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expectedRevision: activeOutputPlan.revision }),
+    });
+    const body = await response.json() as { outputPlan?: OutputPlan; error?: string };
+    if (!response.ok || !body.outputPlan) throw new Error(body.error ?? "恢复历史版本失败");
+    applyLoadedOutputPlan(body.outputPlan);
+  }, [activeOutputPlan, applyLoadedOutputPlan]);
+
   const generateVideoAssetCampaign = useCallback(async () => {
     if (!activeJobId || !activePortrait || !activeBrief) throw new Error("请先完成运营策略确认");
     const response = await fetch("/api/video/campaigns", {
@@ -430,11 +615,11 @@ export function VideoEditor({
     if (!response.ok || !body.campaign) throw new Error(body.message ?? body.error ?? "运营方案生成失败");
     setActiveCampaign(body.campaign);
     setCampaigns((current) => [body.campaign!, ...current.filter((campaign) => campaign.id !== body.campaign!.id)]);
-    applyCampaignOutput(body.campaign.outputs[0]);
+    void loadOutputPlan(body.campaign.outputs[0]);
     if (body.campaign.status === "needs_review") {
       setGenerateError("当前画像没有足够的可定位候选，请补充字幕、可信资料或重新分析后再生成。");
     }
-  }, [activeBrief, activeJobId, activePortrait, applyCampaignOutput]);
+  }, [activeBrief, activeJobId, activePortrait, loadOutputPlan]);
 
   useEffect(() => {
     if (!isGenericAsset || !activeJobId) return;
@@ -447,11 +632,11 @@ export function VideoEditor({
         const current = restored.find((campaign) => campaign.status !== "stale") ?? null;
         setCampaigns(restored);
         setActiveCampaign(current);
-        applyCampaignOutput(current?.outputs[0]);
+        void loadOutputPlan(current?.outputs[0]);
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [activeJobId, applyCampaignOutput, isGenericAsset]);
+  }, [activeJobId, isGenericAsset, loadOutputPlan]);
 
   const handleGenerateHighlights = useCallback(async (opts?: {
     force?: boolean;
@@ -545,10 +730,18 @@ export function VideoEditor({
   }, []);
 
   const toggleClip = useCallback((id: string) => {
+    if (outputPlanRef.current) {
+      applyOutputTimeline(toggleClipEnabled(outputPlanRef.current.timeline, id));
+      return;
+    }
     setClips((prev) => prev.map((c) => (c.id === id ? { ...c, enabled: !c.enabled } : c)));
-  }, []);
+  }, [applyOutputTimeline]);
 
   const updateClipRange = useCallback((clipId: string, update: { startMs?: number; endMs?: number }) => {
+    if (outputPlanRef.current) {
+      applyOutputTimeline(trimClip(outputPlanRef.current.timeline, clipId, update));
+      return;
+    }
     setClips((prev) => prev.map((clip) => {
       if (clip.id !== clipId) return clip;
       const nextStart = Math.max(0, update.startMs ?? clip.startMs);
@@ -556,9 +749,19 @@ export function VideoEditor({
       if (nextEnd - nextStart < 500) return clip;
       return { ...clip, startMs: nextStart, endMs: nextEnd };
     }));
-  }, [durationMs]);
+  }, [applyOutputTimeline, durationMs]);
 
   const updateBgmRange = useCallback((update: { startMs?: number; endMs?: number }) => {
+    const outputPlan = outputPlanRef.current;
+    if (outputPlan?.timeline.audio.bgm) {
+      const bgm = outputPlan.timeline.audio.bgm;
+      applyOutputTimeline(updateAudio(outputPlan.timeline, { bgm: {
+        ...bgm,
+        startMs: Math.max(0, update.startMs ?? bgm.startMs),
+        endMs: Math.min(durationMs || Number.MAX_SAFE_INTEGER, update.endMs ?? bgm.endMs),
+      } }));
+      return;
+    }
     setBgmTrack((current) => {
       if (!current) return current;
       const nextStart = Math.max(0, update.startMs ?? current.startMs);
@@ -566,12 +769,70 @@ export function VideoEditor({
       if (nextEnd - nextStart < 500) return current;
       return { ...current, startMs: nextStart, endMs: nextEnd };
     });
-  }, [durationMs]);
+  }, [applyOutputTimeline, durationMs]);
 
   const applyBgm = useCallback(() => {
     if (!bgmUrl.trim() || !durationMs) return;
+    if (outputPlanRef.current) {
+      applyOutputTimeline(updateAudio(outputPlanRef.current.timeline, { bgm: {
+        url: bgmUrl.trim(), volume: bgmVolume, startMs: 0, endMs: durationMs,
+        fadeInMs: bgmFadeInMs, fadeOutMs: bgmFadeOutMs,
+      } }));
+      return;
+    }
     setBgmTrack({ url: bgmUrl.trim(), startMs: 0, endMs: durationMs });
-  }, [bgmUrl, durationMs]);
+  }, [applyOutputTimeline, bgmFadeInMs, bgmFadeOutMs, bgmUrl, bgmVolume, durationMs]);
+
+  const removeBgm = useCallback(() => {
+    if (outputPlanRef.current) {
+      applyOutputTimeline(updateAudio(outputPlanRef.current.timeline, { bgm: null }));
+      return;
+    }
+    setBgmTrack(null);
+  }, [applyOutputTimeline]);
+
+  const splitSelectedClip = useCallback(() => {
+    const outputPlan = outputPlanRef.current;
+    if (!outputPlan || !selectedClipId) return;
+    try {
+      applyOutputTimeline(splitClip(outputPlan.timeline, selectedClipId, currentMs));
+    } catch (error) {
+      setGenerateError(error instanceof Error ? error.message : "切分失败");
+    }
+  }, [applyOutputTimeline, currentMs, selectedClipId]);
+
+  const deleteSelectedClip = useCallback(() => {
+    const outputPlan = outputPlanRef.current;
+    if (!outputPlan || !selectedClipId) return;
+    applyOutputTimeline(deleteOutputClip(outputPlan.timeline, selectedClipId));
+    setSelectedClipId(null);
+  }, [applyOutputTimeline, selectedClipId]);
+
+  const undoOutputEdit = useCallback(() => {
+    const outputPlan = outputPlanRef.current;
+    const previous = undoRef.current.pop();
+    if (!outputPlan || !previous) return;
+    redoRef.current.push(structuredClone(outputPlan.timeline));
+    applyOutputTimeline(previous, false);
+  }, [applyOutputTimeline]);
+
+  const redoOutputEdit = useCallback(() => {
+    const outputPlan = outputPlanRef.current;
+    const next = redoRef.current.pop();
+    if (!outputPlan || !next) return;
+    undoRef.current.push(structuredClone(outputPlan.timeline));
+    applyOutputTimeline(next, false);
+  }, [applyOutputTimeline]);
+
+  const addOutputSubtitle = useCallback(() => {
+    const outputPlan = outputPlanRef.current;
+    if (!outputPlan || !subtitleText.trim()) return;
+    const clip = outputPlan.timeline.clips.find((item) => item.id === selectedClipId);
+    const startMs = clip?.startMs ?? currentMs;
+    const endMs = clip?.endMs ?? Math.min(durationMs, currentMs + 3_000);
+    applyOutputTimeline(addSubtitle(outputPlan.timeline, { startMs, endMs, text: subtitleText, stylePreset: subtitleStyle }));
+    setSubtitleText("");
+  }, [applyOutputTimeline, currentMs, durationMs, selectedClipId, subtitleStyle, subtitleText]);
 
   const handleConfirmationChange = useCallback((confirmation: unknown) => {
     setEntityConfirmed(Boolean(confirmation));
@@ -616,6 +877,19 @@ export function VideoEditor({
     if (!enabled.length) return;
     setSaveState("saving");
     try {
+      if (isGenericAsset && activeOutputPlan) {
+        const res = await fetch(`/api/video/output-plans/${encodeURIComponent(activeOutputPlan.id)}/versions`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ expectedRevision: activeOutputPlan.revision })
+        });
+        const body = await res.json() as { version?: OutputPlanVersion };
+        if (!res.ok || !body.version) throw new Error();
+        setOutputVersions((current) => [body.version!, ...current]);
+        setSaveState("saved");
+        setTimeout(() => setSaveState("idle"), 3000);
+        return;
+      }
       const plan = buildCompositionPayload();
       const res = await fetch("/api/youtube/highlights/compose", {
         method: "POST",
@@ -629,7 +903,7 @@ export function VideoEditor({
       setSaveState("error");
       setTimeout(() => setSaveState("idle"), 3000);
     }
-  }, [videoId, clips, bgmTrack, aspectRatio, exportTarget]);
+  }, [activeOutputPlan, videoId, clips, bgmTrack, aspectRatio, exportTarget, isGenericAsset]);
 
   const handleRender = useCallback(async () => {
     const enabled = clips.filter((c) => c.enabled);
@@ -669,6 +943,9 @@ export function VideoEditor({
   }, [initialKeywords, handleGenerateHighlights]);
 
   const enabledClips = clips.filter((c) => c.enabled);
+  const visibleCampaignOutputs = activeCampaign?.outputs.filter((output) => !deletedOutputIds.includes(output.id)) ?? [];
+  const visibleExtraOutputs = extraOutputPlans.filter((output) => !deletedOutputIds.includes(output.id));
+  const outputCount = visibleCampaignOutputs.length + visibleExtraOutputs.length;
   const totalEnabledSec = Math.round(
     enabledClips.reduce((sum, c) => sum + (c.endMs - c.startMs), 0) / 1000
   );
@@ -780,12 +1057,21 @@ export function VideoEditor({
                   key={clip.id}
                   role="button"
                   tabIndex={0}
+                  draggable={Boolean(activeOutputPlan)}
                   style={{
                     ...s.clipRow,
                     opacity: clip.enabled ? 1 : 0.42,
                     background: clip.id === selectedClipId ? "rgba(191,90,54,0.16)" : "transparent"
                   }}
                   onClick={() => handleSelectClip(clip)}
+                  onDragStart={(event) => event.dataTransfer.setData("text/plain", clip.id)}
+                  onDragOver={(event) => { if (activeOutputPlan) event.preventDefault(); }}
+                  onDrop={(event) => {
+                    if (!outputPlanRef.current) return;
+                    event.preventDefault();
+                    const sourceId = event.dataTransfer.getData("text/plain");
+                    if (sourceId) applyOutputTimeline(reorderClip(outputPlanRef.current.timeline, sourceId, clip.id));
+                  }}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
                       handleSelectClip(clip);
@@ -876,6 +1162,15 @@ export function VideoEditor({
             <div style={s.previewTime}>
               {selectedClip ? `${fmtMs(selectedClip.startMs)} - ${fmtMs(selectedClip.endMs)}` : fmtMs(currentMs)}
             </div>
+            {activeOutputPlan ? (
+              <div style={s.editActions}>
+                <button type="button" style={s.miniBtn} disabled={!undoRef.current.length} onClick={undoOutputEdit}>撤销</button>
+                <button type="button" style={s.miniBtn} disabled={!redoRef.current.length} onClick={redoOutputEdit}>重做</button>
+                <button type="button" style={s.miniBtn} disabled={!selectedClipId} onClick={splitSelectedClip}>切分</button>
+                <button type="button" style={s.miniBtn} disabled={!selectedClipId} onClick={deleteSelectedClip}>删除</button>
+                <span style={s.saveIndicator}>{outputSaveState === "saving" ? "自动保存中" : outputSaveState === "saved" ? "已自动保存" : outputSaveState === "error" ? "保存失败" : `r${activeOutputPlan.revision}`}</span>
+              </div>
+            ) : null}
           </div>
         </main>
 
@@ -990,38 +1285,85 @@ export function VideoEditor({
                 targetPlatform={targetPlatform}
                 onStatusChange={handleBriefStatusChange}
               />
-              {activeCampaign?.outputs.length ? (
+              {outputCount ? (
                 <section style={s.tabSection} aria-label="运营输出">
                   <div style={s.inlineHeader}>
                     <label style={s.label}>运营输出</label>
-                    <span style={s.statVal}>{activeCampaign.outputs.length} 个</span>
+                    <span style={s.statVal}>{outputCount} 个</span>
                   </div>
                   <div style={s.segControl}>
-                    {activeCampaign.outputs.map((output, index) => (
+                    {visibleCampaignOutputs.map((output, index) => (
                       <button
                         key={output.id}
                         type="button"
                         style={{ ...s.segBtn, ...(selectedOutputId === output.id ? s.segBtnActive : {}) }}
-                        onClick={() => applyCampaignOutput(output)}
+                        onClick={() => void loadOutputPlan(output)}
                       >
                         方案 {index + 1}
                       </button>
                     ))}
+                    {visibleExtraOutputs.map((output, index) => (
+                      <button
+                        key={output.id}
+                        type="button"
+                        style={{ ...s.segBtn, ...(selectedOutputId === output.id ? s.segBtnActive : {}) }}
+                        onClick={() => applyLoadedOutputPlan(output)}
+                      >
+                        副本 {index + 1}
+                      </button>
+                    ))}
                   </div>
-                  {(() => {
-                    const output = activeCampaign.outputs.find((item) => item.id === selectedOutputId) ?? activeCampaign.outputs[0];
-                    return output ? (
+                  {activeOutputPlan ? (
                       <div style={s.outputSummary}>
-                        <strong>{output.angle}</strong>
-                        <span>{output.hypothesis}</span>
-                        <p>{output.caption}</p>
-                        <small>{output.cta}</small>
+                        <strong>{activeOutputPlan.angle}</strong>
+                        <span>{activeOutputPlan.hypothesis}</span>
+                        <p>{activeOutputPlan.caption}</p>
+                        <small>{activeOutputPlan.cta}</small>
                       </div>
-                    ) : null;
-                  })()}
+                  ) : null}
+                  {activeOutputPlan ? (
+                    <div style={s.inlineActions}>
+                      <button type="button" style={s.secondaryBtn} disabled={outputSaveState === "saving"} onClick={() => void duplicateActiveOutput().catch((error) => setGenerateError(error instanceof Error ? error.message : "复制失败"))}>复制输出</button>
+                      <button type="button" style={s.miniBtn} disabled={outputSaveState === "saving"} onClick={() => void deleteActiveOutput().catch((error) => setGenerateError(error instanceof Error ? error.message : "删除失败"))}>删除输出</button>
+                    </div>
+                  ) : null}
+                  {outputVersions.length ? (
+                    <div style={s.outputSummary} aria-label="输出历史版本">
+                      <span>历史版本</span>
+                      {outputVersions.map((version) => (
+                        <button key={version.id} type="button" style={s.miniBtn} onClick={() => void restoreOutputVersion(version.id).catch((error) => setGenerateError(error instanceof Error ? error.message : "恢复失败"))}>
+                          v{version.version} · r{version.revision}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                 </section>
               ) : null}
             </>
+          ) : null}
+
+          {activeOutputPlan ? (
+            <section style={s.tabSection} aria-label="字幕编辑">
+              <label style={s.label}>字幕</label>
+              <input aria-label="字幕文本" style={s.input} value={subtitleText} onChange={(event) => setSubtitleText(event.target.value)} placeholder="输入字幕文本" />
+              <div style={s.inlineActions}>
+                <select aria-label="字幕样式" style={s.input} value={subtitleStyle} onChange={(event) => setSubtitleStyle(event.target.value as typeof subtitleStyle)}>
+                  <option value="clean">清晰</option><option value="emphasis">强调</option><option value="minimal">极简</option>
+                </select>
+                <button type="button" style={s.secondaryBtn} disabled={!subtitleText.trim()} onClick={addOutputSubtitle}>添加</button>
+              </div>
+              {activeOutputPlan.timeline.subtitles.map((subtitle) => (
+                <div key={subtitle.id} style={s.subtitleRow}>
+                  <input
+                    aria-label={`编辑字幕 ${subtitle.text}`}
+                    style={s.input}
+                    value={subtitle.text}
+                    onChange={(event) => applyOutputTimeline(updateSubtitle(outputPlanRef.current!.timeline, subtitle.id, { text: event.target.value }))}
+                  />
+                  <button type="button" style={s.miniBtn} onClick={() => applyOutputTimeline(deleteSubtitle(outputPlanRef.current!.timeline, subtitle.id))}>删除</button>
+                </div>
+              ))}
+            </section>
           ) : null}
 
           <section style={s.tabSection}>
@@ -1041,10 +1383,22 @@ export function VideoEditor({
               >
                 应用 BGM
               </button>
-              <button style={s.secondaryBtn} onClick={() => setBgmTrack(null)} disabled={!bgmTrack}>
+              <button style={s.secondaryBtn} onClick={removeBgm} disabled={!bgmTrack}>
                 移除
               </button>
             </div>
+            {activeOutputPlan ? (
+              <>
+                <label style={s.fieldLabel}>原声音量 {Math.round(activeOutputPlan.timeline.audio.originalVolume * 100)}%</label>
+                <input aria-label="原声音量" type="range" min={0} max={1} step={0.05} value={activeOutputPlan.timeline.audio.originalVolume} onChange={(event) => applyOutputTimeline(updateAudio(outputPlanRef.current!.timeline, { originalVolume: Number(event.target.value) }))} />
+                <label style={s.fieldLabel}>BGM 音量 {Math.round(bgmVolume * 100)}%</label>
+                <input aria-label="BGM 音量" type="range" min={0} max={1} step={0.05} value={bgmVolume} onChange={(event) => setBgmVolume(Number(event.target.value))} />
+                <div style={s.grid2}>
+                  <label style={s.fieldLabel}>淡入 ms<input aria-label="BGM 淡入" style={s.input} type="number" min={0} value={bgmFadeInMs} onChange={(event) => setBgmFadeInMs(Number(event.target.value))} /></label>
+                  <label style={s.fieldLabel}>淡出 ms<input aria-label="BGM 淡出" style={s.input} type="number" min={0} value={bgmFadeOutMs} onChange={(event) => setBgmFadeOutMs(Number(event.target.value))} /></label>
+                </div>
+              </>
+            ) : null}
             {bgmTrack ? <p style={s.hintText}>BGM 已添加，可在底部轨道拖动两端调整范围。</p> : null}
           </section>
 
@@ -1086,6 +1440,7 @@ export function VideoEditor({
           currentMs={currentMs}
           clips={clips}
           bgm={bgmTrack}
+          subtitles={activeOutputPlan?.timeline.subtitles}
           selectedClipId={selectedClipId}
           onSeek={handleSeek}
           onSelectClip={handleSelectClip}
@@ -1489,6 +1844,34 @@ const s: Record<string, React.CSSProperties> = {
     display: "grid",
     gridTemplateColumns: "1fr 86px",
     gap: 8
+  },
+  editActions: {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    marginLeft: "auto"
+  },
+  saveIndicator: {
+    minWidth: 72,
+    fontSize: 10,
+    color: "rgba(255,255,255,0.38)",
+    textAlign: "right"
+  },
+  subtitleRow: {
+    display: "grid",
+    gridTemplateColumns: "1fr auto",
+    gap: 6
+  },
+  fieldLabel: {
+    display: "grid",
+    gap: 4,
+    fontSize: 11,
+    color: "rgba(255,255,255,0.46)"
+  },
+  grid2: {
+    display: "grid",
+    gridTemplateColumns: "1fr 1fr",
+    gap: 6
   },
   inlineHeader: {
     display: "flex",

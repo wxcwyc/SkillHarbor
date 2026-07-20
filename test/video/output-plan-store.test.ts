@@ -4,9 +4,13 @@ import {
   __resetOutputPlanStoreForTests,
   createOutputPlansForCampaign,
   createOutputPlanVersion,
+  deleteOutputPlan,
+  duplicateOutputPlan,
   getOutputPlan,
+  listOutputPlans,
   listOutputPlanVersions,
   migrateOutputPlan,
+  restoreOutputPlanVersion,
   updateOutputPlan,
 } from "../../src/video/output-plan/store";
 import type { CampaignPlan } from "../../src/video/campaign/types";
@@ -62,5 +66,21 @@ describe("output plan store", () => {
       timeline: [{ candidateId: "candidate_old", sourceAssetId: "asset_old", videoPortraitId: "portrait_old", portraitTimelineUnitIds: [], evidenceIds: [], startMs: 0, endMs: 5_000, role: "hook", title: "旧片段", reason: "旧数据", riskFlags: [] }],
     });
     expect(migrated).toMatchObject({ schemaVersion: 1, revision: 1, timeline: { clips: [{ id: "candidate_old", enabled: true }] } });
+  });
+
+  test("duplicates, soft-deletes and restores editable output plans", () => {
+    const [plan] = createOutputPlansForCampaign(campaign());
+    const version = createOutputPlanVersion(plan!.id, 1)!;
+    const updated = updateOutputPlan(plan!.id, 1, { caption: "修改后" })!;
+
+    const restored = restoreOutputPlanVersion(plan!.id, version.id, updated.revision)!;
+    expect(restored).toMatchObject({ id: plan!.id, revision: 3, caption: plan!.caption, status: "active" });
+
+    const duplicate = duplicateOutputPlan(plan!.id)!;
+    expect(duplicate).toMatchObject({ campaignId: plan!.campaignId, revision: 1, status: "active" });
+    expect(duplicate.id).not.toBe(plan!.id);
+
+    expect(deleteOutputPlan(duplicate.id, 1)).toMatchObject({ status: "deleted", revision: 2 });
+    expect(listOutputPlans({ campaignId: plan!.campaignId }).map((item) => item.id)).toEqual([plan!.id]);
   });
 });

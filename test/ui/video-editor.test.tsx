@@ -177,6 +177,26 @@ describe("VideoEditor", () => {
           { status: 200, headers: { "content-type": "application/json" } }
         );
       }
+      if (url === "/api/video/output-plans/output_1" || url === "/api/video/output-plans/output_2") {
+        const second = url.endsWith("output_2");
+        const clip = second
+          ? { id: "candidate_2", candidateId: "candidate_2", sourceAssetId: "video_asset_123", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_2"], evidenceIds: ["evidence_2"], startMs: 12_000, endMs: 22_000, role: "proof", title: "残局决策", reason: "决策清晰", riskFlags: [], enabled: true }
+          : { id: "candidate_1", candidateId: "candidate_1", sourceAssetId: "video_asset_123", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_1"], evidenceIds: ["evidence_1"], startMs: 0, endMs: 12_000, role: "hook", title: "残局反杀", reason: "冲突强", riskFlags: [], enabled: true };
+        const requestBody = init?.method === "PATCH" ? JSON.parse(init.body as string) : null;
+        return new Response(JSON.stringify({ outputPlan: {
+          id: second ? "output_2" : "output_1", campaignId: "campaign_1", campaignVersion: 1, jobId: "videoops_job_123",
+          revision: requestBody ? requestBody.expectedRevision + 1 : 1, schemaVersion: 1, status: "active", sourceAssetIds: ["video_asset_123"],
+          angle: second ? "决策视角" : "操作视角", hypothesis: "测试假设", targetPlatform: "douyin", hook: "钩子", storyline: [clip.role], caption: "文案", cta: "关注", riskNotes: [], diversityNotes: [],
+          timeline: requestBody?.timeline ?? { schemaVersion: 1, clips: [clip], subtitles: [], audio: { originalVolume: 1, bgm: null } },
+          createdAt: "2026-07-16T00:00:00.000Z", updatedAt: "2026-07-16T00:00:01.000Z",
+        } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url === "/api/video/output-plans/output_1/versions" || url === "/api/video/output-plans/output_2/versions") {
+        if (init?.method === "POST") {
+          return new Response(JSON.stringify({ version: { id: "version_1", outputPlanId: "output_2", version: 1, revision: 3, createdAt: "2026-07-16T00:00:02.000Z" } }), { status: 201 });
+        }
+        return new Response(JSON.stringify({ versions: [] }), { status: 200 });
+      }
       if (url === "/api/video/render") {
         return new Response(
           JSON.stringify({ outputPath: "/tmp/output.mp4" }),
@@ -220,10 +240,33 @@ describe("VideoEditor", () => {
     expect((await screen.findAllByText("残局反杀")).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "方案 2" }));
     expect((await screen.findAllByText("残局决策")).length).toBeGreaterThan(0);
+    expect(await screen.findByText("r1")).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("禁用"));
+    await waitFor(() => {
+      const save = fetchMock.mock.calls.find(([input, request]) => input.toString() === "/api/video/output-plans/output_2" && request?.method === "PATCH");
+      expect(save).toBeTruthy();
+      expect(JSON.parse(save?.[1]?.body as string)).toMatchObject({ expectedRevision: 1, timeline: { schemaVersion: 1, clips: [{ enabled: false }] } });
+    }, { timeout: 2_000 });
+    fireEvent.click(screen.getByTitle("启用"));
+    await waitFor(() => {
+      const saves = fetchMock.mock.calls.filter(([input, request]) => input.toString() === "/api/video/output-plans/output_2" && request?.method === "PATCH");
+      expect(saves).toHaveLength(2);
+      expect(JSON.parse(saves[1][1]?.body as string)).toMatchObject({ expectedRevision: 2, timeline: { clips: [{ enabled: true }] } });
+    }, { timeout: 2_000 });
     expect(screen.getByText("已沉淀素材")).toBeInTheDocument();
     expect(screen.getByText("决策视角")).toBeInTheDocument();
 
     expect(screen.getByText("历史方案")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "复制输出" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "删除输出" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "保存方案" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/video/output-plans/output_2/versions",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+    expect(fetchMock.mock.calls.map(([input]) => input.toString()).join("\n")).not.toContain("/api/youtube/highlights/compose");
     fireEvent.click(screen.getByRole("button", { name: "导出 MP4" }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(

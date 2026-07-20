@@ -31,7 +31,26 @@ describe("video output plans API", () => {
     expect(conflict.status).toBe(409);
 
     const versions = await import("../../app/api/video/output-plans/[outputPlanId]/versions/route");
-    const versioned = await versions.POST(new Request("http://localhost", { method: "POST" }), { params: Promise.resolve({ outputPlanId: plan.id }) });
-    expect(await versioned.json()).toMatchObject({ version: { version: 1, revision: 2 } });
+    const versioned = await versions.POST(new Request("http://localhost", { method: "POST", body: JSON.stringify({ expectedRevision: 2 }) }), { params: Promise.resolve({ outputPlanId: plan.id }) });
+    const version = (await versioned.json()).version;
+    expect(version).toMatchObject({ version: 1, revision: 2 });
+
+    const root = await import("../../app/api/video/output-plans/route");
+    const listed = await root.GET(new Request("http://localhost/api/video/output-plans?campaignId=campaign_api"));
+    expect((await listed.json()).outputPlans).toHaveLength(1);
+
+    const duplicateRoute = await import("../../app/api/video/output-plans/[outputPlanId]/duplicate/route");
+    const duplicated = await duplicateRoute.POST(new Request("http://localhost", { method: "POST" }), { params: Promise.resolve({ outputPlanId: plan.id }) });
+    const duplicate = (await duplicated.json()).outputPlan;
+    expect(duplicate).toMatchObject({ revision: 1, campaignId: "campaign_api" });
+
+    const deleted = await detail.DELETE(new Request("http://localhost", { method: "DELETE", body: JSON.stringify({ expectedRevision: 1 }) }), { params: Promise.resolve({ outputPlanId: duplicate.id }) });
+    expect(await deleted.json()).toMatchObject({ outputPlan: { status: "deleted", revision: 2 } });
+
+    const restoreRoute = await import("../../app/api/video/output-plans/[outputPlanId]/versions/[versionId]/restore/route");
+    const restored = await restoreRoute.POST(new Request("http://localhost", { method: "POST", body: JSON.stringify({ expectedRevision: 2 }) }), {
+      params: Promise.resolve({ outputPlanId: plan.id, versionId: version.id })
+    });
+    expect(await restored.json()).toMatchObject({ outputPlan: { revision: 3, caption: "新文案" } });
   });
 });
