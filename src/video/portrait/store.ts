@@ -11,6 +11,7 @@ import type {
   VideoPortrait,
 } from "./types";
 import { assertValidVideoPortrait } from "./schema";
+import { recordVideoAuditEventSafe } from "../audit/store";
 
 const STORE_PATH = videoOpsStorePath("video-portraits.json");
 const portraits = new Map<string, VideoPortrait>();
@@ -146,6 +147,7 @@ export function confirmVideoPortrait(id: string, confirmedBy?: string) {
   portraits.set(id, confirmed);
   persist();
   updateVideoOpsJob(existing.jobId, { status: "portrait_confirmed" });
+  recordVideoAuditEventSafe({ action: "portrait.confirmed", status: "user_action", jobId: existing.jobId, metadata: { portraitId: id, version: existing.version } });
   return clone(confirmed);
 }
 

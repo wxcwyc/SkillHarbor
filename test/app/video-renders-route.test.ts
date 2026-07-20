@@ -36,4 +36,11 @@ describe("video renders API", () => {
     expect(response.headers.get("content-range")).toBe("bytes 2-5/10");
     expect(Buffer.from(await response.arrayBuffer()).toString()).toBe("2345");
   });
+
+  test("cancels a queued render through the status endpoint", async () => {
+    const job = createRenderJob({ outputPlanId: "output_cancel", outputPlanRevision: 1, jobId: "job_api", fingerprint: "cancel", aspectRatio: "16:9", subtitleMode: "sidecar", status: "queued", stage: "queued", progress: 0, retryable: false });
+    const route = await import("../../app/api/video/renders/[renderId]/route");
+    const response = await route.PATCH(new Request("http://localhost", { method: "PATCH", body: JSON.stringify({ action: "cancel" }) }), { params: Promise.resolve({ renderId: job.id }) });
+    expect(await response.json()).toMatchObject({ job: { status: "cancelled", stage: "cancelled" } });
+  });
 });

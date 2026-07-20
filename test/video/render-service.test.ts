@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import { createOutputPlansForCampaign, __resetOutputPlanStoreForTests } from "../../src/video/output-plan/store";
-import { __resetRenderStoreForTests, getRenderArtifact, getRenderJob } from "../../src/video/render/store";
-import { requestOutputPlanRender } from "../../src/video/render/service";
+import { __clearRenderStoreMemoryForTests, __resetRenderStoreForTests, createRenderJob, getRenderArtifact, getRenderJob } from "../../src/video/render/store";
+import { cancelRenderJob, requestOutputPlanRender, retryRenderJob } from "../../src/video/render/service";
 import type { CampaignPlan } from "../../src/video/campaign/types";
 
 function arrangeOutputPlan() {
@@ -65,5 +65,21 @@ describe("render service", () => {
   test("rejects stale page revisions before queueing", () => {
     const plan = arrangeOutputPlan();
     expect(() => requestOutputPlanRender({ outputPlanId: plan.id, expectedRevision: 0, aspectRatio: "16:9", subtitleMode: "sidecar" })).toThrow(/revision conflict/i);
+  });
+
+  test("recovers interrupted jobs and supports explicit retry and cancellation", async () => {
+    const plan = arrangeOutputPlan();
+    const interrupted = createRenderJob({ outputPlanId: plan.id, outputPlanRevision: 1, jobId: plan.jobId, fingerprint: "interrupted", aspectRatio: "16:9", subtitleMode: "sidecar", status: "running", stage: "ffmpeg", progress: 0.4, retryable: false });
+    __clearRenderStoreMemoryForTests();
+    expect(getRenderJob(interrupted.id)).toMatchObject({ status: "failed", stage: "failed", retryable: true, error: "process_interrupted" });
+
+    const tasks: Array<() => Promise<void>> = [];
+    const retried = retryRenderJob(interrupted.id, { schedule: (task) => tasks.push(task), resolveSourcePath: () => "/data/input.mp4", executeRender: vi.fn(), inspectArtifact: vi.fn() });
+    expect(retried).toMatchObject({ status: "queued", retryOf: interrupted.id });
+    if (!retried) throw new Error("Expected retry job");
+    expect(tasks).toHaveLength(1);
+    expect(cancelRenderJob(retried.id)).toMatchObject({ status: "cancelled", stage: "cancelled" });
+    await tasks[0]!();
+    expect(getRenderJob(retried.id)?.status).toBe("cancelled");
   });
 });

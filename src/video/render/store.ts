@@ -12,8 +12,16 @@ function clone<T>(value: T): T { return structuredClone(value); }
 function ensureLoaded() {
   if (loaded) return;
   loaded = true;
-  for (const item of Object.values(readJsonRecordFile<RenderJob>(JOBS_PATH))) jobs.set(item.id, clone(item));
+  let recovered = false;
+  for (const item of Object.values(readJsonRecordFile<RenderJob>(JOBS_PATH))) {
+    const job = item.status === "queued" || item.status === "running"
+      ? { ...item, status: "failed" as const, stage: "failed" as const, retryable: true, error: "process_interrupted", updatedAt: new Date().toISOString() }
+      : item;
+    if (job !== item) recovered = true;
+    jobs.set(job.id, clone(job));
+  }
   for (const item of Object.values(readJsonRecordFile<RenderArtifact>(ARTIFACTS_PATH))) artifacts.set(item.id, clone(item));
+  if (recovered) persist();
 }
 
 function persist() {
@@ -77,4 +85,8 @@ export function getRenderArtifact(id: string) {
 export function __resetRenderStoreForTests() {
   jobs.clear(); artifacts.clear(); loaded = true;
   removeJsonRecordFile(JOBS_PATH); removeJsonRecordFile(ARTIFACTS_PATH);
+}
+
+export function __clearRenderStoreMemoryForTests() {
+  jobs.clear(); artifacts.clear(); loaded = false;
 }

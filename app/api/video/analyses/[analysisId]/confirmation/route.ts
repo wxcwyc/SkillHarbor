@@ -9,6 +9,7 @@ import { getVideoAsset } from "../../../../../../src/video/asset-store";
 import type { VideoClassification, VideoContentType, VideoObjective } from "../../../../../../src/video/types";
 import { isSafePublicHttpsUrl } from "../../../../../../src/video/research/registry";
 import { markVideoPortraitsStaleForAssociation } from "../../../../../../src/video/portrait/staleness";
+import { recordVideoAuditEventSafe } from "../../../../../../src/video/audit/store";
 
 export const runtime = "nodejs";
 
@@ -192,6 +193,7 @@ export async function PATCH(
     confirmedBy,
   });
   markVideoPortraitsStaleForAssociation({ assetId: bundle.assetId, analysisBundleId: bundle.id }, "confirmation_changed");
+  recordVideoAuditEventSafe({ action: "analysis.confirmation_changed", status: "user_action", assetId: bundle.assetId, analysisId: bundle.id, metadata: { contentType: classification.contentType, entityType, entityLabel: label } });
 
   return NextResponse.json({
     analysisId: bundle.id,

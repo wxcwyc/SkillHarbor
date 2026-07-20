@@ -214,6 +214,24 @@ describe("video asset store", () => {
     });
   });
 
+  test("marks a persisted local asset when its media file is missing", () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      mediaStatus: "ready",
+      needsUpload: false,
+      storagePath: "/tmp/skillharbor-file-that-does-not-exist.mp4",
+    });
+    __clearVideoAssetMemoryForTests();
+    expect(getVideoAsset(asset.id)).toMatchObject({
+      ingestStatus: "failed",
+      mediaStatus: "failed",
+      lastError: "media_missing",
+      warnings: ["media_missing"],
+    });
+  });
+
   test("normalizes legacy persisted assets when loading json records", () => {
     writeJsonRecordFile(videoOpsStorePath("assets.json"), {
       video_asset_direct_legacy: {

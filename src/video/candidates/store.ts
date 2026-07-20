@@ -5,6 +5,7 @@ import {
   writeJsonRecordFile,
 } from "../persistence";
 import type { CampaignCandidate, SaveCampaignCandidateInput } from "./types";
+import { recordVideoAuditEventSafe } from "../audit/store";
 
 const STORE_PATH = videoOpsStorePath("campaign-candidates.json");
 const candidates = new Map<string, CampaignCandidate>();
@@ -40,6 +41,7 @@ export function replaceCampaignCandidates(briefId: string, inputs: SaveCampaignC
   }));
   for (const candidate of stored) candidates.set(candidate.id, candidate);
   persist();
+  if (stored[0]) recordVideoAuditEventSafe({ action: "candidates.generated", status: "succeeded", jobId: stored[0].jobId, metadata: { briefId, count: stored.length, evidenceCount: stored.reduce((sum, item) => sum + item.evidenceIds.length, 0) } });
   return stored.map(clone);
 }
 

@@ -5,6 +5,7 @@ import {
   writeJsonRecordFile,
 } from "../persistence";
 import type { CampaignPlan, CreateCampaignPlanInput } from "./types";
+import { recordVideoAuditEventSafe } from "../audit/store";
 
 const STORE_PATH = videoOpsStorePath("campaign-plans.json");
 const campaigns = new Map<string, CampaignPlan>();
@@ -41,6 +42,7 @@ export function createCampaignPlan(input: CreateCampaignPlanInput) {
   };
   campaigns.set(campaign.id, campaign);
   persist();
+  recordVideoAuditEventSafe({ action: "campaign.created", status: campaign.degradedReasons.length ? "degraded" : "succeeded", jobId: campaign.jobId, metadata: { campaignId: campaign.id, version: campaign.version, outputCount: campaign.outputs.length, generationMode: campaign.generation.mode } });
   return clone(campaign);
 }
 

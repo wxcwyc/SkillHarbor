@@ -17,6 +17,7 @@ import type {
   VideoTranscriptQuality,
   VideoTranscriptSegment,
 } from "./analysis-types";
+import { recordVideoAuditEventSafe } from "./audit/store";
 
 const bundles = new Map<string, StoredVideoAnalysisBundle>();
 const STORE_PATH = videoOpsStorePath("analysis-bundles.json");
@@ -435,6 +436,17 @@ export function saveVideoAnalysisBundle(bundle: VideoAnalysisBundle, options: { 
       status: "analyzed",
     });
   }
+
+  recordVideoAuditEventSafe({
+    action: "analysis.completed",
+    status: normalized.degradedReasons.length ? "degraded" : "succeeded",
+    jobId: options.jobId,
+    assetId: normalized.assetId,
+    analysisId: normalized.id,
+    provider: Object.values(normalized.providerVersions)[0],
+    fallback: normalized.degradedReasons.length ? "partial_pipeline" : undefined,
+    metadata: { quality: normalized.quality.label, costUnits: normalized.totalCostUnits, degradedReasons: normalized.degradedReasons },
+  });
 
   return cloneBundle(normalized);
 }

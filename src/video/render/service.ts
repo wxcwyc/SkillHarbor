@@ -7,10 +7,12 @@ import { getVideoAsset } from "../asset-store";
 import { getOutputPlan } from "../output-plan/store";
 import type { OutputPlan } from "../output-plan/types";
 import { videoOpsStorePath } from "../persistence";
+import { getVideoOpsJob, updateVideoOpsJob } from "../job-store";
 import { buildOutputPlanFfmpegRenderPlan } from "../../youtube/highlights/render-ffmpeg";
 import { executeFfmpegRenderPlan } from "../../youtube/highlights/render-runner";
 import { createRenderArtifact, createRenderJob, findRenderJobByFingerprint, getRenderJob, updateRenderJob } from "./store";
 import type { RenderAspectRatio, RenderJob, RenderRequest, SubtitleRenderMode } from "./types";
+import { recordVideoAuditEventSafe } from "../audit/store";
 
 export type RenderExecutionInput = {
   renderId: string;
@@ -81,13 +83,20 @@ async function executeJob(renderId: string, deps: RenderServiceDeps) {
     const outputPath = join(workDir, "output.mp4");
     updateRenderJob(renderId, { stage: "ffmpeg", progress: 0.25 });
     const rendered = await (deps.executeRender ?? defaultExecuteRender)({ renderId, outputPlan, aspectRatio: job.aspectRatio, subtitleMode: job.subtitleMode, sourcePathByAssetId, workDir, outputPath });
+    if (getRenderJob(renderId)?.status === "cancelled") return;
     updateRenderJob(renderId, { stage: "inspect", progress: 0.9 });
     const info = await (deps.inspectArtifact ?? defaultInspectArtifact)(rendered.outputPath);
     const artifact = createRenderArtifact({ renderId, outputPlanId: outputPlan.id, outputPlanRevision: outputPlan.revision, storagePath: rendered.outputPath, mimeType: "video/mp4", ...info });
     updateRenderJob(renderId, { status: "completed", stage: "completed", progress: 1, artifactId: artifact.id, retryable: false, error: undefined });
+    recordVideoAuditEventSafe({ action: "render.completed", status: "succeeded", jobId: outputPlan.jobId, outputPlanId: outputPlan.id, renderId, metadata: { revision: outputPlan.revision, aspectRatio: job.aspectRatio, artifactId: artifact.id, sizeBytes: artifact.sizeBytes } });
+    const parent = getVideoOpsJob(outputPlan.jobId);
+    if (parent) updateVideoOpsJob(parent.id, { status: "rendered", renderResultIds: [...parent.renderResultIds, artifact.id], lastError: undefined });
   } catch (error) {
     const current = getRenderJob(renderId);
     updateRenderJob(renderId, { status: "failed", stage: current?.stage === "inspect" ? "inspect" : "ffmpeg", retryable: true, error: error instanceof Error ? error.message : "Video render failed" });
+    recordVideoAuditEventSafe({ action: "render.failed", status: "failed", jobId: job.jobId, outputPlanId: job.outputPlanId, renderId, metadata: { stage: current?.stage, error: error instanceof Error ? error.message : "Video render failed" } });
+    const parent = getVideoOpsJob(job.jobId);
+    if (parent) updateVideoOpsJob(parent.id, { status: "failed", lastError: error instanceof Error ? error.message : "Video render failed" });
   }
 }
 
@@ -101,7 +110,27 @@ export function requestOutputPlanRender(request: RenderRequest, deps: RenderServ
   const existing = findRenderJobByFingerprint(key);
   if (existing) return { job: existing, reused: true };
   const job = createRenderJob({ outputPlanId: outputPlan.id, outputPlanRevision: outputPlan.revision, jobId: outputPlan.jobId, fingerprint: key, aspectRatio: request.aspectRatio, subtitleMode: request.subtitleMode, status: "queued", stage: "queued", progress: 0, retryable: false });
+  recordVideoAuditEventSafe({ action: "render.queued", status: "succeeded", jobId: outputPlan.jobId, outputPlanId: outputPlan.id, renderId: job.id, metadata: { revision: outputPlan.revision, aspectRatio: request.aspectRatio, subtitleMode: request.subtitleMode } });
+  const parent = getVideoOpsJob(outputPlan.jobId);
+  if (parent) updateVideoOpsJob(parent.id, { status: "rendering" });
   const task = () => executeJob(job.id, deps);
   (deps.schedule ?? ((callback) => { queueMicrotask(() => void callback()); }))(task);
   return { job, reused: false };
+}
+
+export function cancelRenderJob(id: string) {
+  const job = getRenderJob(id);
+  if (!job) return null;
+  if (job.status !== "queued" && job.status !== "running") throw new Error("Only queued or running renders can be cancelled");
+  const cancelled = updateRenderJob(id, { status: "cancelled", stage: "cancelled", retryable: true, error: "cancelled_by_user" });
+  recordVideoAuditEventSafe({ action: "render.cancelled", status: "user_action", jobId: job.jobId, outputPlanId: job.outputPlanId, renderId: id });
+  return cancelled;
+}
+
+export function retryRenderJob(id: string, deps: RenderServiceDeps = {}) {
+  const previous = getRenderJob(id);
+  if (!previous) return null;
+  if (previous.status !== "failed" && previous.status !== "cancelled") throw new Error("Only failed or cancelled renders can be retried");
+  const result = requestOutputPlanRender({ outputPlanId: previous.outputPlanId, expectedRevision: previous.outputPlanRevision, aspectRatio: previous.aspectRatio, subtitleMode: previous.subtitleMode }, deps);
+  return updateRenderJob(result.job.id, { retryOf: previous.id });
 }

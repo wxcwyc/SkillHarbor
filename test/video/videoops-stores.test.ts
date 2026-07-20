@@ -12,6 +12,7 @@ import {
   listClipAssets,
 } from "../../src/video/clip-asset-store";
 import {
+  __clearVideoOpsJobMemoryForTests,
   __resetVideoOpsJobStoreForTests,
   createVideoOpsJob,
   findLatestVideoOpsJobForAsset,
@@ -123,5 +124,11 @@ describe("lightweight VideoOps stores", () => {
 
     expect(getStoredVideoEditPlan(plan.id)?.id).toBe(plan.id);
     expect(listClipAssets({ assetId: asset.id }).length).toBe(clips.length);
+  });
+
+  test("marks interrupted aggregate jobs as explicitly retryable failures on reload", () => {
+    const job = createVideoOpsJob({ sourceAssetIds: ["asset_interrupted"], status: "analyzing" });
+    __clearVideoOpsJobMemoryForTests();
+    expect(getVideoOpsJob(job.id)).toMatchObject({ status: "failed", lastError: "process_interrupted" });
   });
 });

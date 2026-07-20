@@ -1,4 +1,5 @@
 import { normalizeVideoAsset, type VideoAsset } from "./types";
+import { existsSync } from "node:fs";
 import {
   readJsonRecordFile,
   removeJsonRecordFile,
@@ -42,7 +43,17 @@ function ensureLoaded() {
   const records = readJsonRecordFile<VideoAsset>(STORE_PATH);
   let normalizedAny = false;
   for (const asset of Object.values(records)) {
-    const normalized = normalizeVideoAsset(asset);
+    let normalized = normalizeVideoAsset(asset);
+    if (normalized.storagePath && !existsSync(normalized.storagePath)) {
+      const warning = "media_missing";
+      normalized = normalizeVideoAsset({
+        ...normalized,
+        mediaStatus: "failed",
+        ingestStatus: "failed",
+        lastError: warning,
+        warnings: [...new Set([...(normalized.warnings ?? []), warning])],
+      });
+    }
     assets.set(normalized.id, normalized);
     if (normalized !== asset) {
       normalizedAny = true;
