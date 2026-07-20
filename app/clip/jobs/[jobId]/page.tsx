@@ -2,6 +2,7 @@ import React from "react";
 import { notFound } from "next/navigation";
 
 import { getVideoAsset } from "../../../../src/video/asset-store";
+import { getStoredVideoAnalysisBundle } from "../../../../src/video/analysis-store";
 import { getVideoOpsJob } from "../../../../src/video/job-store";
 import { VideoOpsJobWorkspace } from "../../../../src/ui/clip/video-ops-job-workspace";
 
@@ -33,10 +34,17 @@ export default async function ClipJobPage({ params }: Props) {
     notFound();
   }
 
+  const initialAnalysisIds = job.analysisBundleIds.reduce<Record<string, string>>((result, analysisId) => {
+    const bundle = getStoredVideoAnalysisBundle(analysisId);
+    if (bundle) result[bundle.assetId] = bundle.id;
+    return result;
+  }, {});
+
   return (
     <VideoOpsJobWorkspace
       initialJob={job}
       initialSourceAssets={sourceAssets.filter((asset) => asset !== null)}
+      initialAnalysisIds={initialAnalysisIds}
     />
   );
 }

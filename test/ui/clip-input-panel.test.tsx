@@ -8,6 +8,23 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockPush })
 }));
 
+vi.mock("../../src/ui/clip/upload-video-asset", () => ({
+  uploadVideoAsset: (file: File, options: { pendingAssetId?: string; onProgress?: (value: { loaded: number; total: number; percent: number }) => void }) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (options.pendingAssetId) form.append("pendingAssetId", options.pendingAssetId);
+    options.onProgress?.({ loaded: file.size, total: file.size, percent: 100 });
+    return {
+      promise: fetch("/api/video/assets/upload", { method: "POST", body: form }).then(async (response) => {
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error ?? "上传失败");
+        return body;
+      }),
+      abort: vi.fn(),
+    };
+  },
+}));
+
 import { ClipInputPanel } from "../../src/ui/youtube/clip-input-panel";
 
 const originalFetch = global.fetch;

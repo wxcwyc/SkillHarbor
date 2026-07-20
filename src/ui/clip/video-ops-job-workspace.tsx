@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 
-import type { VideoAsset, VideoOpsJob } from "../../video/types";
+import type { VideoOpsJob } from "../../video/types";
 import { VideoEditor } from "./video-editor";
+import { uploadVideoAsset } from "./upload-video-asset";
 
 type WorkspaceAsset = {
   id: string;
@@ -18,6 +19,7 @@ type WorkspaceAsset = {
 type Props = {
   initialJob: VideoOpsJob;
   initialSourceAssets: WorkspaceAsset[];
+  initialAnalysisIds?: Record<string, string>;
 };
 
 type UploadState = "idle" | "uploading" | "error";
@@ -33,8 +35,9 @@ type IngestResponse = {
   error?: string;
 };
 
-export function VideoOpsJobWorkspace({ initialJob, initialSourceAssets }: Props) {
+export function VideoOpsJobWorkspace({ initialJob, initialSourceAssets, initialAnalysisIds = {} }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const abortUploadRef = useRef<(() => void) | null>(null);
   const [job, setJob] = useState(initialJob);
   const [sourceAssets, setSourceAssets] = useState(initialSourceAssets);
   const [selectedAssetId, setSelectedAssetId] = useState(initialSourceAssets[0]?.id ?? "");
@@ -43,7 +46,12 @@ export function VideoOpsJobWorkspace({ initialJob, initialSourceAssets }: Props)
   const [isAddingUrl, setIsAddingUrl] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadState, setUploadState] = useState<UploadState>("idle");
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [pendingUploadAsset, setPendingUploadAsset] = useState<WorkspaceAsset | null>(null);
+  const [analysisIdsByAsset, setAnalysisIdsByAsset] = useState(initialAnalysisIds);
+
+  useEffect(() => () => abortUploadRef.current?.(), []);
 
   const selectedAsset = useMemo(
     () => sourceAssets.find((asset) => asset.id === selectedAssetId) ?? sourceAssets[0] ?? null,
@@ -106,23 +114,17 @@ export function VideoOpsJobWorkspace({ initialJob, initialSourceAssets }: Props)
 
     setUploadState("uploading");
     setUploadError(null);
+    setUploadProgress(0);
+    setUploadFile(file);
 
     try {
-      const form = new FormData();
-      form.append("file", file);
-      if (pendingUploadAsset?.needsUpload) {
-        form.append("pendingAssetId", pendingUploadAsset.id);
-      }
-
-      const response = await fetch("/api/video/assets/upload", {
-        method: "POST",
-        body: form,
+      const upload = uploadVideoAsset(file, {
+        pendingAssetId: pendingUploadAsset?.needsUpload ? pendingUploadAsset.id : undefined,
+        onProgress: ({ percent }) => setUploadProgress(percent),
       });
-      const body = await response.json() as { assetId?: string; error?: string };
-
-      if (!response.ok || !body.assetId) {
-        throw new Error(body.error ?? "上传失败");
-      }
+      abortUploadRef.current = upload.abort;
+      const body = await upload.promise;
+      if (!body.assetId) throw new Error(body.error ?? "上传成功但未返回视频资产");
 
       await attachAsset(body.assetId);
       setPendingUploadAsset(null);
@@ -131,6 +133,7 @@ export function VideoOpsJobWorkspace({ initialJob, initialSourceAssets }: Props)
       setUploadState("error");
       setUploadError(error instanceof Error ? error.message : "上传失败");
     } finally {
+      abortUploadRef.current = null;
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
@@ -186,11 +189,21 @@ export function VideoOpsJobWorkspace({ initialJob, initialSourceAssets }: Props)
         </div>
         {urlError ? <p style={s.error}>{urlError}</p> : null}
         {pendingUploadAsset ? <p style={s.hint}>已识别为 {pendingUploadAsset.source}，请上传原视频继续完成该来源素材。</p> : null}
-        {uploadState === "uploading" ? <p style={s.hint}>上传中...</p> : null}
+        {uploadState === "uploading" ? (
+          <div style={s.uploadStatus}>
+            <div style={s.uploadStatusHeader}>
+              <span>{uploadFile?.name ?? "本地视频"}</span>
+              <strong>{uploadProgress}%</strong>
+            </div>
+            <div role="progressbar" aria-label="追加视频上传进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={uploadProgress} style={s.uploadTrack}>
+              <span style={{ ...s.uploadTrackValue, width: `${uploadProgress}%` }} />
+            </div>
+          </div>
+        ) : null}
         {uploadError ? <p style={s.error}>{uploadError}</p> : null}
       </section>
 
-      <div className="videoops-job-workspace">
+      <div className="videoops-job-source-layout">
         <aside style={s.sidebar}>
           <h2 style={s.sectionTitle}>来源素材</h2>
           <div style={s.assetList}>
@@ -218,12 +231,16 @@ export function VideoOpsJobWorkspace({ initialJob, initialSourceAssets }: Props)
         <main style={s.editorPanel}>
           {selectedAsset ? (
             <VideoEditor
+              key={selectedAsset.id}
               videoId={selectedAsset.id}
               initialGame={job.contentType}
               initialObjective={job.objective}
               initialTargetPlatform={job.targetPlatform}
               initialJobId={job.id}
-              initialAnalysisId={job.analysisBundleIds[job.analysisBundleIds.length - 1]}
+              initialAnalysisId={analysisIdsByAsset[selectedAsset.id]}
+              onAnalysisComplete={(assetId, analysisId) => {
+                setAnalysisIdsByAsset((current) => ({ ...current, [assetId]: analysisId }));
+              }}
             />
           ) : (
             <div style={s.emptyState}>当前作业还没有可编辑的来源素材。</div>
@@ -295,21 +312,51 @@ const s: Record<string, React.CSSProperties> = {
     fontSize: 13,
     color: "#b42318",
   },
-  sidebar: {
+  uploadStatus: {
     display: "grid",
+    gap: 7,
+    maxWidth: 680,
+  },
+  uploadStatusHeader: {
+    display: "flex",
+    justifyContent: "space-between",
     gap: 12,
+    color: "var(--muted)",
+    fontSize: 12,
+  },
+  uploadTrack: {
+    height: 6,
+    overflow: "hidden",
+    borderRadius: 3,
+    background: "rgba(22,17,15,0.1)",
+  },
+  uploadTrackValue: {
+    display: "block",
+    height: "100%",
+    borderRadius: 3,
+    background: "var(--signal)",
+    transition: "width 160ms ease",
+  },
+  sidebar: {
+    display: "flex",
+    alignItems: "center",
+    gap: 14,
+    minWidth: 0,
   },
   sectionTitle: {
     margin: 0,
     fontSize: 18,
   },
   assetList: {
-    display: "grid",
+    display: "flex",
     gap: 10,
+    minWidth: 0,
+    overflowX: "auto",
   },
   assetCard: {
     display: "grid",
     gap: 4,
+    minWidth: 190,
     padding: 14,
     textAlign: "left",
     borderRadius: 6,

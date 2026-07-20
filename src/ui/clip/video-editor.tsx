@@ -8,6 +8,8 @@ import { AnalysisConfirmationPanel } from "./analysis-confirmation-panel";
 import { EvidencePanel } from "./evidence-panel";
 import { VideoPortraitPanel, type VideoPortraitPanelValue } from "./video-portrait-panel";
 import { BriefPanel, type BriefPanelValue } from "./brief-panel";
+import { VideoAnalysisProgress, type VideoAnalysisState } from "./video-analysis-progress";
+import type { VideoAnalysisBundle } from "../../video/types";
 import type { OutputPlan, OutputPlanVersion, OutputTimelineV1 } from "../../video/output-plan/types";
 import {
   addSubtitle,
@@ -124,6 +126,7 @@ type Props = {
   initialTargetPlatform?: string;
   initialJobId?: string;
   initialAnalysisId?: string;
+  onAnalysisComplete?: (assetId: string, analysisId: string) => void;
 };
 
 function getEditorSourceMode(videoId: string): EditorSourceMode {
@@ -145,7 +148,8 @@ export function VideoEditor({
   initialObjective,
   initialTargetPlatform,
   initialJobId,
-  initialAnalysisId
+  initialAnalysisId,
+  onAnalysisComplete,
 }: Props) {
   const sourceMode = getEditorSourceMode(videoId);
   const isYoutubeSource = sourceMode === "youtube";
@@ -177,6 +181,9 @@ export function VideoEditor({
   const [latestPlan, setLatestPlan] = useState<StoredPlanPayload | null>(null);
   const [activeJobId, setActiveJobId] = useState(initialJobId);
   const [activeAnalysisId, setActiveAnalysisId] = useState(initialAnalysisId);
+  const [analysisBundle, setAnalysisBundle] = useState<VideoAnalysisBundle | null>(null);
+  const [analysisState, setAnalysisState] = useState<VideoAnalysisState>(initialAnalysisId ? "running" : "idle");
+  const [analysisStartedAt, setAnalysisStartedAt] = useState<number | null>(null);
   const [entityConfirmed, setEntityConfirmed] = useState(false);
   const [activePortrait, setActivePortrait] = useState<VideoPortraitPanelValue | null>(null);
   const [activeBrief, setActiveBrief] = useState<BriefPanelValue | null>(null);
@@ -368,6 +375,29 @@ export function VideoEditor({
     };
   }, [sourceMode, videoId]);
 
+  useEffect(() => {
+    if (!isGenericAsset || !activeAnalysisId) {
+      if (!activeAnalysisId) {
+        setAnalysisBundle(null);
+        setAnalysisState("idle");
+      }
+      return;
+    }
+
+    let cancelled = false;
+    void fetch(`/api/video/analyses/${encodeURIComponent(activeAnalysisId)}`)
+      .then(async (response) => response.ok ? response.json() : Promise.reject(new Error("分析结果加载失败")))
+      .then((body: { bundle?: VideoAnalysisBundle }) => {
+        if (cancelled || !body.bundle) return;
+        setAnalysisBundle(body.bundle);
+        setAnalysisState("done");
+      })
+      .catch(() => {
+        if (!cancelled) setAnalysisState("error");
+      });
+    return () => { cancelled = true; };
+  }, [activeAnalysisId, isGenericAsset]);
+
   function applyPalette(raw: { id?: string; title?: string; startMs: number; endMs: number; score?: number; confidence?: number }[]): TimelineClip[] {
     return raw.map((c, i) => ({
       id: c.id ?? `clip-${i}`,
@@ -401,34 +431,44 @@ export function VideoEditor({
   }, [usesYoutubeHighlightApi, videoId]);
 
   const analyzeVideoAsset = useCallback(async (force = false) => {
-    const analyzeRes = await fetch("/api/video/analyze", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ assetId: videoId, jobId: activeJobId, ...(force ? { force: true } : {}) })
-    });
-    const analyzed = await analyzeRes.json() as {
-      bundle?: {
-        id?: string;
-        metadata?: { durationMs?: number };
+    setAnalysisState("running");
+    setAnalysisStartedAt(Date.now());
+    setAnalysisBundle(null);
+    try {
+      const analyzeRes = await fetch("/api/video/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ assetId: videoId, jobId: activeJobId, ...(force ? { force: true } : {}) })
+      });
+      const analyzed = await analyzeRes.json() as {
+        bundle?: VideoAnalysisBundle;
+        job?: { id?: string };
+        error?: string;
       };
-      job?: { id?: string };
-      error?: string;
-    };
-    if (!analyzeRes.ok || !analyzed.bundle) {
-      throw new Error(analyzed.error ?? "视频分析失败");
-    }
+      if (!analyzeRes.ok || !analyzed.bundle) {
+        throw new Error(analyzed.error ?? "视频分析失败");
+      }
 
-    if (typeof analyzed.bundle.metadata?.durationMs === "number") {
-      setDurationMs(analyzed.bundle.metadata.durationMs);
+      if (typeof analyzed.bundle.metadata?.durationMs === "number") {
+        setDurationMs(analyzed.bundle.metadata.durationMs);
+      }
+      setAnalysisBundle(analyzed.bundle);
+      setAnalysisState("done");
+      if (analyzed.bundle.id) {
+        setActiveAnalysisId(analyzed.bundle.id);
+        onAnalysisComplete?.(videoId, analyzed.bundle.id);
+      }
+      if (analyzed.job?.id) setActiveJobId(analyzed.job.id);
+      setEntityConfirmed(false);
+      setActivePortrait(null);
+      setActiveBrief(null);
+      setActiveCampaign(null);
+      setSelectedOutputId(null);
+    } catch (error) {
+      setAnalysisState("error");
+      throw error;
     }
-    if (analyzed.bundle.id) setActiveAnalysisId(analyzed.bundle.id);
-    if (analyzed.job?.id) setActiveJobId(analyzed.job.id);
-    setEntityConfirmed(false);
-    setActivePortrait(null);
-    setActiveBrief(null);
-    setActiveCampaign(null);
-    setSelectedOutputId(null);
-  }, [activeJobId, videoId]);
+  }, [activeJobId, onAnalysisComplete, videoId]);
 
   const applyCampaignOutput = useCallback((output: CampaignOutputPayload | undefined) => {
     if (!output) {
@@ -1018,21 +1058,23 @@ export function VideoEditor({
         >
           {generating ? "生成中…" : generateLabel}
         </button>
-        <button
-          style={{
-            ...s.generateBtn,
-            background: "rgba(120,120,140,0.18)",
-            color: "#aaa",
-            fontSize: 11,
-            opacity: generating ? 0.4 : 1,
-            cursor: generating ? "not-allowed" : "pointer"
-          }}
-          onClick={() => handleGenerateHighlights({ force: true })}
-          disabled={generating}
-          title={isGenericAsset ? "忽略已有结果，重新分析视频" : "忽略缓存，强制重新生成高光"}
-        >
-          {regenerateLabel}
-        </button>
+        {!isGenericAsset ? (
+          <button
+            style={{
+              ...s.generateBtn,
+              background: "rgba(120,120,140,0.18)",
+              color: "#aaa",
+              fontSize: 11,
+              opacity: generating ? 0.4 : 1,
+              cursor: generating ? "not-allowed" : "pointer"
+            }}
+            onClick={() => handleGenerateHighlights({ force: true })}
+            disabled={generating}
+            title="忽略缓存，强制重新生成高光"
+          >
+            {regenerateLabel}
+          </button>
+        ) : null}
         <button
           style={{
             ...s.headerSecondaryBtn,
@@ -1207,7 +1249,29 @@ export function VideoEditor({
         </main>
 
         <aside style={s.rightPanel} aria-label="剪辑设置">
-          <section style={s.tabSection}>
+          {isGenericAsset ? (
+            <section className="videoops-editor-analysis" style={s.analysisPanel} aria-label="内容理解进度">
+              <div style={s.analysisPanelHeading}>
+                <div>
+                  <span style={s.analysisEyebrow}>内容理解</span>
+                  <strong>分析进度与日志</strong>
+                </div>
+                {activeAnalysisId && analysisState !== "running" ? (
+                  <button type="button" style={s.miniBtn} onClick={() => void handleGenerateHighlights({ force: true })} disabled={generating}>
+                    重新分析
+                  </button>
+                ) : null}
+              </div>
+              <VideoAnalysisProgress
+                state={analysisState}
+                assetId={videoId}
+                startedAt={analysisStartedAt}
+                bundle={analysisBundle}
+                errorMessage={analysisState === "error" ? generateError ?? undefined : undefined}
+              />
+            </section>
+          ) : null}
+          {(!isGenericAsset || activeCampaign) ? <section style={s.tabSection}>
             <div style={s.panelHeader}>
               <strong>方案设置</strong>
               <span>{latestPlan?.id ? "已生成" : "未生成"}</span>
@@ -1293,30 +1357,38 @@ export function VideoEditor({
                 })()}
               </div>
             )}
-          </section>
+          </section> : null}
 
           {isGenericAsset ? (
             <>
-              <AnalysisConfirmationPanel
-                analysisId={activeAnalysisId}
-                onConfirmationChange={handleConfirmationChange}
-              />
-              <EvidencePanel jobId={activeJobId} assetId={videoId} analysisId={activeAnalysisId} />
-              <VideoPortraitPanel
-                jobId={activeJobId}
-                analysisId={activeAnalysisId}
-                onStatusChange={handlePortraitStatusChange}
-                onSelectRange={(range) => {
-                  if (range.sourceAssetId === videoId) handleSeek(range.startMs);
-                }}
-              />
-              <BriefPanel
-                jobId={activeJobId}
-                portrait={activePortrait}
-                objective={objective}
-                targetPlatform={targetPlatform}
-                onStatusChange={handleBriefStatusChange}
-              />
+              {activeAnalysisId ? (
+                <>
+                  <AnalysisConfirmationPanel
+                    analysisId={activeAnalysisId}
+                    onConfirmationChange={handleConfirmationChange}
+                  />
+                  <EvidencePanel jobId={activeJobId} assetId={videoId} analysisId={activeAnalysisId} />
+                </>
+              ) : null}
+              {entityConfirmed ? (
+                <VideoPortraitPanel
+                  jobId={activeJobId}
+                  analysisId={activeAnalysisId}
+                  onStatusChange={handlePortraitStatusChange}
+                  onSelectRange={(range) => {
+                    if (range.sourceAssetId === videoId) handleSeek(range.startMs);
+                  }}
+                />
+              ) : null}
+              {activePortrait?.status === "confirmed" ? (
+                <BriefPanel
+                  jobId={activeJobId}
+                  portrait={activePortrait}
+                  objective={objective}
+                  targetPlatform={targetPlatform}
+                  onStatusChange={handleBriefStatusChange}
+                />
+              ) : null}
               {outputCount ? (
                 <section style={s.tabSection} aria-label="运营输出">
                   <div style={s.inlineHeader}>
@@ -1726,13 +1798,34 @@ const s: Record<string, React.CSSProperties> = {
     lineHeight: 1.55
   },
   rightPanel: {
-    width: 316,
+    width: 460,
+    maxWidth: "38vw",
     flexShrink: 0,
     display: "flex",
     flexDirection: "column",
     background: "#18120f",
     borderLeft: "1px solid rgba(255,255,255,0.07)",
     overflow: "auto"
+  },
+  analysisPanel: {
+    display: "grid",
+    gap: 10,
+    padding: 12,
+    borderBottom: "1px solid rgba(255,255,255,0.07)",
+  },
+  analysisPanelHeading: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    color: "rgba(255,255,255,0.76)",
+    fontSize: 12,
+  },
+  analysisEyebrow: {
+    display: "block",
+    marginBottom: 3,
+    color: "rgba(255,255,255,0.38)",
+    fontSize: 10,
   },
   clipList: {
     display: "flex",

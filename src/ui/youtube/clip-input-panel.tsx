@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { uploadVideoAsset } from "../clip/upload-video-asset";
 
 type UploadState = "idle" | "uploading" | "done" | "error";
 
@@ -23,6 +24,7 @@ const PLATFORMS = ["YouTube", "B站", "TikTok", "抖音", "小红书", "本地�
 export function ClipInputPanel() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const abortUploadRef = useRef<(() => void) | null>(null);
 
   const [url, setUrl] = useState("");
   const [urlError, setUrlError] = useState<string | null>(null);
@@ -31,7 +33,12 @@ export function ClipInputPanel() {
 
   const [uploadState, setUploadState] = useState<UploadState>("idle");
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadedBytes, setUploadedBytes] = useState(0);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+
+  useEffect(() => () => abortUploadRef.current?.(), []);
 
   function buildJobUrl(jobId: string) {
     return `/clip/jobs/${encodeURIComponent(jobId)}`;
@@ -110,32 +117,37 @@ export function ClipInputPanel() {
 
     setUploadState("uploading");
     setUploadError(null);
+    setUploadFile(file);
+    setUploadProgress(0);
+    setUploadedBytes(0);
 
     try {
-      const form = new FormData();
-      form.append("file", file);
-
-      if (ingestResult?.asset.needsUpload) {
-        form.append("pendingAssetId", ingestResult.asset.id);
-      }
-
-      const response = await fetch("/api/video/assets/upload", {
-        method: "POST",
-        body: form,
+      const upload = uploadVideoAsset(file, {
+        pendingAssetId: ingestResult?.asset.needsUpload ? ingestResult.asset.id : undefined,
+        onProgress: ({ loaded, percent }) => {
+          setUploadedBytes(loaded);
+          setUploadProgress(percent);
+        },
       });
-      const body = await response.json();
-
-      if (!response.ok) {
-        throw new Error(body.error ?? "上传失败");
-      }
+      abortUploadRef.current = upload.abort;
+      const body = await upload.promise;
 
       setUploadState("done");
-      const jobId = await createOrReuseJob(body.assetId ?? body.videoId);
+      const assetId = body.assetId ?? body.videoId;
+      if (!assetId) throw new Error("上传成功但未返回视频资产");
+      const jobId = await createOrReuseJob(assetId);
       router.push(buildJobUrl(jobId));
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : "上传失败");
       setUploadState("error");
+    } finally {
+      abortUploadRef.current = null;
     }
+  }
+
+  function formatBytes(bytes: number) {
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
   function onFileChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -236,18 +248,43 @@ export function ClipInputPanel() {
             }}
             onDragLeave={() => setIsDragging(false)}
             onDrop={onDrop}
-            onClick={openFilePicker}
-            role="button"
-            tabIndex={0}
+            onClick={() => uploadState !== "uploading" && openFilePicker()}
+            role={uploadState === "uploading" ? undefined : "button"}
+            tabIndex={uploadState === "uploading" ? undefined : 0}
             onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") {
+              if (uploadState !== "uploading" && (event.key === "Enter" || event.key === " ")) {
                 event.preventDefault();
                 openFilePicker();
               }
             }}
           >
             {uploadState === "uploading" ? (
-              <span style={s.dropZoneText}>上传中…</span>
+              <div style={s.uploadProgressPanel}>
+                <div style={s.uploadProgressHeader}>
+                  <div style={s.uploadFileInfo}>
+                    <span style={s.uploadStatusDot} />
+                    <div>
+                      <strong style={s.uploadFileName}>{uploadFile?.name}</strong>
+                      <span style={s.uploadPhase}>{uploadProgress < 100 ? "正在上传本地视频" : "传输完成，服务器正在建档"}</span>
+                    </div>
+                  </div>
+                  <strong style={s.uploadPercent}>{uploadProgress}%</strong>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label="本地视频上传进度"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={uploadProgress}
+                  style={s.uploadTrack}
+                >
+                  <span style={{ ...s.uploadTrackValue, width: `${uploadProgress}%` }} />
+                </div>
+                <div style={s.uploadProgressMeta}>
+                  <span>{formatBytes(uploadedBytes)} / {formatBytes(uploadFile?.size ?? 0)}</span>
+                  <span>{uploadProgress < 100 ? "请勿关闭页面" : "正在创建视频资产与任务"}</span>
+                </div>
+              </div>
             ) : (
               <>
                 <span style={s.dropZoneIcon}>⬆</span>
@@ -467,5 +504,71 @@ const s: Record<string, React.CSSProperties> = {
   dropZoneHint: {
     fontSize: 12,
     color: "var(--muted)",
+  },
+  uploadProgressPanel: {
+    width: "100%",
+    display: "grid",
+    gap: 14,
+    cursor: "default",
+  },
+  uploadProgressHeader: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 16,
+  },
+  uploadFileInfo: {
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    minWidth: 0,
+  },
+  uploadStatusDot: {
+    width: 8,
+    height: 8,
+    flexShrink: 0,
+    borderRadius: "50%",
+    background: "var(--signal)",
+    boxShadow: "0 0 0 5px var(--signal-soft)",
+  },
+  uploadFileName: {
+    display: "block",
+    maxWidth: 520,
+    overflow: "hidden",
+    color: "var(--ink)",
+    fontSize: 13,
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  uploadPhase: {
+    display: "block",
+    marginTop: 3,
+    color: "var(--muted)",
+    fontSize: 11,
+  },
+  uploadPercent: {
+    color: "var(--signal)",
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+    fontSize: 18,
+  },
+  uploadTrack: {
+    height: 7,
+    overflow: "hidden",
+    borderRadius: 4,
+    background: "rgba(22,17,15,0.1)",
+  },
+  uploadTrackValue: {
+    display: "block",
+    height: "100%",
+    borderRadius: 4,
+    background: "var(--signal)",
+    transition: "width 160ms ease",
+  },
+  uploadProgressMeta: {
+    display: "flex",
+    justifyContent: "space-between",
+    gap: 12,
+    color: "var(--muted)",
+    fontSize: 11,
   },
 };

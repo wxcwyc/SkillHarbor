@@ -87,9 +87,9 @@ textarea:focus-visible {
   flex-wrap: wrap;
 }
 
-.videoops-job-workspace {
+.videoops-job-source-layout {
   display: grid;
-  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
   align-items: start;
 }
@@ -1504,7 +1504,7 @@ textarea:focus-visible {
   }
 
   .videoops-job-header,
-  .videoops-job-workspace {
+  .videoops-job-source-layout {
     grid-template-columns: 1fr;
   }
 
@@ -2677,6 +2677,19 @@ textarea:focus-visible {
 .videoops-analysis-console.is-error .videoops-analysis-runtime span {
   border-color: rgba(255, 111, 111, 0.48);
   color: #ff8b8b;
+}
+
+.videoops-editor-analysis .videoops-analysis-console {
+  min-height: 320px;
+}
+
+.videoops-editor-analysis .videoops-analysis-steps {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.videoops-editor-analysis .videoops-analysis-log {
+  min-height: 142px;
+  max-height: 220px;
 }
 
 .videoops-analysis-track {

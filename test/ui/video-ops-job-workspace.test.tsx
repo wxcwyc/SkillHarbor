@@ -10,6 +10,23 @@ vi.mock("../../src/ui/clip/video-editor", () => ({
   ),
 }));
 
+vi.mock("../../src/ui/clip/upload-video-asset", () => ({
+  uploadVideoAsset: (file: File, options: { pendingAssetId?: string; onProgress?: (value: { loaded: number; total: number; percent: number }) => void }) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (options.pendingAssetId) form.append("pendingAssetId", options.pendingAssetId);
+    options.onProgress?.({ loaded: file.size, total: file.size, percent: 100 });
+    return {
+      promise: fetch("/api/video/assets/upload", { method: "POST", body: form }).then(async (response) => {
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error ?? "上传失败");
+        return body;
+      }),
+      abort: vi.fn(),
+    };
+  },
+}));
+
 const originalFetch = global.fetch;
 
 afterEach(() => {
@@ -65,16 +82,22 @@ function makeAssets() {
 
 describe("VideoOpsJobWorkspace", () => {
   test("shows truthful per-source statuses and lets the user switch the active editor source", () => {
-    render(<VideoOpsJobWorkspace initialJob={makeJob()} initialSourceAssets={makeAssets()} />);
+    render(
+      <VideoOpsJobWorkspace
+        initialJob={makeJob()}
+        initialSourceAssets={makeAssets()}
+        initialAnalysisIds={{ video_asset_1: "analysis_1", video_asset_2: "analysis_2" }}
+      />,
+    );
 
-    expect(screen.getByText("editor:video_asset_1:videoops_job_123:none")).toBeInTheDocument();
+    expect(screen.getByText("editor:video_asset_1:videoops_job_123:analysis_1")).toBeInTheDocument();
     expect(screen.getByText("元数据：ready")).toBeInTheDocument();
     expect(screen.getByText("字幕：ready")).toBeInTheDocument();
     expect(screen.getByText("媒体：needs_upload")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Restricted source/ }));
 
-    expect(screen.getByText("editor:video_asset_2:videoops_job_123:none")).toBeInTheDocument();
+    expect(screen.getByText("editor:video_asset_2:videoops_job_123:analysis_2")).toBeInTheDocument();
   });
 
   test("ingests a new URL and attaches the resulting asset to the current job", async () => {
