@@ -101,7 +101,8 @@ export function buildOutputPlanFfmpegRenderPlan(input: BuildOutputPlanRenderInpu
   const subtitlePath = join(input.workDir, "subtitles.srt");
   const hasSubtitles = input.outputPlan.timeline.subtitles.length > 0;
   const bgm = input.outputPlan.timeline.audio.bgm;
-  const needsPostProcess = Boolean(bgm || (hasSubtitles && input.subtitleMode === "burn_in"));
+  const voiceovers = input.outputPlan.timeline.narration.filter((item) => item.voiceover?.status === "ready" && item.voiceover.storagePath);
+  const needsPostProcess = Boolean(bgm || voiceovers.length || (hasSubtitles && input.subtitleMode === "burn_in"));
   const joinedPath = needsPostProcess ? join(input.workDir, "joined.mp4") : input.outputPath;
   commands.push({
     file: ffmpeg,
@@ -110,16 +111,29 @@ export function buildOutputPlanFfmpegRenderPlan(input: BuildOutputPlanRenderInpu
 
   if (needsPostProcess) {
     const args = ["-i", joinedPath];
-    if (bgm) args.push("-stream_loop", "-1", "-i", bgm.url);
     const subtitleFilter = hasSubtitles && input.subtitleMode === "burn_in" ? `subtitles='${ffmpegFilterPath(subtitlePath)}'` : null;
+    const audioFilters = ["[0:a]anull[a0]"];
+    const audioLabels = ["[a0]"];
+    let inputIndex = 1;
     if (bgm) {
+      args.push("-stream_loop", "-1", "-i", bgm.url);
       const bgmDurationSec = Math.max(0, bgm.endMs - bgm.startMs) / 1000;
       const fadeOutStart = Math.max(0, bgmDurationSec - bgm.fadeOutMs / 1000);
-      const filters = [
-        `[0:a]anull[a0]`,
-        `[1:a]atrim=start=0:end=${bgmDurationSec},asetpts=PTS-STARTPTS,volume=${bgm.volume},afade=t=in:st=0:d=${bgm.fadeInMs / 1000},afade=t=out:st=${fadeOutStart}:d=${bgm.fadeOutMs / 1000},adelay=${bgm.startMs}|${bgm.startMs}[a1]`,
-        `[a0][a1]amix=inputs=2:duration=first:dropout_transition=2[aout]`,
-      ];
+      const label = `a${inputIndex}`;
+      audioFilters.push(`[${inputIndex}:a]atrim=start=0:end=${bgmDurationSec},asetpts=PTS-STARTPTS,volume=${bgm.volume},afade=t=in:st=0:d=${bgm.fadeInMs / 1000},afade=t=out:st=${fadeOutStart}:d=${bgm.fadeOutMs / 1000},adelay=${bgm.startMs}|${bgm.startMs}[${label}]`);
+      audioLabels.push(`[${label}]`);
+      inputIndex += 1;
+    }
+    for (const narration of voiceovers) {
+      args.push("-i", narration.voiceover!.storagePath!);
+      const label = `a${inputIndex}`;
+      const narrationDurationSec = Math.max(0, narration.endMs - narration.startMs) / 1000;
+      audioFilters.push(`[${inputIndex}:a]atrim=start=0:end=${narrationDurationSec},asetpts=PTS-STARTPTS,volume=${input.outputPlan.timeline.audio.voiceoverVolume},adelay=${narration.startMs}|${narration.startMs}[${label}]`);
+      audioLabels.push(`[${label}]`);
+      inputIndex += 1;
+    }
+    if (audioLabels.length > 1) {
+      const filters = [...audioFilters, `${audioLabels.join("")}amix=inputs=${audioLabels.length}:duration=first:dropout_transition=2[aout]`];
       if (subtitleFilter) filters.unshift(`[0:v]${subtitleFilter}[vout]`);
       args.push("-filter_complex", filters.join(";"), "-map", subtitleFilter ? "[vout]" : "0:v:0", "-map", "[aout]");
     } else if (subtitleFilter) {

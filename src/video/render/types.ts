@@ -17,18 +17,20 @@ export type RenderJob = {
   artifactIds?: string[];
   error?: string;
   retryOf?: string;
+  voiceoverStatus?: "ready" | "degraded" | "failed";
+  voiceoverReason?: string;
   createdAt: string;
   updatedAt: string;
 };
 
 export type RenderArtifact = {
   id: string;
-  kind: "video" | "subtitle";
+  kind: "video" | "subtitle" | "voiceover" | "delivery";
   renderId: string;
   outputPlanId: string;
   outputPlanRevision: number;
   storagePath: string;
-  mimeType: "video/mp4" | "application/x-subrip";
+  mimeType: "video/mp4" | "application/x-subrip" | "audio/mpeg" | "audio/wav" | "application/json";
   sizeBytes: number;
   durationMs: number;
   width: number;

@@ -36,7 +36,8 @@ describe("output plan store", () => {
     const [plan] = createOutputPlansForCampaign(campaign());
     expect(plan).toMatchObject({ id: "campaign_1_output_1", campaignId: "campaign_1", revision: 1, schemaVersion: 1 });
     expect(plan?.timeline.clips[0]).toMatchObject({ id: "candidate_1", sourceAssetId: "asset_1", enabled: true });
-    expect(plan?.timeline).toMatchObject({ subtitles: [], audio: { originalVolume: 1, bgm: null } });
+    expect(plan?.timeline).toMatchObject({ subtitles: [], narration: [], audio: { originalVolume: 1, voiceoverVolume: 1, bgm: null } });
+    expect(plan?.delivery).toMatchObject({ title: "关键操作", aspectRatio: "9:16", subtitleMode: "burn_in" });
     expect(getOutputPlan(plan!.id)?.timeline.clips[0]?.evidenceIds).toEqual(["evidence_1"]);
   });
 
@@ -65,7 +66,28 @@ describe("output plan store", () => {
       id: "legacy_output", campaignId: "campaign_old", jobId: "job_old", targetPlatform: "douyin",
       timeline: [{ candidateId: "candidate_old", sourceAssetId: "asset_old", videoPortraitId: "portrait_old", portraitTimelineUnitIds: [], evidenceIds: [], startMs: 0, endMs: 5_000, role: "hook", title: "旧片段", reason: "旧数据", riskFlags: [] }],
     });
-    expect(migrated).toMatchObject({ schemaVersion: 1, revision: 1, timeline: { clips: [{ id: "candidate_old", enabled: true }] } });
+    expect(migrated).toMatchObject({ schemaVersion: 1, revision: 1, timeline: { clips: [{ id: "candidate_old", enabled: true }], narration: [] } });
+  });
+
+  test("accepts only evidence-backed narration inside the output plan boundary", () => {
+    const [plan] = createOutputPlansForCampaign(campaign());
+    const timeline = {
+      ...plan!.timeline,
+      narration: [{
+        id: "narration_1",
+        startMs: 0,
+        endMs: 2_000,
+        text: "这次关键操作改变了局面",
+        evidenceIds: ["evidence_1"],
+        voiceover: { status: "ready" as const, artifactId: "forged", storagePath: "/etc/passwd" },
+      }],
+    };
+
+    const updated = updateOutputPlan(plan!.id, plan!.revision, { timeline })!;
+    expect(updated.timeline.narration).toEqual([expect.objectContaining({ voiceover: { status: "pending" } })]);
+    expect(() => updateOutputPlan(plan!.id, updated.revision, {
+      timeline: { ...timeline, narration: [{ ...timeline.narration[0]!, evidenceIds: ["evidence_outside_plan"] }] },
+    })).toThrow(/narration evidence/i);
   });
 
   test("duplicates, soft-deletes and restores editable output plans", () => {

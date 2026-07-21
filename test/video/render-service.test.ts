@@ -47,6 +47,43 @@ describe("render service", () => {
     expect(artifact).toMatchObject({ renderId: completed.id, sizeBytes: 1234, width: 1080, height: 1920, outputPlanRevision: 1 });
   });
 
+  test("mixes injected voiceover and exports a delivery manifest", async () => {
+    const plan = arrangeOutputPlan();
+    const withNarration = updateOutputPlan(plan.id, plan.revision, {
+      timeline: {
+        ...plan.timeline,
+        narration: [{ id: "narration_1", startMs: 0, endMs: 2_000, text: "关键操作改变局面", evidenceIds: ["evidence_render"], voiceover: { status: "pending" } }],
+      },
+      delivery: {
+        ...plan.delivery,
+        title: "关键操作复盘",
+        description: "从证据片段复盘关键操作",
+        tags: ["游戏", "复盘"],
+        publicationChecklist: ["确认版权", "检查事实"],
+      },
+    })!;
+    const tasks: Array<() => Promise<void>> = [];
+    const executeRender = vi.fn().mockResolvedValue({ outputPath: "/data/output.mp4" });
+    const result = requestOutputPlanRender({ outputPlanId: withNarration.id, expectedRevision: withNarration.revision, aspectRatio: "9:16", subtitleMode: "burn_in" }, {
+      schedule: (task) => tasks.push(task),
+      resolveSourcePath: () => "/data/input.mp4",
+      voiceoverAdapter: { synthesize: vi.fn().mockResolvedValue({ storagePath: "/data/narration.mp3", mimeType: "audio/mpeg", sizeBytes: 128, durationMs: 1_900 }) },
+      executeRender,
+      inspectArtifact: async () => ({ sizeBytes: 1234, durationMs: 5_000, width: 1080, height: 1920 }),
+    });
+
+    await tasks[0]!();
+
+    expect(executeRender).toHaveBeenCalledWith(expect.objectContaining({
+      outputPlan: expect.objectContaining({ timeline: expect.objectContaining({ narration: [expect.objectContaining({ voiceover: expect.objectContaining({ status: "ready", storagePath: "/data/narration.mp3" }) })] }) }),
+    }));
+    const artifacts = getRenderJob(result.job.id)!.artifactIds!.map((id) => getRenderArtifact(id));
+    expect(artifacts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "voiceover", mimeType: "audio/mpeg" }),
+      expect.objectContaining({ kind: "delivery", mimeType: "application/json" }),
+    ]));
+  });
+
   test("is idempotent for the same plan revision and records execution failures", async () => {
     const plan = arrangeOutputPlan();
     const tasks: Array<() => Promise<void>> = [];
@@ -68,6 +105,17 @@ describe("render service", () => {
   test("rejects stale page revisions before queueing", () => {
     const plan = arrangeOutputPlan();
     expect(() => requestOutputPlanRender({ outputPlanId: plan.id, expectedRevision: 0, aspectRatio: "16:9", subtitleMode: "sidecar" })).toThrow(/revision conflict/i);
+  });
+
+  test("does not reuse a degraded narration render after a TTS provider becomes available", () => {
+    const plan = arrangeOutputPlan();
+    const withNarration = updateOutputPlan(plan.id, plan.revision, { timeline: { ...plan.timeline, narration: [{ id: "narration_1", startMs: 0, endMs: 1_000, text: "关键操作", evidenceIds: ["evidence_render"], voiceover: { status: "pending" } }] } })!;
+    const request = { outputPlanId: withNarration.id, expectedRevision: withNarration.revision, aspectRatio: "16:9" as const, subtitleMode: "burn_in" as const };
+    const degraded = requestOutputPlanRender(request, { schedule: () => undefined });
+    const configured = requestOutputPlanRender(request, { schedule: () => undefined, voiceoverAdapter: { id: "test-tts", synthesize: vi.fn() } });
+
+    expect(configured.reused).toBe(false);
+    expect(configured.job.id).not.toBe(degraded.job.id);
   });
 
   test("recovers interrupted jobs and supports explicit retry and cancellation", async () => {
@@ -155,7 +203,7 @@ describe("render service", () => {
 
   test("does not reuse a completed render whose artifact file is missing", () => {
     const plan = arrangeOutputPlan();
-    const fingerprint = [plan.id, plan.revision, "16:9", "burn_in"].join(":");
+    const fingerprint = [plan.id, plan.revision, "16:9", "burn_in", "none"].join(":");
     const completed = createRenderJob({ outputPlanId: plan.id, outputPlanRevision: plan.revision, jobId: plan.jobId, fingerprint, aspectRatio: "16:9", subtitleMode: "burn_in", status: "completed", stage: "completed", progress: 1, retryable: false });
     const artifact = createRenderArtifact({ kind: "video", renderId: completed.id, outputPlanId: plan.id, outputPlanRevision: plan.revision, storagePath: "/missing/render.mp4", mimeType: "video/mp4", sizeBytes: 42, durationMs: 5_000, width: 1920, height: 1080 });
     updateRenderJob(completed.id, { artifactId: artifact.id, artifactIds: [artifact.id] });
@@ -169,7 +217,7 @@ describe("render service", () => {
 
   test("does not reuse a sidecar render when its subtitle artifact is missing", async () => {
     const plan = arrangeOutputPlan();
-    const fingerprint = [plan.id, plan.revision, "16:9", "sidecar"].join(":");
+    const fingerprint = [plan.id, plan.revision, "16:9", "sidecar", "none"].join(":");
     const completed = createRenderJob({ outputPlanId: plan.id, outputPlanRevision: plan.revision, jobId: plan.jobId, fingerprint, aspectRatio: "16:9", subtitleMode: "sidecar", status: "completed", stage: "completed", progress: 1, retryable: false });
     const workDir = join(process.cwd(), ".data", "videoops", "test-artifacts", completed.id);
     const videoPath = join(workDir, "output.mp4");
@@ -206,11 +254,12 @@ describe("render service", () => {
     await tasks[0]!();
 
     const completed = getRenderJob(result.job.id)!;
-    expect(completed.artifactIds).toHaveLength(2);
+    expect(completed.artifactIds).toHaveLength(3);
     const artifacts = completed.artifactIds!.map((id) => getRenderArtifact(id));
     expect(artifacts).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: "video", mimeType: "video/mp4" }),
       expect.objectContaining({ kind: "subtitle", mimeType: "application/x-subrip" }),
+      expect.objectContaining({ kind: "delivery", mimeType: "application/json" }),
     ]));
   });
 });

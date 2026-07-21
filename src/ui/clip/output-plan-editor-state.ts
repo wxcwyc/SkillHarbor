@@ -1,4 +1,4 @@
-import type { OutputAudioSettings, OutputSubtitle, OutputTimelineV1 } from "../../video/output-plan/types";
+import type { NarrationItem, OutputAudioSettings, OutputSubtitle, OutputTimelineV1 } from "../../video/output-plan/types";
 
 function clone(timeline: OutputTimelineV1) {
   return structuredClone(timeline);
@@ -74,10 +74,38 @@ export function deleteSubtitle(timeline: OutputTimelineV1, id: string) {
   return next;
 }
 
+export function addNarration(timeline: OutputTimelineV1, narration: Omit<NarrationItem, "id" | "voiceover">) {
+  if (!narration.text.trim() || narration.endMs <= narration.startMs || narration.evidenceIds.length === 0) throw new Error("Narration text, time range and evidence are required");
+  const next = clone(timeline);
+  next.narration.push({
+    ...structuredClone(narration),
+    text: narration.text.trim(),
+    evidenceIds: [...new Set(narration.evidenceIds)],
+    id: `narration_${Math.random().toString(36).slice(2, 10)}`,
+    voiceover: { status: "pending" },
+  });
+  return next;
+}
+
+export function updateNarration(timeline: OutputTimelineV1, id: string, update: Partial<Pick<NarrationItem, "text" | "startMs" | "endMs">>) {
+  const next = clone(timeline);
+  const narration = next.narration.find((item) => item.id === id);
+  if (!narration) return next;
+  Object.assign(narration, update, { voiceover: { status: "pending" } });
+  return next;
+}
+
+export function deleteNarration(timeline: OutputTimelineV1, id: string) {
+  const next = clone(timeline);
+  next.narration = next.narration.filter((item) => item.id !== id);
+  return next;
+}
+
 export function updateAudio(timeline: OutputTimelineV1, update: Partial<OutputAudioSettings>) {
   const next = clone(timeline);
   next.audio = {
     originalVolume: update.originalVolume ?? next.audio.originalVolume,
+    voiceoverVolume: update.voiceoverVolume ?? next.audio.voiceoverVolume,
     bgm: update.bgm === undefined ? next.audio.bgm : structuredClone(update.bgm),
   };
   return next;

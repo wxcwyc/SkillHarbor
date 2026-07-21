@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { listRenderJobs } from "../../../../src/video/render/store";
 import { requestOutputPlanRender } from "../../../../src/video/render/service";
 import type { RenderRequest } from "../../../../src/video/render/types";
+import { configuredVoiceoverAdapter } from "../../../../src/video/voiceover/service";
 
 export const runtime = "nodejs";
 
@@ -20,7 +21,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "outputPlanId, expectedRevision, aspectRatio and subtitleMode are required" }, { status: 400 });
   }
   try {
-    const result = requestOutputPlanRender(body as RenderRequest);
+    const result = requestOutputPlanRender(body as RenderRequest, { voiceoverAdapter: configuredVoiceoverAdapter() });
     return NextResponse.json(result, { status: result.reused && result.job.status === "completed" ? 200 : 202 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Render request failed";

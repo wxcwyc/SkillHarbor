@@ -11,19 +11,23 @@ import { BriefPanel, type BriefPanelValue } from "./brief-panel";
 import { VideoAnalysisProgress, type VideoAnalysisState } from "./video-analysis-progress";
 import { VideoClipBin } from "./video-clip-bin";
 import { VideoEditorInspector } from "./video-editor-inspector";
+import { VideoEditorOutputPanel } from "./video-editor-output-panel";
 import { VideoEditorToolbar } from "./video-editor-toolbar";
 import type { VideoOpsStage } from "./video-ops-process-panel";
 import type { VideoAnalysisBundle } from "../../video/types";
 import type { OutputPlan, OutputPlanVersion, OutputTimelineV1 } from "../../video/output-plan/types";
 import {
   addSubtitle,
+  addNarration,
   deleteClip as deleteOutputClip,
+  deleteNarration,
   deleteSubtitle,
   reorderClip,
   splitClip,
   toggleClipEnabled,
   trimClip,
   updateAudio,
+  updateNarration,
   updateSubtitle,
 } from "./output-plan-editor-state";
 
@@ -219,6 +223,7 @@ export function VideoEditor({
   const [outputVersions, setOutputVersions] = useState<OutputPlanVersion[]>([]);
   const [outputSaveState, setOutputSaveState] = useState<SaveState>("idle");
   const [subtitleText, setSubtitleText] = useState("");
+  const [narrationText, setNarrationText] = useState("");
   const [subtitleStyle, setSubtitleStyle] = useState<"clean" | "emphasis" | "minimal">("clean");
   const [bgmVolume, setBgmVolume] = useState(0.3);
   const [bgmFadeInMs, setBgmFadeInMs] = useState(500);
@@ -242,7 +247,7 @@ export function VideoEditor({
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [renderState, setRenderState] = useState<SaveState>("idle");
   const [renderMessage, setRenderMessage] = useState<string | null>(null);
-  type RenderArtifactValue = { kind: "video" | "subtitle"; downloadUrl: string; sizeBytes: number; durationMs: number; width: number; height: number; outputPlanRevision: number };
+  type RenderArtifactValue = { kind: "video" | "subtitle" | "voiceover" | "delivery"; downloadUrl: string; sizeBytes: number; durationMs: number; width: number; height: number; outputPlanRevision: number };
   const [renderArtifacts, setRenderArtifacts] = useState<RenderArtifactValue[]>([]);
   const [aspectRatio, setAspectRatio] = useState<"16:9" | "9:16" | "1:1">("16:9");
   const [subtitleMode, setSubtitleMode] = useState<"burn_in" | "sidecar">("burn_in");
@@ -525,6 +530,7 @@ export function VideoEditor({
           caption: snapshot.caption,
           cta: snapshot.cta,
           timeline: snapshot.timeline,
+          delivery: snapshot.delivery,
         }),
       });
       const body = await response.json() as { outputPlan?: OutputPlan; error?: string };
@@ -575,6 +581,15 @@ export function VideoEditor({
     queueOutputSave(next);
   }, [queueOutputSave]);
 
+  const applyOutputDelivery = useCallback((delivery: OutputPlan["delivery"]) => {
+    const current = outputPlanRef.current;
+    if (!current) return;
+    const next = { ...current, delivery: structuredClone(delivery) };
+    outputPlanRef.current = next;
+    setActiveOutputPlan(next);
+    queueOutputSave(next);
+  }, [queueOutputSave]);
+
   const loadOutputPlan = useCallback(async (output: CampaignOutputPayload | undefined) => {
     applyCampaignOutput(output);
     setActiveOutputPlan(null);
@@ -599,6 +614,8 @@ export function VideoEditor({
         setBgmFadeInMs(bgm.fadeInMs);
         setBgmFadeOutMs(bgm.fadeOutMs);
       }
+      setAspectRatio(body.outputPlan.delivery.aspectRatio);
+      setSubtitleMode(body.outputPlan.delivery.subtitleMode);
       void fetch(`/api/video/output-plans/${encodeURIComponent(output.id)}/versions`)
         .then(async (result) => result.ok ? result.json() : Promise.reject(new Error("versions unavailable")))
         .then((value: { versions?: OutputPlanVersion[] }) => setOutputVersions(value.versions ?? []))
@@ -616,6 +633,8 @@ export function VideoEditor({
       .map((clip) => ({ ...clip, enabled: plan.timeline.clips.find((item) => item.id === clip.id)?.enabled ?? true })));
     const bgm = plan.timeline.audio.bgm;
     setBgmTrack(bgm ? { url: bgm.url, startMs: bgm.startMs, endMs: bgm.endMs } : null);
+    setAspectRatio(plan.delivery.aspectRatio);
+    setSubtitleMode(plan.delivery.subtitleMode);
     undoRef.current = [];
     redoRef.current = [];
   }, []);
@@ -902,6 +921,23 @@ export function VideoEditor({
     setSubtitleText("");
   }, [applyOutputTimeline, currentMs, durationMs, selectedClipId, subtitleStyle, subtitleText]);
 
+  const addOutputNarration = useCallback(() => {
+    const outputPlan = outputPlanRef.current;
+    if (!outputPlan || !narrationText.trim()) return;
+    const clip = outputPlan.timeline.clips.find((item) => item.id === selectedClipId) ?? outputPlan.timeline.clips.find((item) => item.enabled);
+    if (!clip?.evidenceIds.length) {
+      setGenerateError("当前片段没有可引用的视频证据，不能生成解说");
+      return;
+    }
+    applyOutputTimeline(addNarration(outputPlan.timeline, {
+      startMs: clip.startMs,
+      endMs: clip.endMs,
+      text: narrationText,
+      evidenceIds: clip.evidenceIds,
+    }));
+    setNarrationText("");
+  }, [applyOutputTimeline, narrationText, selectedClipId]);
+
   const handleConfirmationChange = useCallback((confirmation: unknown) => {
     setEntityConfirmed(Boolean(confirmation));
     const value = confirmation as { entity?: { label?: string } } | null;
@@ -1022,7 +1058,7 @@ export function VideoEditor({
         for (let attempt = 0; attempt < 300; attempt += 1) {
           const statusResponse = await fetch(`/api/video/renders/${encodeURIComponent(queued.job.id)}`);
           const status = await statusResponse.json() as {
-            job?: { status: string; progress: number; error?: string };
+            job?: { status: string; progress: number; error?: string; voiceoverStatus?: "ready" | "degraded" | "failed"; voiceoverReason?: string };
             artifact?: RenderArtifactValue | null;
             artifacts?: RenderArtifactValue[];
           };
@@ -1030,7 +1066,8 @@ export function VideoEditor({
           if (status.job.status === "completed" && status.artifact) {
             setRenderArtifacts(status.artifacts?.length ? status.artifacts : [status.artifact]);
             setRenderState("saved");
-            setRenderMessage(`MP4 已生成 · ${status.artifact.width}×${status.artifact.height}`);
+            const voiceoverNote = status.job.voiceoverStatus === "degraded" ? " · TTS 不可用，已保留原声" : status.job.voiceoverStatus === "failed" ? " · 部分配音失败" : "";
+            setRenderMessage(`MP4 已生成 · ${status.artifact.width}×${status.artifact.height}${voiceoverNote}`);
             return;
           }
           if (status.job.status === "failed" || status.job.status === "cancelled") throw new Error(status.job.error ?? "渲染未完成");
@@ -1079,7 +1116,7 @@ export function VideoEditor({
   );
 
   const selectedClip = clips.find((clip) => clip.id === selectedClipId) ?? enabledClips[0] ?? clips[0] ?? null;
-  const timelineH = 28 + 52 * 3;
+  const timelineH = 28 + 52 * 5;
   const generateLabel = isGenericAsset
     ? !activeAnalysisId
       ? "分析视频"
@@ -1300,7 +1337,42 @@ export function VideoEditor({
           </div>
         </main>
 
-        <VideoEditorInspector editing={showEditingTools}>
+        <VideoEditorInspector
+          editing={showEditingTools}
+          renderPanel={(tab) => <VideoEditorOutputPanel
+            tab={tab}
+            plan={activeOutputPlan}
+            subtitleText={subtitleText}
+            subtitleStyle={subtitleStyle}
+            narrationText={narrationText}
+            bgmUrl={bgmUrl}
+            bgmVolume={bgmVolume}
+            aspectRatio={aspectRatio}
+            subtitleMode={subtitleMode}
+            renderBusy={renderState === "saving"}
+            renderMessage={renderMessage}
+            artifacts={renderArtifacts}
+            onSubtitleTextChange={setSubtitleText}
+            onSubtitleStyleChange={setSubtitleStyle}
+            onAddSubtitle={addOutputSubtitle}
+            onUpdateSubtitle={(id, text) => applyOutputTimeline(updateSubtitle(outputPlanRef.current!.timeline, id, { text }))}
+            onDeleteSubtitle={(id) => applyOutputTimeline(deleteSubtitle(outputPlanRef.current!.timeline, id))}
+            onNarrationTextChange={setNarrationText}
+            onAddNarration={addOutputNarration}
+            onUpdateNarration={(id, text) => applyOutputTimeline(updateNarration(outputPlanRef.current!.timeline, id, { text }))}
+            onDeleteNarration={(id) => applyOutputTimeline(deleteNarration(outputPlanRef.current!.timeline, id))}
+            onVoiceoverVolumeChange={(value) => applyOutputTimeline(updateAudio(outputPlanRef.current!.timeline, { voiceoverVolume: value }))}
+            onBgmUrlChange={setBgmUrl}
+            onApplyBgm={applyBgm}
+            onRemoveBgm={removeBgm}
+            onOriginalVolumeChange={(value) => applyOutputTimeline(updateAudio(outputPlanRef.current!.timeline, { originalVolume: value }))}
+            onBgmVolumeChange={setBgmVolume}
+            onAspectRatioChange={(value) => { setAspectRatio(value); if (outputPlanRef.current) applyOutputDelivery({ ...outputPlanRef.current.delivery, aspectRatio: value }); }}
+            onSubtitleModeChange={(value) => { setSubtitleMode(value); if (outputPlanRef.current) applyOutputDelivery({ ...outputPlanRef.current.delivery, subtitleMode: value }); }}
+            onDeliveryChange={applyOutputDelivery}
+            onRender={() => void handleRender()}
+          />}
+        >
           {isGenericAsset && showsStage("source_context") ? (
             <SourceContextPanel
               jobId={activeJobId}
@@ -1527,117 +1599,6 @@ export function VideoEditor({
             </>
           ) : null}
 
-          {activeOutputPlan && showEditingTools ? (
-            <section style={s.tabSection} aria-label="字幕编辑">
-              <label style={s.label}>字幕</label>
-              <input aria-label="字幕文本" style={s.input} value={subtitleText} onChange={(event) => setSubtitleText(event.target.value)} placeholder="输入字幕文本" />
-              <div style={s.inlineActions}>
-                <select aria-label="字幕样式" style={s.input} value={subtitleStyle} onChange={(event) => setSubtitleStyle(event.target.value as typeof subtitleStyle)}>
-                  <option value="clean">清晰</option><option value="emphasis">强调</option><option value="minimal">极简</option>
-                </select>
-                <button type="button" style={s.secondaryBtn} disabled={!subtitleText.trim()} onClick={addOutputSubtitle}>添加</button>
-              </div>
-              {activeOutputPlan.timeline.subtitles.map((subtitle) => (
-                <div key={subtitle.id} style={s.subtitleRow}>
-                  <input
-                    aria-label={`编辑字幕 ${subtitle.text}`}
-                    style={s.input}
-                    value={subtitle.text}
-                    onChange={(event) => applyOutputTimeline(updateSubtitle(outputPlanRef.current!.timeline, subtitle.id, { text: event.target.value }))}
-                  />
-                  <button type="button" style={s.miniBtn} onClick={() => applyOutputTimeline(deleteSubtitle(outputPlanRef.current!.timeline, subtitle.id))}>删除</button>
-                </div>
-              ))}
-            </section>
-          ) : null}
-
-          {showEditingTools ? <section style={s.tabSection}>
-            <label style={s.label}>背景音乐 URL</label>
-            <input
-              style={s.input}
-              type="text"
-              placeholder="https://.../music.mp3"
-              value={bgmUrl}
-              onChange={(e) => setBgmUrl(e.target.value)}
-            />
-            <div style={s.inlineActions}>
-              <button
-                style={{ ...s.secondaryBtn, opacity: bgmUrl.trim() ? 1 : 0.45 }}
-                onClick={applyBgm}
-                disabled={!bgmUrl.trim()}
-              >
-                应用 BGM
-              </button>
-              <button style={s.secondaryBtn} onClick={removeBgm} disabled={!bgmTrack}>
-                移除
-              </button>
-            </div>
-            {activeOutputPlan ? (
-              <>
-                <label style={s.fieldLabel}>原声音量 {Math.round(activeOutputPlan.timeline.audio.originalVolume * 100)}%</label>
-                <input aria-label="原声音量" type="range" min={0} max={1} step={0.05} value={activeOutputPlan.timeline.audio.originalVolume} onChange={(event) => applyOutputTimeline(updateAudio(outputPlanRef.current!.timeline, { originalVolume: Number(event.target.value) }))} />
-                <label style={s.fieldLabel}>BGM 音量 {Math.round(bgmVolume * 100)}%</label>
-                <input aria-label="BGM 音量" type="range" min={0} max={1} step={0.05} value={bgmVolume} onChange={(event) => setBgmVolume(Number(event.target.value))} />
-                <div style={s.grid2}>
-                  <label style={s.fieldLabel}>淡入 ms<input aria-label="BGM 淡入" style={s.input} type="number" min={0} value={bgmFadeInMs} onChange={(event) => setBgmFadeInMs(Number(event.target.value))} /></label>
-                  <label style={s.fieldLabel}>淡出 ms<input aria-label="BGM 淡出" style={s.input} type="number" min={0} value={bgmFadeOutMs} onChange={(event) => setBgmFadeOutMs(Number(event.target.value))} /></label>
-                </div>
-              </>
-            ) : null}
-            {bgmTrack ? <p style={s.hintText}>BGM 已添加，可在底部轨道拖动两端调整范围。</p> : null}
-          </section> : null}
-
-          {showEditingTools ? <section style={s.tabSection}>
-            <label style={s.label}>画幅比例</label>
-            <div style={s.segControl}>
-              {(["16:9", "9:16", "1:1"] as const).map((r) => (
-                <button
-                  key={r}
-                  style={{ ...s.segBtn, ...(aspectRatio === r ? s.segBtnActive : {}) }}
-                  onClick={() => setAspectRatio(r)}
-                >
-                  {r}
-                </button>
-              ))}
-            </div>
-
-            <label style={s.label}>发布平台</label>
-            <div style={s.segControl}>
-              {(["local", "youtube", "tiktok"] as const).map((t) => (
-                <button
-                  key={t}
-                  style={{ ...s.segBtn, ...(exportTarget === t ? s.segBtnActive : {}) }}
-                  onClick={() => setExportTarget(t)}
-                >
-                  {t === "local" ? "本地" : t === "youtube" ? "YouTube" : "TikTok"}
-                </button>
-              ))}
-            </div>
-            {activeOutputPlan?.timeline.subtitles.length ? (
-              <>
-                <label style={s.label}>字幕输出</label>
-                <div style={s.segControl}>
-                  <button type="button" style={{ ...s.segBtn, ...(subtitleMode === "burn_in" ? s.segBtnActive : {}) }} onClick={() => setSubtitleMode("burn_in")}>烧录字幕</button>
-                  <button type="button" style={{ ...s.segBtn, ...(subtitleMode === "sidecar" ? s.segBtnActive : {}) }} onClick={() => setSubtitleMode("sidecar")}>独立字幕</button>
-                </div>
-              </>
-            ) : null}
-            {renderMessage ? <p style={renderState === "error" ? s.errorText : s.hintText}>{renderMessage}</p> : null}
-            {renderArtifacts.find((artifact) => artifact.kind === "video") ? (
-              <div style={s.outputSummary} aria-label="渲染产物">
-                {(() => {
-                  const videoArtifact = renderArtifacts.find((artifact) => artifact.kind === "video")!;
-                  const subtitleArtifact = renderArtifacts.find((artifact) => artifact.kind === "subtitle");
-                  return <>
-                    <span>{(videoArtifact.sizeBytes / 1024 / 1024).toFixed(1)} MB · {(videoArtifact.durationMs / 1000).toFixed(1)} 秒 · r{videoArtifact.outputPlanRevision}</span>
-                    <a style={s.secondaryBtn} href={videoArtifact.downloadUrl}>下载 MP4</a>
-                    {subtitleArtifact ? <a style={s.secondaryBtn} href={subtitleArtifact.downloadUrl}>下载字幕</a> : null}
-                  </>;
-                })()}
-              </div>
-            ) : null}
-            <p style={s.hintText}>本地可解析源可直接渲染 MP4；远程平台链接需要先上传源视频。</p>
-          </section> : null}
         </VideoEditorInspector>
       </div>
 
@@ -1648,6 +1609,7 @@ export function VideoEditor({
           clips={clips}
           bgm={bgmTrack}
           subtitles={activeOutputPlan?.timeline.subtitles}
+          narration={activeOutputPlan?.timeline.narration}
           selectedClipId={selectedClipId}
           zoom={timelineZoom}
           onZoomChange={setTimelineZoom}

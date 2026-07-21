@@ -1,5 +1,5 @@
 import { execFile as nodeExecFile } from "node:child_process";
-import { stat } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { join } from "node:path";
@@ -16,6 +16,7 @@ import { createRenderArtifact, createRenderJob, findRenderJobByFingerprint, getR
 import type { RenderAspectRatio, RenderJob, RenderRequest, SubtitleRenderMode } from "./types";
 import { recordVideoAuditEventSafe } from "../audit/store";
 import { isSafePublicHttpsUrl } from "../research/registry";
+import { synthesizeNarrationVoiceover, type VoiceoverAdapter, type VoiceoverArtifact } from "../voiceover/service";
 
 export type RenderExecutionInput = {
   renderId: string;
@@ -34,6 +35,7 @@ type RenderServiceDeps = {
   resolveSourcePath?: (assetId: string) => string | undefined;
   executeRender?: (input: RenderExecutionInput) => Promise<{ outputPath: string }>;
   inspectArtifact?: (path: string) => Promise<ArtifactInfo>;
+  voiceoverAdapter?: VoiceoverAdapter;
 };
 
 const execFile = promisify(nodeExecFile);
@@ -75,8 +77,8 @@ async function defaultExecuteRender(input: RenderExecutionInput) {
   return { outputPath: result.outputPath };
 }
 
-function fingerprint(request: RenderRequest) {
-  return [request.outputPlanId, request.expectedRevision, request.aspectRatio, request.subtitleMode].join(":");
+function fingerprint(request: RenderRequest, voiceoverKey: string) {
+  return [request.outputPlanId, request.expectedRevision, request.aspectRatio, request.subtitleMode, voiceoverKey].join(":");
 }
 
 async function executeJob(renderId: string, deps: RenderServiceDeps) {
@@ -105,8 +107,20 @@ async function executeJob(renderId: string, deps: RenderServiceDeps) {
     const workDir = videoOpsStorePath(join("media", "renders", renderId));
     const outputPath = join(workDir, "output.mp4");
     if (outputPlan.timeline.audio.bgm) await assertSafeBgmSource(outputPlan.timeline.audio.bgm.url);
+    let voiceoverArtifacts: VoiceoverArtifact[] = [];
+    let renderOutputPlan = outputPlan;
+    if (outputPlan.timeline.narration.length > 0) {
+      const voiceover = await synthesizeNarrationVoiceover({ outputPlan, narration: outputPlan.timeline.narration, workDir }, deps.voiceoverAdapter);
+      voiceoverArtifacts = voiceover.artifacts;
+      renderOutputPlan = { ...outputPlan, timeline: { ...outputPlan.timeline, narration: voiceover.items } };
+      const statuses = voiceover.items.map((item) => item.voiceover?.status);
+      updateRenderJob(renderId, {
+        voiceoverStatus: statuses.every((status) => status === "ready") ? "ready" : statuses.some((status) => status === "failed") ? "failed" : "degraded",
+        voiceoverReason: voiceover.degradedReason,
+      });
+    }
     updateRenderJob(renderId, { stage: "ffmpeg", progress: 0.25 });
-    const rendered = await (deps.executeRender ?? defaultExecuteRender)({ renderId, outputPlan, aspectRatio: job.aspectRatio, subtitleMode: job.subtitleMode, sourcePathByAssetId, workDir, outputPath, signal: controller.signal });
+    const rendered = await (deps.executeRender ?? defaultExecuteRender)({ renderId, outputPlan: renderOutputPlan, aspectRatio: job.aspectRatio, subtitleMode: job.subtitleMode, sourcePathByAssetId, workDir, outputPath, signal: controller.signal });
     if (getRenderJob(renderId)?.status === "cancelled") return;
     updateRenderJob(renderId, { stage: "inspect", progress: 0.9 });
     const info = await (deps.inspectArtifact ?? defaultInspectArtifact)(rendered.outputPath);
@@ -114,6 +128,11 @@ async function executeJob(renderId: string, deps: RenderServiceDeps) {
     const subtitleInfo = job.subtitleMode === "sidecar" && outputPlan.timeline.subtitles.length
       ? await stat(subtitlePath)
       : null;
+    await mkdir(workDir, { recursive: true });
+    const deliveryPath = join(workDir, "delivery.json");
+    const delivery = { ...outputPlan.delivery, aspectRatio: job.aspectRatio, subtitleMode: job.subtitleMode, outputPlanId: outputPlan.id, outputPlanRevision: outputPlan.revision };
+    await writeFile(deliveryPath, JSON.stringify(delivery, null, 2), "utf8");
+    const deliveryInfo = await stat(deliveryPath);
     if (getRenderJob(renderId)?.status === "cancelled") return;
     const artifact = createRenderArtifact({ kind: "video", renderId, outputPlanId: outputPlan.id, outputPlanRevision: outputPlan.revision, storagePath: rendered.outputPath, mimeType: "video/mp4", ...info });
     const artifactIds = [artifact.id];
@@ -121,6 +140,19 @@ async function executeJob(renderId: string, deps: RenderServiceDeps) {
       const subtitle = createRenderArtifact({ kind: "subtitle", renderId, outputPlanId: outputPlan.id, outputPlanRevision: outputPlan.revision, storagePath: subtitlePath, mimeType: "application/x-subrip", sizeBytes: subtitleInfo.size, durationMs: info.durationMs, width: 0, height: 0 });
       artifactIds.push(subtitle.id);
     }
+    for (const voiceoverArtifact of voiceoverArtifacts) {
+      const voiceover = createRenderArtifact({
+        kind: "voiceover", renderId, outputPlanId: outputPlan.id, outputPlanRevision: outputPlan.revision,
+        storagePath: voiceoverArtifact.storagePath, mimeType: voiceoverArtifact.mimeType, sizeBytes: voiceoverArtifact.sizeBytes,
+        durationMs: voiceoverArtifact.durationMs, width: 0, height: 0,
+      });
+      artifactIds.push(voiceover.id);
+    }
+    const deliveryArtifact = createRenderArtifact({
+      kind: "delivery", renderId, outputPlanId: outputPlan.id, outputPlanRevision: outputPlan.revision,
+      storagePath: deliveryPath, mimeType: "application/json", sizeBytes: deliveryInfo.size, durationMs: info.durationMs, width: 0, height: 0,
+    });
+    artifactIds.push(deliveryArtifact.id);
     updateRenderJob(renderId, { status: "completed", stage: "completed", progress: 1, artifactId: artifact.id, artifactIds, retryable: false, error: undefined });
     recordVideoAuditEventSafe({ action: "render.completed", status: "succeeded", jobId: outputPlan.jobId, outputPlanId: outputPlan.id, renderId, metadata: { revision: outputPlan.revision, aspectRatio: job.aspectRatio, artifactId: artifact.id, sizeBytes: artifact.sizeBytes } });
     const parent = getVideoOpsJob(outputPlan.jobId);
@@ -143,7 +175,8 @@ export function requestOutputPlanRender(request: RenderRequest, deps: RenderServ
   if (outputPlan.status !== "active") throw new Error("Only active output plans can be rendered");
   if (outputPlan.revision !== request.expectedRevision) throw new Error(`Output plan revision conflict: expected ${request.expectedRevision}, current ${outputPlan.revision}`);
   if (!outputPlan.timeline.clips.some((clip) => clip.enabled)) throw new Error("Output plan has no enabled clips");
-  const key = fingerprint(request);
+  const voiceoverKey = outputPlan.timeline.narration.length ? deps.voiceoverAdapter?.id ?? (deps.voiceoverAdapter ? "configured" : "unavailable") : "none";
+  const key = fingerprint(request, voiceoverKey);
   const existing = findRenderJobByFingerprint(key);
   if (existing) return { job: existing, reused: true };
   const job = createRenderJob({ outputPlanId: outputPlan.id, outputPlanRevision: outputPlan.revision, jobId: outputPlan.jobId, fingerprint: key, aspectRatio: request.aspectRatio, subtitleMode: request.subtitleMode, status: "queued", stage: "queued", progress: 0, retryable: false });

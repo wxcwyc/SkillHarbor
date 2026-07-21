@@ -31,7 +31,7 @@ export async function GET(request: Request, context: Context) {
     if (range && range.start >= file.size) return new Response(null, { status: 416, headers: { "content-range": `bytes */${file.size}` } });
     const start = range?.start ?? 0;
     const end = range?.end ?? file.size - 1;
-    const extension = artifact.kind === "subtitle" ? "srt" : "mp4";
+    const extension = artifact.kind === "subtitle" ? "srt" : artifact.kind === "voiceover" ? (artifact.mimeType === "audio/wav" ? "wav" : "mp3") : artifact.kind === "delivery" ? "json" : "mp4";
     const headers = new Headers({ "content-type": artifact.mimeType, "accept-ranges": "bytes", "content-length": String(end - start + 1), "content-disposition": `attachment; filename="${artifact.outputPlanId}.${extension}"` });
     if (range) headers.set("content-range", `bytes ${start}-${end}/${file.size}`);
     const stream = createReadStream(artifact.storagePath, { start, end });

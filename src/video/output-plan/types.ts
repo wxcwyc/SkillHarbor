@@ -24,8 +24,23 @@ export type OutputSubtitle = {
   stylePreset: "clean" | "emphasis" | "minimal";
 };
 
+export type NarrationItem = {
+  id: string;
+  startMs: number;
+  endMs: number;
+  text: string;
+  evidenceIds: string[];
+  voiceover?: {
+    status: "pending" | "ready" | "degraded" | "failed";
+    artifactId?: string;
+    storagePath?: string;
+    reason?: string;
+  };
+};
+
 export type OutputAudioSettings = {
   originalVolume: number;
+  voiceoverVolume: number;
   bgm: null | {
     url: string;
     volume: number;
@@ -40,7 +55,17 @@ export type OutputTimelineV1 = {
   schemaVersion: 1;
   clips: OutputTimelineClip[];
   subtitles: OutputSubtitle[];
+  narration: NarrationItem[];
   audio: OutputAudioSettings;
+};
+
+export type OutputDeliveryMetadata = {
+  title: string;
+  description: string;
+  tags: string[];
+  aspectRatio: "16:9" | "9:16" | "1:1";
+  subtitleMode: "burn_in" | "sidecar";
+  publicationChecklist: string[];
 };
 
 export type OutputPlan = {
@@ -62,13 +87,14 @@ export type OutputPlan = {
   riskNotes: string[];
   diversityNotes: string[];
   timeline: OutputTimelineV1;
+  delivery: OutputDeliveryMetadata;
   createdAt: string;
   updatedAt: string;
 };
 
 export type UpdateOutputPlanInput = Partial<Pick<
   OutputPlan,
-  "angle" | "hypothesis" | "targetPlatform" | "hook" | "storyline" | "caption" | "cta" | "riskNotes" | "diversityNotes" | "timeline"
+  "angle" | "hypothesis" | "targetPlatform" | "hook" | "storyline" | "caption" | "cta" | "riskNotes" | "diversityNotes" | "timeline" | "delivery"
 >>;
 
 export type OutputPlanVersion = {

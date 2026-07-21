@@ -247,7 +247,8 @@ describe("VideoEditor", () => {
           id: second ? "output_2" : "output_1", campaignId: "campaign_1", campaignVersion: 1, jobId: "videoops_job_123",
           revision: requestBody ? requestBody.expectedRevision + 1 : 1, schemaVersion: 1, status: "active", sourceAssetIds: ["video_asset_123"],
           angle: second ? "决策视角" : "操作视角", hypothesis: "测试假设", targetPlatform: "douyin", hook: "钩子", storyline: [clip.role], caption: "文案", cta: "关注", riskNotes: [], diversityNotes: [],
-          timeline: requestBody?.timeline ?? { schemaVersion: 1, clips: [clip], subtitles: [], audio: { originalVolume: 1, bgm: null } },
+          timeline: requestBody?.timeline ?? { schemaVersion: 1, clips: [clip], subtitles: [], narration: [], audio: { originalVolume: 1, voiceoverVolume: 1, bgm: null } },
+          delivery: requestBody?.delivery ?? { title: second ? "残局决策" : "残局反杀", description: "关键操作复盘", tags: ["游戏"], aspectRatio: "9:16", subtitleMode: "burn_in", publicationChecklist: ["检查事实"] },
           createdAt: "2026-07-16T00:00:00.000Z", updatedAt: "2026-07-16T00:00:01.000Z",
         } }), { status: 200, headers: { "content-type": "application/json" } });
       }
@@ -266,7 +267,8 @@ describe("VideoEditor", () => {
       if (url === "/api/video/renders/video_render_1") {
         const artifact = { id: "artifact_1", kind: "video", downloadUrl: "/api/video/artifacts/artifact_1", sizeBytes: 1048576, durationMs: 10_000, width: 1080, height: 1920, outputPlanRevision: 3 };
         const subtitle = { id: "artifact_srt", kind: "subtitle", downloadUrl: "/api/video/artifacts/artifact_srt", sizeBytes: 128, durationMs: 10_000, width: 0, height: 0, outputPlanRevision: 3 };
-        return new Response(JSON.stringify({ job: { id: "video_render_1", status: "completed", progress: 1 }, artifact, artifacts: [artifact, subtitle] }), { status: 200 });
+        const delivery = { id: "artifact_delivery", kind: "delivery", downloadUrl: "/api/video/artifacts/artifact_delivery", sizeBytes: 256, durationMs: 10_000, width: 0, height: 0, outputPlanRevision: 3 };
+        return new Response(JSON.stringify({ job: { id: "video_render_1", status: "completed", progress: 1 }, artifact, artifacts: [artifact, subtitle, delivery] }), { status: 200 });
       }
       return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
     });
@@ -321,6 +323,17 @@ describe("VideoEditor", () => {
     expect(screen.getByText("已沉淀素材")).toBeInTheDocument();
     expect(screen.getByText("决策视角")).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("tab", { name: "解说" }));
+    fireEvent.change(screen.getByLabelText("解说文本"), { target: { value: "这一步关键决策改变了局面" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加到当前片段" }));
+    await waitFor(() => {
+      const saves = fetchMock.mock.calls.filter(([input, request]) => input.toString() === "/api/video/output-plans/output_2" && request?.method === "PATCH");
+      expect(JSON.parse(saves.at(-1)?.[1]?.body as string)).toMatchObject({ timeline: { narration: [{ text: "这一步关键决策改变了局面", evidenceIds: ["evidence_2"], voiceover: { status: "pending" } }] } });
+    }, { timeout: 2_000 });
+    fireEvent.click(screen.getByRole("tab", { name: "配音" }));
+    expect(screen.getByText("导出时生成配音")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "方案" }));
+
     expect(screen.getByText("历史方案")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "复制输出" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "删除输出" })).toBeInTheDocument();
@@ -339,8 +352,10 @@ describe("VideoEditor", () => {
         expect.objectContaining({ method: "POST" })
       );
     });
+    fireEvent.click(screen.getByRole("tab", { name: "导出" }));
     expect(await screen.findByText(/MP4 已生成/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "下载 MP4" })).toHaveAttribute("href", "/api/video/artifacts/artifact_1");
     expect(screen.getByRole("link", { name: "下载字幕" })).toHaveAttribute("href", "/api/video/artifacts/artifact_srt");
+    expect(screen.getByRole("link", { name: "下载发布清单" })).toHaveAttribute("href", "/api/video/artifacts/artifact_delivery");
   });
 });

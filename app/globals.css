@@ -3163,6 +3163,23 @@ textarea:focus-visible {
 .videoops-inspector-empty strong { font-size: 14px; }
 .videoops-inspector-empty p { margin: 0; color: var(--editor-muted); font-size: 12px; line-height: 1.6; }
 
+.videoops-property-panel { display: flex; flex-direction: column; gap: 12px; padding: 14px; color: #e9e7e4; font-size: 13px; }
+.videoops-property-panel label { display: grid; gap: 6px; color: rgba(255, 255, 255, 0.62); }
+.videoops-property-panel input:not([type="range"]),
+.videoops-property-panel textarea,
+.videoops-property-panel select { width: 100%; min-width: 0; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 5px; background: #171717; color: #f3f1ee; padding: 9px 10px; font: inherit; }
+.videoops-property-panel textarea { min-height: 78px; resize: vertical; }
+.videoops-property-panel button,
+.videoops-property-downloads a { min-height: 32px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 5px; background: #282828; color: #f5f2ee; padding: 6px 10px; font: inherit; text-align: center; text-decoration: none; cursor: pointer; }
+.videoops-property-panel button[aria-pressed="true"] { border-color: #d2774f; background: rgba(191, 90, 54, 0.2); }
+.videoops-property-panel button:disabled { opacity: 0.42; cursor: not-allowed; }
+.videoops-property-row,
+.videoops-property-downloads { display: flex; flex-wrap: wrap; gap: 8px; }
+.videoops-property-row > * { flex: 1 1 96px; }
+.videoops-property-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 10px 0; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.videoops-property-item.is-stacked { grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+.videoops-property-item small { color: rgba(255, 255, 255, 0.46); }
+
 .videoops-editor-root input:not([type="range"]),
 .videoops-editor-root select,
 .videoops-editor-root textarea {

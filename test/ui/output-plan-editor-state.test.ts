@@ -2,12 +2,15 @@ import { describe, expect, test } from "vitest";
 
 import {
   addSubtitle,
+  addNarration,
+  deleteNarration,
   deleteClip,
   reorderClip,
   splitClip,
   toggleClipEnabled,
   trimClip,
   updateAudio,
+  updateNarration,
 } from "../../src/ui/clip/output-plan-editor-state";
 import type { OutputTimelineV1 } from "../../src/video/output-plan/types";
 
@@ -19,7 +22,8 @@ function timeline(): OutputTimelineV1 {
       { id: "clip_2", candidateId: "candidate_2", sourceAssetId: "asset_1", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_2"], evidenceIds: [], startMs: 8_000, endMs: 16_000, role: "proof", title: "片段2", reason: "", riskFlags: [], enabled: true },
     ],
     subtitles: [],
-    audio: { originalVolume: 1, bgm: null },
+    narration: [],
+    audio: { originalVolume: 1, voiceoverVolume: 1, bgm: null },
   };
 }
 
@@ -49,5 +53,14 @@ describe("output plan editor state", () => {
     expect(next.subtitles[0]).toMatchObject({ text: "关键操作", stylePreset: "emphasis" });
     next = updateAudio(next, { originalVolume: 0.7, bgm: { url: "https://cdn.example.com/bgm.mp3", volume: 0.3, startMs: 0, endMs: 16_000, fadeInMs: 500, fadeOutMs: 800 } });
     expect(next.audio).toMatchObject({ originalVolume: 0.7, bgm: { volume: 0.3, fadeOutMs: 800 } });
+  });
+
+  test("adds and edits evidence-backed narration without losing provenance", () => {
+    let next = addNarration(timeline(), { startMs: 1_000, endMs: 4_000, text: "关键操作改变局面", evidenceIds: ["evidence_1"] });
+    const id = next.narration[0]!.id;
+    expect(next.narration[0]).toMatchObject({ text: "关键操作改变局面", evidenceIds: ["evidence_1"], voiceover: { status: "pending" } });
+    next = updateNarration(next, id, { text: "关键操作完成反转" });
+    expect(next.narration[0]?.text).toBe("关键操作完成反转");
+    expect(deleteNarration(next, id).narration).toEqual([]);
   });
 });

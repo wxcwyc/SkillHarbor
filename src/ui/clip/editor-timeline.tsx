@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useRef } from "react";
-import type { OutputSubtitle } from "../../video/output-plan/types";
+import type { NarrationItem, OutputSubtitle } from "../../video/output-plan/types";
 
 export type TimelineClip = {
   id: string;
@@ -25,6 +25,7 @@ type Props = {
   clips: TimelineClip[];
   bgm?: BgmTrack | null;
   subtitles?: OutputSubtitle[];
+  narration?: NarrationItem[];
   selectedClipId?: string | null;
   zoom?: number;
   onZoomChange?: (zoom: number) => void;
@@ -38,7 +39,7 @@ const TRACK_H = 52;
 const HEADER_W = 96;
 const RULER_H = 28;
 
-const TRACK_LABELS = ["高光片段", "背景音乐", "字幕"];
+const TRACK_LABELS = ["视频片段", "解说", "配音", "背景音乐", "字幕"];
 
 function formatRulerTime(ms: number): string {
   const s = Math.floor(ms / 1000);
@@ -66,6 +67,7 @@ export function EditorTimeline({
   clips,
   bgm,
   subtitles = [],
+  narration = [],
   selectedClipId,
   zoom = 1,
   onZoomChange,
@@ -275,7 +277,25 @@ export function EditorTimeline({
           })}
         </div>
 
-        {/* Track 2: BGM */}
+        {/* Track 2: Narration */}
+        <div style={s.track} onClick={handleRailClick}>
+          {narration.length > 0 && durationMs ? narration.map((item) => (
+            <div key={item.id} title={item.text} style={{ ...s.narrationSegment, left: pct(item.startMs), width: pct(item.endMs - item.startMs) }}>
+              <span style={s.segmentLabel}>{item.text}</span>
+            </div>
+          )) : <span style={s.emptyHint}>暂无解说</span>}
+        </div>
+
+        {/* Track 3: Voiceover */}
+        <div style={s.track} onClick={handleRailClick}>
+          {narration.some((item) => item.voiceover?.status === "ready") && durationMs ? narration.filter((item) => item.voiceover?.status === "ready").map((item) => (
+            <div key={item.id} title={item.text} style={{ ...s.voiceoverSegment, left: pct(item.startMs), width: pct(item.endMs - item.startMs) }}>
+              <span style={s.segmentLabel}>配音</span>
+            </div>
+          )) : <span style={s.emptyHint}>未生成配音</span>}
+        </div>
+
+        {/* Track 4: BGM */}
         <div style={s.track} onClick={handleRailClick}>
           {bgm && durationMs ? (
             <div
@@ -304,7 +324,7 @@ export function EditorTimeline({
           )}
         </div>
 
-        {/* Track 3: Captions */}
+        {/* Track 5: Captions */}
         <div style={s.track} onClick={handleRailClick}>
           {subtitles.length > 0 && durationMs ? subtitles.map((subtitle) => (
             <div
@@ -438,6 +458,28 @@ const s: Record<string, React.CSSProperties> = {
     alignItems: "center",
     overflow: "hidden",
     padding: "0 6px",
+  },
+  narrationSegment: {
+    position: "absolute",
+    top: 10,
+    height: 30,
+    borderRadius: 4,
+    background: "rgba(61,158,201,0.68)",
+    display: "flex",
+    alignItems: "center",
+    overflow: "hidden",
+    padding: "0 6px"
+  },
+  voiceoverSegment: {
+    position: "absolute",
+    top: 10,
+    height: 30,
+    borderRadius: 4,
+    background: "rgba(111,168,78,0.62)",
+    display: "flex",
+    alignItems: "center",
+    overflow: "hidden",
+    padding: "0 6px"
   },
   heatmapRow: {
     position: "absolute",

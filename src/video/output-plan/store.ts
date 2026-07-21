@@ -22,7 +22,22 @@ function unique(values: string[]) {
 }
 
 function defaultTimeline(clips: OutputTimelineClip[] = []): OutputPlan["timeline"] {
-  return { schemaVersion: 1, clips, subtitles: [], audio: { originalVolume: 1, bgm: null } };
+  return { schemaVersion: 1, clips, subtitles: [], narration: [], audio: { originalVolume: 1, voiceoverVolume: 1, bgm: null } };
+}
+
+function defaultDelivery(record: Record<string, unknown>, targetPlatform: OutputPlan["targetPlatform"]): OutputPlan["delivery"] {
+  const raw = record.delivery && typeof record.delivery === "object" ? record.delivery as Record<string, unknown> : {};
+  const vertical = targetPlatform === "douyin" || targetPlatform === "tiktok" || targetPlatform === "xiaohongshu";
+  return {
+    title: String(raw.title ?? record.caption ?? record.hook ?? "待发布视频"),
+    description: String(raw.description ?? record.caption ?? ""),
+    tags: Array.isArray(raw.tags) ? raw.tags.filter((item): item is string => typeof item === "string") : [],
+    aspectRatio: raw.aspectRatio === "16:9" || raw.aspectRatio === "1:1" || raw.aspectRatio === "9:16" ? raw.aspectRatio : vertical ? "9:16" : "16:9",
+    subtitleMode: raw.subtitleMode === "sidecar" ? "sidecar" : "burn_in",
+    publicationChecklist: Array.isArray(raw.publicationChecklist)
+      ? raw.publicationChecklist.filter((item): item is string => typeof item === "string")
+      : ["确认画面与音乐版权", "检查事实与平台合规", "确认标题、封面和发布时间"],
+  };
 }
 
 export function migrateOutputPlan(value: unknown): OutputPlan {
@@ -52,6 +67,18 @@ export function migrateOutputPlan(value: unknown): OutputPlan {
     };
   });
   const timestamp = typeof record.updatedAt === "string" ? record.updatedAt : new Date().toISOString();
+  const targetPlatform = (record.targetPlatform ?? "unknown") as OutputPlan["targetPlatform"];
+  const narration = Array.isArray(timelineRecord?.narration) ? timelineRecord.narration.map((item, index) => {
+    const value = item && typeof item === "object" ? item as Record<string, unknown> : {};
+    return {
+      id: String(value.id ?? `narration_${index + 1}`),
+      startMs: Number(value.startMs ?? 0),
+      endMs: Number(value.endMs ?? 0),
+      text: String(value.text ?? ""),
+      evidenceIds: Array.isArray(value.evidenceIds) ? value.evidenceIds.filter((id): id is string => typeof id === "string") : [],
+      voiceover: { status: "pending" as const },
+    };
+  }) : [];
   return {
     id: String(record.id ?? ""),
     campaignId: String(record.campaignId ?? ""),
@@ -63,7 +90,7 @@ export function migrateOutputPlan(value: unknown): OutputPlan {
     sourceAssetIds: unique(Array.isArray(record.sourceAssetIds) ? record.sourceAssetIds.filter((id): id is string => typeof id === "string") : clips.map((clip) => clip.sourceAssetId)),
     angle: String(record.angle ?? ""),
     hypothesis: String(record.hypothesis ?? ""),
-    targetPlatform: (record.targetPlatform ?? "unknown") as OutputPlan["targetPlatform"],
+    targetPlatform,
     hook: String(record.hook ?? ""),
     storyline: Array.isArray(record.storyline) ? record.storyline.filter((item): item is string => typeof item === "string") : [],
     caption: String(record.caption ?? ""),
@@ -74,10 +101,15 @@ export function migrateOutputPlan(value: unknown): OutputPlan {
       schemaVersion: 1,
       clips,
       subtitles: Array.isArray(timelineRecord.subtitles) ? clone(timelineRecord.subtitles) as OutputPlan["timeline"]["subtitles"] : [],
+      narration,
       audio: timelineRecord.audio && typeof timelineRecord.audio === "object"
-        ? clone(timelineRecord.audio) as OutputPlan["timeline"]["audio"]
-        : { originalVolume: 1, bgm: null },
+        ? (() => {
+          const rawAudio = clone(timelineRecord.audio) as Partial<OutputPlan["timeline"]["audio"]>;
+          return { originalVolume: rawAudio.originalVolume ?? 1, voiceoverVolume: rawAudio.voiceoverVolume ?? 1, bgm: rawAudio.bgm ?? null };
+        })()
+        : { originalVolume: 1, voiceoverVolume: 1, bgm: null },
     } : defaultTimeline(clips),
+    delivery: defaultDelivery(record, targetPlatform),
     createdAt: typeof record.createdAt === "string" ? record.createdAt : timestamp,
     updatedAt: timestamp,
   };
@@ -93,9 +125,16 @@ function validate(plan: OutputPlan) {
   for (const subtitle of plan.timeline.subtitles) {
     if (!subtitle.text.trim() || subtitle.startMs < 0 || subtitle.endMs <= subtitle.startMs) throw new Error("Output subtitle is invalid");
   }
+  const allowedEvidenceIds = new Set(plan.timeline.clips.flatMap((clip) => clip.evidenceIds));
+  for (const narration of plan.timeline.narration) {
+    if (!narration.text.trim() || narration.startMs < 0 || narration.endMs <= narration.startMs) throw new Error("Output narration is invalid");
+    if (!narration.evidenceIds.length || narration.evidenceIds.some((id) => !allowedEvidenceIds.has(id))) throw new Error("Output narration evidence is outside the plan boundary");
+  }
   const audio = plan.timeline.audio;
   if (audio.originalVolume < 0 || audio.originalVolume > 1) throw new Error("Original volume must be between 0 and 1");
+  if (audio.voiceoverVolume < 0 || audio.voiceoverVolume > 1) throw new Error("Voiceover volume must be between 0 and 1");
   if (audio.bgm && (audio.bgm.volume < 0 || audio.bgm.volume > 1 || audio.bgm.endMs <= audio.bgm.startMs)) throw new Error("BGM settings are invalid");
+  if (!plan.delivery.title.trim() || !["16:9", "9:16", "1:1"].includes(plan.delivery.aspectRatio) || !["burn_in", "sidecar"].includes(plan.delivery.subtitleMode)) throw new Error("Output delivery metadata is invalid");
 }
 
 function ensureLoaded() {
@@ -139,6 +178,7 @@ export function createOutputPlansForCampaign(campaign: CampaignPlan) {
       riskNotes: [...output.riskNotes],
       diversityNotes: [...output.diversityNotes],
       timeline: defaultTimeline(clips),
+      delivery: defaultDelivery({ caption: output.caption, hook: output.hook }, output.targetPlatform),
       createdAt: timestamp,
       updatedAt: timestamp,
     };
@@ -216,6 +256,15 @@ export function updateOutputPlan(id: string, expectedRevision: number, update: U
   if (!existing) return null;
   if (existing.revision !== expectedRevision) throw new Error(`Output plan revision conflict: expected ${expectedRevision}, current ${existing.revision}`);
   if (existing.status !== "active") throw new Error("Only active output plans can be updated");
+  const timeline = clone(update.timeline ?? existing.timeline);
+  if (update.timeline) {
+    const existingNarration = new Map(existing.timeline.narration.map((item) => [item.id, item]));
+    timeline.narration = timeline.narration.map((item) => {
+      const previous = existingNarration.get(item.id);
+      const unchanged = previous && previous.text === item.text && previous.startMs === item.startMs && previous.endMs === item.endMs && previous.evidenceIds.join("\0") === item.evidenceIds.join("\0");
+      return { ...item, voiceover: unchanged ? clone(previous.voiceover ?? { status: "pending" }) : { status: "pending" } };
+    });
+  }
   const updated: OutputPlan = {
     ...existing,
     angle: update.angle ?? existing.angle,
@@ -227,7 +276,8 @@ export function updateOutputPlan(id: string, expectedRevision: number, update: U
     cta: update.cta ?? existing.cta,
     riskNotes: clone(update.riskNotes ?? existing.riskNotes),
     diversityNotes: clone(update.diversityNotes ?? existing.diversityNotes),
-    timeline: clone(update.timeline ?? existing.timeline),
+    timeline,
+    delivery: clone(update.delivery ?? existing.delivery),
     revision: existing.revision + 1,
     updatedAt: new Date().toISOString(),
   };
