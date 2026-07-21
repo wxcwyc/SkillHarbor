@@ -23,7 +23,7 @@ export type VideoTranscriptSegment = {
   text: string;
   speaker?: string;
   confidence?: number;
-  source?: "transcript" | "ocr" | "derived";
+  source?: "transcript" | "asr" | "ocr" | "derived";
 };
 
 export type VideoTranscriptQualityLabel = "missing" | "poor" | "fair" | "good" | "excellent";

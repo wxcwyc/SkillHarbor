@@ -32,6 +32,10 @@ import {
 } from "./policy";
 import { createConfiguredGapAsrService } from "./asr";
 import { acquireVideoTranscript, buildTranscriptQuality } from "./transcript-resolver";
+import {
+  createConfiguredVideoSemanticUnderstandingService,
+  type VideoSemanticUnderstandingResult,
+} from "./semantic-understanding";
 import { createConfiguredVisualAnalysisService } from "./visual";
 import { buildVideoSemanticSegments } from "./semantic-segments";
 
@@ -72,6 +76,15 @@ type CoordinatorDependencies = {
     windows: AnalysisTimeRange[];
     policy: AnalysisPolicy;
   }) => Promise<VisualStageResult>;
+  runSemanticUnderstanding?: (input: {
+    assetId: string;
+    durationMs: number;
+    contentType: VideoAnalysisBundle["classification"]["contentType"];
+    transcriptSegments: VideoTranscriptSegment[];
+    signals: HighlightSignal[];
+    candidateWindows: AnalysisTimeRange[];
+    fallbackSegments: NonNullable<VideoAnalysisBundle["semanticSegments"]>;
+  }) => Promise<VideoSemanticUnderstandingResult>;
 };
 
 export type CoordinateAnalysisInput = {
@@ -231,6 +244,8 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
   const acquireTranscript = dependencies.acquireTranscript ?? acquireVideoTranscript;
   const runGapAsr = dependencies.runGapAsr ?? createConfiguredGapAsrService();
   const runVisualAnalysis = dependencies.runVisualAnalysis ?? createConfiguredVisualAnalysisService();
+  const runSemanticUnderstanding =
+    dependencies.runSemanticUnderstanding ?? createConfiguredVideoSemanticUnderstandingService();
 
   return {
     async analyze(input: CoordinateAnalysisInput): Promise<CoordinateAnalysisResult> {
@@ -383,16 +398,61 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
         }
 
         bundle = finalizeUnderstanding(bundle, asset);
+        const deterministicSemanticSegments = bundle.semanticSegments ?? [];
+        const semantic = await (async () => {
+          if (!runSemanticUnderstanding) {
+            return {
+              semanticSegments: deterministicSemanticSegments,
+              warnings: deterministicSemanticSegments.length > 0 ? ["semantic_understanding degraded: llm_not_configured_using_deterministic_semantics"] : ["no_semantic_video_evidence"],
+              degradedReason: deterministicSemanticSegments.length > 0
+                ? "llm_not_configured_using_deterministic_semantics"
+                : "no_semantic_video_evidence",
+              needsReview: true,
+            } satisfies VideoSemanticUnderstandingResult;
+          }
+          return runSemanticUnderstanding({
+            assetId: input.assetId,
+            durationMs: bundle.metadata.durationMs ?? 0,
+            contentType: bundle.classification.contentType,
+            transcriptSegments: bundle.transcriptSegments ?? [],
+            signals: bundle.signals,
+            candidateWindows: windows,
+            fallbackSegments: deterministicSemanticSegments,
+          });
+        })();
+        bundle = {
+          ...bundle,
+          semanticSegments: semantic.semanticSegments,
+        };
         stageCosts.classification = stageMetrics(
           "completed",
           (bundle.transcriptText?.length ?? 0) + (bundle.ocrText?.join(" ").length ?? 0),
           { provider: "deterministic-content-classifier", providerVersion: "v1" },
         );
+        if (semantic.providerVersion || semantic.provider) {
+          providerVersions.semantic_understanding =
+            [semantic.provider, semantic.providerVersion].filter(Boolean).join("@");
+        }
+        if (semantic.degradedReason) {
+          degradedReasons.push(semantic.degradedReason);
+        }
+        stageCosts.semantic_understanding = stageMetrics(
+          semantic.degradedReason ? "degraded" : semantic.semanticSegments.length > 0 ? "completed" : "skipped",
+          (bundle.transcriptSegments?.length ?? 0) + bundle.signals.length,
+          {
+            provider: semantic.provider,
+            providerVersion: semantic.providerVersion,
+          },
+          semantic.degradedReason,
+        );
         stageCosts.semantics = stageMetrics(
-          bundle.semanticSegments?.length ? "completed" : "skipped",
+          bundle.semanticSegments?.length ? "completed" : semantic.degradedReason ? "degraded" : "skipped",
           bundle.signals.length + (bundle.transcriptSegments?.length ?? 0),
-          { provider: "timeline-segmenter", providerVersion: "v1" },
-          bundle.semanticSegments?.length ? undefined : "no_timed_evidence",
+          {
+            provider: semantic.provider ?? "timeline-segmenter",
+            providerVersion: semantic.providerVersion ?? "v1",
+          },
+          bundle.semanticSegments?.length ? undefined : semantic.degradedReason ?? "no_timed_evidence",
         );
 
         bundle = {
@@ -403,6 +463,9 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
           technicalMetadata: {
             ...(bundle.technicalMetadata ?? {}),
             assetUpdatedAt: asset.updatedAt,
+            semanticUnderstandingWarnings: semantic.warnings,
+            semanticUnderstandingNeedsReview: semantic.needsReview,
+            semanticUnderstandingDegradedReason: semantic.degradedReason,
           },
           stageCosts,
           degradedReasons: [...new Set(degradedReasons)],

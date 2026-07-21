@@ -6,6 +6,7 @@ import {
   saveVideoAnalysisBundle,
 } from "../../src/video/analysis-store";
 import { createAnalysisCoordinator } from "../../src/video/analysis/coordinator";
+import type { VideoSemanticUnderstandingResult } from "../../src/video/analysis/semantic-understanding";
 import { __resetVideoAssetStoreForTests, createVideoAsset, updateVideoAsset } from "../../src/video/asset-store";
 import { __resetVideoOpsJobStoreForTests, createVideoOpsJob, getVideoOpsJob } from "../../src/video/job-store";
 import type { VideoAnalysisBundle } from "../../src/video/types";
@@ -332,5 +333,119 @@ describe("AnalysisCoordinator", () => {
     expect(result.bundle.classification.contentType).toBe("tutorial");
     expect(result.bundle.semanticSegments.length).toBeGreaterThan(0);
     expect(result.bundle.stageCosts.semantics.status).toBe("completed");
+  });
+
+  test("records semantic understanding provider metadata, warnings, degraded reason, and validated enriched segments", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Semantic demo",
+      durationMs: 12_000,
+      storagePath: "/tmp/semantic-demo.mp4",
+    });
+    const runSemanticUnderstanding = vi.fn(async (): Promise<VideoSemanticUnderstandingResult> => ({
+      semanticSegments: [
+        {
+          id: "event_1",
+          startMs: 1_000,
+          endMs: 5_000,
+          summary: "打开设置并解释接下来的步骤",
+          evidenceIds: ["transcript_1", "signal_frameOcr_1"],
+          eventType: "context",
+          entities: ["主播"],
+          outcome: "建立步骤预期",
+          recommendedUses: ["context", "proof"],
+          confidence: 0.86,
+          evidenceKinds: ["transcript", "frameOcr"],
+        },
+      ],
+      warnings: ["dropped event_context_only: supporting context cannot be sole proof"],
+      degradedReason: "llm_output_partially_validated",
+      provider: "openai",
+      providerVersion: "gpt-5.4.1",
+      needsReview: true,
+    }));
+    const coordinator = createAnalysisCoordinator({
+      analyzeBase: async () => makeBundle(asset.id, {
+        metadata: { title: "Semantic demo", durationMs: 12_000, source: "local" },
+        transcriptText: "第一步打开设置 第二步确认结果",
+        transcriptSegments: [
+          { id: "transcript_1", startMs: 0, endMs: 6_000, text: "第一步打开设置", source: "transcript" },
+        ],
+        signals: [
+          { kind: "frameOcr", startMs: 1_500, endMs: 4_500, score: 0.82, text: "步骤一 打开设置" },
+          { kind: "sceneChange", startMs: 7_000, endMs: 7_200, score: 0.71 },
+        ],
+        classification: { contentType: "tutorial", confidence: 0.84, reasons: ["timed instructional transcript"] },
+      }),
+      runSemanticUnderstanding,
+    });
+
+    const result = await coordinator.analyze({ assetId: asset.id });
+    const stored = getLatestVideoAnalysisBundleForAsset(asset.id);
+
+    expect(runSemanticUnderstanding).toHaveBeenCalledOnce();
+    expect(result.bundle.semanticSegments).toEqual([
+      expect.objectContaining({
+        id: "event_1",
+        eventType: "context",
+        evidenceIds: ["transcript_1", "signal_frameOcr_1"],
+        evidenceKinds: ["transcript", "frameOcr"],
+        recommendedUses: ["context", "proof"],
+      }),
+    ]);
+    expect(result.bundle.stageCosts.semantic_understanding).toMatchObject({
+      status: "degraded",
+      provider: "openai",
+      providerVersion: "gpt-5.4.1",
+      reason: "llm_output_partially_validated",
+    });
+    expect(result.bundle.stageCosts.semantics.status).toBe("completed");
+    expect(result.bundle.providerVersions).toMatchObject({
+      semantic_understanding: "openai@gpt-5.4.1",
+    });
+    expect(result.bundle.technicalMetadata).toMatchObject({
+      semanticUnderstandingWarnings: ["dropped event_context_only: supporting context cannot be sole proof"],
+      semanticUnderstandingNeedsReview: true,
+      semanticUnderstandingDegradedReason: "llm_output_partially_validated",
+    });
+    expect(stored?.semanticSegments).toEqual(result.bundle.semanticSegments);
+  });
+
+  test("marks semantic stage degraded and returns no semantic segments when only technical signals exist", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Technical-only demo",
+      durationMs: 15_000,
+    });
+    const coordinator = createAnalysisCoordinator({
+      analyzeBase: async () => makeBundle(asset.id, {
+        metadata: { title: "Technical-only demo", durationMs: 15_000, source: "local" },
+        transcriptText: undefined,
+        transcriptSegments: [],
+        transcriptQuality: undefined,
+        signals: [
+          { kind: "sceneChange", startMs: 5_000, endMs: 5_000, score: 0.8 },
+          { kind: "audioPeak", startMs: 9_000, endMs: 9_200, score: 0.77 },
+        ],
+        classification: { contentType: "unknown", confidence: 0.31, reasons: [] },
+      }),
+    });
+
+    const result = await coordinator.analyze({ assetId: asset.id });
+
+    expect(result.bundle.semanticSegments).toEqual([]);
+    expect(result.bundle.stageCosts.semantic_understanding).toMatchObject({
+      status: "degraded",
+      reason: "no_semantic_video_evidence",
+    });
+    expect(result.bundle.degradedReasons).toEqual(expect.arrayContaining(["no_semantic_video_evidence"]));
+    expect(result.bundle.semanticSegments.map((segment) => segment.summary).join(" ")).not.toContain("sceneChange");
+    expect(result.bundle.semanticSegments.map((segment) => segment.summary).join(" ")).not.toContain("audioPeak");
   });
 });

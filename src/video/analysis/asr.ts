@@ -180,7 +180,7 @@ export function createGapAsrService(options: {
           text: segment.text,
           startMs: range.startMs + segment.startMs,
           endMs: Math.min(range.endMs, range.startMs + segment.endMs),
-          source: "transcript",
+          source: "asr",
         });
       }
     }

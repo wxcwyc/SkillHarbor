@@ -76,7 +76,7 @@ describe("gap ASR", () => {
     );
     expect(transcribe).toHaveBeenCalledTimes(1);
     expect(first.transcriptSegments).toEqual([
-      expect.objectContaining({ startMs: 20_500, endMs: 22_500, text: "gap speech" }),
+      expect.objectContaining({ startMs: 20_500, endMs: 22_500, text: "gap speech", source: "asr" }),
     ]);
     expect(first.transcriptQuality).toMatchObject({ provider: "openai-whisper", trackKind: "asr" });
     expect(first.metrics).toMatchObject({ cacheHit: false, inputSize: 10_000 });

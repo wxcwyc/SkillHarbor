@@ -81,7 +81,7 @@ function isVideoTranscriptSegment(value: unknown): value is VideoTranscriptSegme
     typeof value.text === "string" &&
     (value.speaker === undefined || typeof value.speaker === "string") &&
     (value.confidence === undefined || isFiniteNumber(value.confidence)) &&
-    (value.source === undefined || value.source === "transcript" || value.source === "ocr" || value.source === "derived")
+    (value.source === undefined || value.source === "transcript" || value.source === "asr" || value.source === "ocr" || value.source === "derived")
   );
 }
 
