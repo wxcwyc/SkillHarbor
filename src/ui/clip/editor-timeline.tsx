@@ -26,6 +26,8 @@ type Props = {
   bgm?: BgmTrack | null;
   subtitles?: OutputSubtitle[];
   selectedClipId?: string | null;
+  zoom?: number;
+  onZoomChange?: (zoom: number) => void;
   onSeek: (ms: number) => void;
   onSelectClip: (clip: TimelineClip) => void;
   onUpdateClip?: (clipId: string, update: { startMs?: number; endMs?: number }) => void;
@@ -33,7 +35,7 @@ type Props = {
 };
 
 const TRACK_H = 52;
-const HEADER_W = 80;
+const HEADER_W = 96;
 const RULER_H = 28;
 
 const TRACK_LABELS = ["高光片段", "背景音乐", "字幕"];
@@ -65,6 +67,8 @@ export function EditorTimeline({
   bgm,
   subtitles = [],
   selectedClipId,
+  zoom = 1,
+  onZoomChange,
   onSeek,
   onSelectClip,
   onUpdateClip,
@@ -155,19 +159,36 @@ export function EditorTimeline({
   }
 
   const playheadPct = durationMs > 0 ? (currentMs / durationMs) * 100 : 0;
+  const canvasWidth = Math.max(Math.ceil(720 * zoom), Math.ceil((durationMs / 1000) * 12 * zoom));
 
   return (
     <div style={s.root}>
       {/* Track labels */}
       <div style={s.labelCol}>
-        <div style={{ height: RULER_H }} />
+        <div style={s.zoomControls}>
+          <button
+            type="button"
+            aria-label="缩小时间轴"
+            style={s.zoomButton}
+            disabled={!onZoomChange || zoom <= 0.5}
+            onClick={() => onZoomChange?.(Math.max(0.5, Number((zoom * 0.8).toFixed(2))))}
+          >-</button>
+          <button
+            type="button"
+            aria-label="放大时间轴"
+            style={s.zoomButton}
+            disabled={!onZoomChange || zoom >= 4}
+            onClick={() => onZoomChange?.(Math.min(4, Number((zoom * 1.25).toFixed(2))))}
+          >+</button>
+        </div>
         {TRACK_LABELS.map((label) => (
           <div key={label} style={s.trackLabel}>{label}</div>
         ))}
       </div>
 
       {/* Rail area */}
-      <div style={s.railArea}>
+      <div style={s.timelineViewport}>
+        <div style={{ ...s.railArea, width: canvasWidth, minWidth: "100%" }}>
         {/* Ruler */}
         <div style={s.ruler} ref={railRef} onClick={handleRailClick}>
           {rulerTicks.map((tick) => (
@@ -224,18 +245,25 @@ export function EditorTimeline({
                   outlineOffset: 1,
                   zIndex: isSelected ? 4 : 2
                 }}
-                onClick={(e) => { e.stopPropagation(); onSelectClip(clip); }}
                 title={clip.title}
               >
+                <button
+                  type="button"
+                  aria-label={`选择片段 ${clip.title}`}
+                  style={s.segmentSelect}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onSelectClip(clip);
+                  }}
+                >
+                  {width > 4 ? <span style={s.segmentLabel}>{clip.title}</span> : null}
+                </button>
                 <button
                   type="button"
                   aria-label={`调整 ${clip.title} 开始时间`}
                   style={{ ...s.trimHandle, left: 0 }}
                   onPointerDown={(event) => startTrim(event, clip, "start")}
                 />
-                {width > 4 && (
-                  <span style={s.segmentLabel}>{clip.title}</span>
-                )}
                 <button
                   type="button"
                   aria-label={`调整 ${clip.title} 结束时间`}
@@ -292,6 +320,7 @@ export function EditorTimeline({
             </div>
           )) : <span style={s.emptyHint}>+ 添加字幕</span>}
         </div>
+        </div>
       </div>
     </div>
   );
@@ -310,6 +339,25 @@ const s: Record<string, React.CSSProperties> = {
     flexShrink: 0,
     borderRight: "1px solid rgba(255,255,255,0.07)"
   },
+  zoomControls: {
+    height: RULER_H,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    background: "#120e0b",
+    borderBottom: "1px solid rgba(255,255,255,0.1)"
+  },
+  zoomButton: {
+    width: 24,
+    height: 22,
+    padding: 0,
+    border: "1px solid rgba(255,255,255,0.12)",
+    borderRadius: 4,
+    background: "rgba(255,255,255,0.04)",
+    color: "rgba(255,255,255,0.72)",
+    cursor: "pointer"
+  },
   trackLabel: {
     height: TRACK_H,
     display: "flex",
@@ -321,10 +369,15 @@ const s: Record<string, React.CSSProperties> = {
     borderBottom: "1px solid rgba(255,255,255,0.06)",
     letterSpacing: "0.04em"
   },
-  railArea: {
+  timelineViewport: {
     flex: 1,
+    minWidth: 0,
+    overflowX: "auto",
+    overflowY: "hidden"
+  },
+  railArea: {
     position: "relative",
-    overflow: "hidden"
+    overflow: "visible"
   },
   ruler: {
     height: RULER_H,
@@ -401,9 +454,21 @@ const s: Record<string, React.CSSProperties> = {
     overflow: "hidden",
     display: "flex",
     alignItems: "center",
-    paddingLeft: 12,
-    paddingRight: 12,
     transition: "opacity 0.12s, outline 0.12s"
+  },
+  segmentSelect: {
+    position: "absolute",
+    inset: 0,
+    width: "100%",
+    height: "100%",
+    padding: "0 12px",
+    border: "none",
+    background: "transparent",
+    display: "flex",
+    alignItems: "center",
+    textAlign: "left",
+    cursor: "pointer",
+    overflow: "hidden"
   },
   trimHandle: {
     position: "absolute",
@@ -414,7 +479,8 @@ const s: Record<string, React.CSSProperties> = {
     background: "rgba(255,255,255,0.72)",
     cursor: "ew-resize",
     padding: 0,
-    opacity: 0.82
+    opacity: 0.82,
+    zIndex: 2
   },
   segmentLabel: {
     fontSize: 11,

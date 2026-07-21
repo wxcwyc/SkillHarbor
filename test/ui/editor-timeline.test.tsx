@@ -1,8 +1,10 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, test, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { EditorTimeline, type TimelineClip } from "../../src/ui/clip/editor-timeline";
+
+afterEach(cleanup);
 
 function makeClip(): TimelineClip {
   return {
@@ -17,6 +19,39 @@ function makeClip(): TimelineClip {
 }
 
 describe("EditorTimeline", () => {
+  test("changes timeline zoom without mutating clip data", () => {
+    const clip = makeClip();
+    const onZoomChange = vi.fn();
+    render(
+      <EditorTimeline
+        durationMs={10_000}
+        currentMs={0}
+        clips={[clip]}
+        zoom={1}
+        onZoomChange={onZoomChange}
+        onSeek={vi.fn()}
+        onSelectClip={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "放大时间轴" }));
+    fireEvent.click(screen.getByRole("button", { name: "缩小时间轴" }));
+
+    expect(onZoomChange).toHaveBeenNthCalledWith(1, 1.25);
+    expect(onZoomChange).toHaveBeenNthCalledWith(2, 0.8);
+    expect(clip).toMatchObject({ startMs: 1_000, endMs: 8_000 });
+  });
+
+  test("selects a clip through an accessible timeline control", () => {
+    const clip = makeClip();
+    const onSelectClip = vi.fn();
+    render(<EditorTimeline durationMs={10_000} currentMs={0} clips={[clip]} onSeek={vi.fn()} onSelectClip={onSelectClip} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "选择片段 Hook clip" }));
+
+    expect(onSelectClip).toHaveBeenCalledWith(clip);
+  });
+
   test("calls clip trim callback when a clip edge is dragged", () => {
     const onUpdateClip = vi.fn();
     const clip = makeClip();

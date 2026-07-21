@@ -190,6 +190,7 @@ export function VideoEditor({
 
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [timelineZoom, setTimelineZoom] = useState(1);
   const [durationMs, setDurationMs] = useState(0);
   const [currentMs, setCurrentMs] = useState(0);
   const [contentType] = useState(initialContentType ?? "auto");
@@ -1648,6 +1649,8 @@ export function VideoEditor({
           bgm={bgmTrack}
           subtitles={activeOutputPlan?.timeline.subtitles}
           selectedClipId={selectedClipId}
+          zoom={timelineZoom}
+          onZoomChange={setTimelineZoom}
           onSeek={handleSeek}
           onSelectClip={handleSelectClip}
           onUpdateClip={updateClipRange}
