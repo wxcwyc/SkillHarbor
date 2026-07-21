@@ -2531,6 +2531,128 @@ textarea:focus-visible {
   background: transparent;
 }
 
+.videoops-source-context,
+.videoops-slice-panel {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  color: #ece7e2;
+}
+
+.videoops-source-context > header {
+  display: grid;
+  gap: 6px;
+}
+
+.videoops-source-context > header span,
+.videoops-slice-panel > header span {
+  color: #d78a65;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.videoops-source-context > header p,
+.videoops-slice-empty p {
+  max-width: 680px;
+  margin: 0;
+  color: rgba(255, 255, 255, 0.56);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.videoops-source-context-actions {
+  display: grid;
+  grid-template-columns: minmax(150px, 220px) minmax(180px, 240px);
+  gap: 8px;
+}
+
+.videoops-slice-panel > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.videoops-slice-panel > header > div {
+  display: grid;
+  gap: 3px;
+}
+
+.videoops-slice-panel > header b {
+  color: rgba(255, 255, 255, 0.58);
+  font-size: 12px;
+}
+
+.videoops-slice-empty,
+.videoops-slice-list {
+  display: grid;
+  gap: 10px;
+}
+
+.videoops-slice-list article {
+  display: grid;
+  gap: 9px;
+  padding: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.videoops-slice-list article.is-disabled { opacity: 0.5; }
+
+.videoops-slice-select {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.videoops-slice-select span,
+.videoops-slice-tags {
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 11px;
+}
+
+.videoops-slice-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.videoops-slice-tags span {
+  padding: 2px 5px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 3px;
+}
+
+.videoops-slice-range {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(80px, 1fr)) repeat(2, auto);
+  gap: 6px;
+  align-items: end;
+}
+
+.videoops-slice-range label {
+  display: grid;
+  gap: 3px;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 10px;
+}
+
+.videoops-slice-range input,
+.videoops-slice-range button {
+  min-height: 30px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.2);
+  color: inherit;
+  font: inherit;
+}
+
+.videoops-slice-range input { width: 100%; padding: 0 7px; }
+.videoops-slice-range button { padding: 0 9px; cursor: pointer; }
+.videoops-slice-error { margin: 0; color: #ef8e82; font-size: 11px; }
+
 .videoops-stage-workspace .videoops-analysis-stage {
   display: grid;
   grid-template-columns: 250px minmax(0, 1fr);

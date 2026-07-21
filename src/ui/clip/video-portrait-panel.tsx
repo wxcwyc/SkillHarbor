@@ -5,7 +5,7 @@ import React, { useEffect, useState } from "react";
 export type VideoPortraitPanelValue = {
   id: string;
   version: number;
-  status: "draft" | "needs_confirmation" | "confirmed" | "stale";
+  status: "draft" | "needs_review" | "needs_confirmation" | "confirmed" | "stale";
   staleReason?: string;
   summary: string;
   structure: string[];
@@ -99,7 +99,7 @@ export function VideoPortraitPanel({ jobId, analysisId, onSelectRange, onStatusC
     <section style={s.root} aria-label="视频画像">
       <div style={s.heading}>
         <strong>视频画像</strong>
-        <span>{portrait ? `${portrait.status === "confirmed" ? "已确认" : portrait.status === "stale" ? "已失效" : "待确认"} v${portrait.version}` : "未生成"}</span>
+        <span>{portrait ? `${portrait.status === "confirmed" ? "已确认" : portrait.status === "stale" ? "已失效" : portrait.status === "needs_review" ? "证据不足" : "待确认"} v${portrait.version}` : "未生成"}</span>
       </div>
       {!portrait ? (
         <>
@@ -111,6 +111,7 @@ export function VideoPortraitPanel({ jobId, analysisId, onSelectRange, onStatusC
       ) : (
         <>
           {portrait.status === "stale" ? <p style={s.error}>上游内容已变化：{portrait.staleReason ?? "需要重新生成"}</p> : null}
+          {portrait.status === "needs_review" ? <p style={s.error}>当前分析没有形成可由字幕、OCR 或画面证据验证的内容事件，请补充资料并重新分析。</p> : null}
           <textarea aria-label="画像摘要" style={s.textarea} value={summary} disabled={portrait.status === "confirmed" || portrait.status === "stale"} onChange={(event) => setSummary(event.target.value)} />
           <div style={s.actions}>
             <button type="button" style={s.secondary} disabled={busy || portrait.status !== "needs_confirmation" || summary.trim() === portrait.summary} onClick={() => void patch({ summary: summary.trim() })}>保存修正</button>

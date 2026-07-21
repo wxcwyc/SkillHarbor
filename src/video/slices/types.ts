@@ -14,6 +14,7 @@ export type PortraitSlice = {
   valueDimensions: string[];
   valueScores: Array<{ dimension: string; score: number; evidenceIds: string[] }>;
   suggestedUses: Array<"hook" | "context" | "proof" | "payoff" | "transition">;
+  enabled: boolean;
   qualityScore: number;
   integrityRisk: {
     constraints: string[];

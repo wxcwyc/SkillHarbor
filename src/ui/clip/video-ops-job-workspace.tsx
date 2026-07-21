@@ -53,7 +53,7 @@ export function VideoOpsJobWorkspace({ initialJob, initialSourceAssets, initialA
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [pendingUploadAsset, setPendingUploadAsset] = useState<WorkspaceAsset | null>(null);
   const [analysisIdsByAsset, setAnalysisIdsByAsset] = useState(initialAnalysisIds);
-  const [stage, setStage] = useState<VideoOpsStage>("source");
+  const [stage, setStage] = useState<VideoOpsStage>("source_context");
   const [workflowByAsset, setWorkflowByAsset] = useState<Record<string, VideoEditorWorkflowState>>({});
 
   useEffect(() => () => abortUploadRef.current?.(), []);
@@ -69,13 +69,13 @@ export function VideoOpsJobWorkspace({ initialJob, initialSourceAssets, initialA
   }, []);
 
   function canOpenStage(target: VideoOpsStage) {
-    if (!selectedAsset) return target === "source";
-    if (target === "source" || target === "analysis") return true;
+    if (!selectedAsset) return target === "source_context";
+    if (target === "source_context" || target === "analysis") return true;
     const analysisReady = selectedWorkflow?.analysisReady ?? Boolean(analysisIdsByAsset[selectedAsset.id]);
-    if (target === "confirmation") return analysisReady;
-    if (target === "portrait") return Boolean(selectedWorkflow?.entityConfirmed);
-    if (target === "brief") return Boolean(selectedWorkflow?.portraitConfirmed);
-    return Boolean(selectedWorkflow?.briefConfirmed);
+    if (target === "portrait") return analysisReady && Boolean(selectedWorkflow?.entityConfirmed);
+    if (target === "slices") return Boolean(selectedWorkflow?.portraitConfirmed);
+    if (target === "campaign") return Boolean(selectedWorkflow?.slicesReady);
+    return Boolean(selectedWorkflow?.campaignReady);
   }
 
   async function attachAsset(assetId: string) {
@@ -237,7 +237,7 @@ export function VideoOpsJobWorkspace({ initialJob, initialSourceAssets, initialA
                 }}
                 onClick={() => {
                   setSelectedAssetId(asset.id);
-                  setStage("source");
+                  setStage("source_context");
                 }}
               >
                 <strong>{asset.title ?? asset.id}</strong>
@@ -280,7 +280,7 @@ export function VideoOpsJobWorkspace({ initialJob, initialSourceAssets, initialA
                 onWorkflowStateChange={handleWorkflowStateChange}
                 onAnalysisComplete={(assetId, analysisId) => {
                   setAnalysisIdsByAsset((current) => ({ ...current, [assetId]: analysisId }));
-                  setStage("confirmation");
+                  setStage("analysis");
                 }}
               />
             ) : (

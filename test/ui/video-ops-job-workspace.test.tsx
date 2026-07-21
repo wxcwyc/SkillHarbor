@@ -19,6 +19,7 @@ vi.mock("../../src/ui/clip/video-editor", () => ({
         analysisReady: true,
         entityConfirmed: true,
         portraitConfirmed: true,
+        slicesReady: true,
         briefConfirmed: true,
         campaignReady: true,
         bundle: null,
@@ -113,16 +114,17 @@ describe("VideoOpsJobWorkspace", () => {
     expect(screen.getByRole("region", { name: "任务资料" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "视频预览" })).toBeInTheDocument();
     expect(screen.getByRole("main", { name: "阶段工作区" })).toBeInTheDocument();
-    expect(screen.getByText("stage:source")).toBeInTheDocument();
+    expect(screen.getByText("stage:source_context")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "视频画像" })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "分析" }));
+    fireEvent.click(screen.getByRole("button", { name: "内容分析" }));
 
     expect(screen.getByText("stage:analysis")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "report-ready" }));
     expect(screen.getByRole("button", { name: "视频画像" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "内容切片" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "运营策略" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "剪辑与导出" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "剪辑输出" })).toBeEnabled();
   });
 
   test("shows truthful per-source statuses and lets the user switch the active editor source", () => {

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { generatePortraitSlices } from "../../../../src/video/slices/service";
+import { generatePortraitSlices, updatePortraitSliceSelection } from "../../../../src/video/slices/service";
 import { listPortraitSlices } from "../../../../src/video/slices/store";
 
 export const runtime = "nodejs";
@@ -27,5 +27,32 @@ export async function POST(request: Request) {
     return NextResponse.json({ slices }, { status: 201 });
   } catch (error) {
     return NextResponse.json({ error: "slice_generation_failed", message: error instanceof Error ? error.message : "Slice generation failed" }, { status: 409 });
+  }
+}
+
+export async function PATCH(request: Request) {
+  const body = await request.json().catch(() => null) as Record<string, unknown> | null;
+  const id = string(body?.id);
+  if (!id) return NextResponse.json({ error: "id is required" }, { status: 400 });
+  const payload = body ?? {};
+  if (Object.keys(payload).some((key) => !["id", "enabled", "startMs", "endMs"].includes(key))) {
+    return NextResponse.json({ error: "Slice update contains immutable fields" }, { status: 400 });
+  }
+  if (payload.enabled !== undefined && typeof payload.enabled !== "boolean") {
+    return NextResponse.json({ error: "enabled must be boolean" }, { status: 400 });
+  }
+  if ((payload.startMs !== undefined && typeof payload.startMs !== "number") || (payload.endMs !== undefined && typeof payload.endMs !== "number")) {
+    return NextResponse.json({ error: "Slice boundaries must be numbers" }, { status: 400 });
+  }
+  try {
+    const slice = updatePortraitSliceSelection({
+      id,
+      enabled: payload.enabled as boolean | undefined,
+      startMs: payload.startMs as number | undefined,
+      endMs: payload.endMs as number | undefined,
+    });
+    return NextResponse.json({ slice });
+  } catch (error) {
+    return NextResponse.json({ error: "slice_update_failed", message: error instanceof Error ? error.message : "Slice update failed" }, { status: 409 });
   }
 }

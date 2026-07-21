@@ -5,7 +5,8 @@ import Link from "next/link";
 import { EditorTimeline, type BgmTrack, type TimelineClip } from "./editor-timeline";
 import { VideoPreview } from "./video-preview";
 import { AnalysisConfirmationPanel } from "./analysis-confirmation-panel";
-import { EvidencePanel } from "./evidence-panel";
+import { SourceContextPanel } from "./source-context-panel";
+import { VideoSlicePanel } from "./video-slice-panel";
 import { VideoPortraitPanel, type VideoPortraitPanelValue } from "./video-portrait-panel";
 import { BriefPanel, type BriefPanelValue } from "./brief-panel";
 import { VideoAnalysisProgress, type VideoAnalysisState } from "./video-analysis-progress";
@@ -136,6 +137,7 @@ export type VideoEditorWorkflowState = {
   analysisReady: boolean;
   entityConfirmed: boolean;
   portraitConfirmed: boolean;
+  slicesReady: boolean;
   briefConfirmed: boolean;
   campaignReady: boolean;
   bundle: VideoAnalysisBundle | null;
@@ -203,6 +205,7 @@ export function VideoEditor({
   const [entityConfirmed, setEntityConfirmed] = useState(false);
   const [confirmedEntityLabel, setConfirmedEntityLabel] = useState("");
   const [activePortrait, setActivePortrait] = useState<VideoPortraitPanelValue | null>(null);
+  const [slicesReady, setSlicesReady] = useState(false);
   const [activeBrief, setActiveBrief] = useState<BriefPanelValue | null>(null);
   const [campaigns, setCampaigns] = useState<CampaignPayload[]>([]);
   const [activeCampaign, setActiveCampaign] = useState<CampaignPayload | null>(null);
@@ -447,7 +450,7 @@ export function VideoEditor({
     }
   }, [usesYoutubeHighlightApi, videoId]);
 
-  const analyzeVideoAsset = useCallback(async (force = false) => {
+  const analyzeVideoAsset = useCallback(async (force = false, researchMode: "auto" | "off" = "auto", depth?: "standard" | "deep") => {
     setAnalysisState("running");
     setAnalysisStartedAt(Date.now());
     setAnalysisBundle(null);
@@ -455,7 +458,7 @@ export function VideoEditor({
       const analyzeRes = await fetch("/api/video/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ assetId: videoId, jobId: activeJobId, ...(force ? { force: true } : {}) })
+        body: JSON.stringify({ assetId: videoId, jobId: activeJobId, researchMode, ...(depth ? { depth } : {}), ...(force ? { force: true } : {}) })
       });
       const analyzed = await analyzeRes.json() as {
         bundle?: VideoAnalysisBundle;
@@ -478,6 +481,7 @@ export function VideoEditor({
       if (analyzed.job?.id) setActiveJobId(analyzed.job.id);
       setEntityConfirmed(false);
       setActivePortrait(null);
+      setSlicesReady(false);
       setActiveBrief(null);
       setActiveCampaign(null);
       setSelectedOutputId(null);
@@ -702,17 +706,18 @@ export function VideoEditor({
     force?: boolean;
     keywords?: string;
     fallbackMode?: "uniform_summary";
+    researchMode?: "auto" | "off";
   }) => {
     setGenerating(true);
     setGenerateError(null);
     try {
       if (sourceMode === "video-asset") {
         if (opts?.force) {
-          await analyzeVideoAsset(true);
+          await analyzeVideoAsset(true, opts.researchMode);
           return;
         }
         if (!activeAnalysisId) {
-          await analyzeVideoAsset();
+          await analyzeVideoAsset(false, opts?.researchMode);
           return;
         }
         if (!entityConfirmed) {
@@ -902,7 +907,10 @@ export function VideoEditor({
 
   const handlePortraitStatusChange = useCallback((portrait: VideoPortraitPanelValue | null) => {
     setActivePortrait(portrait);
-    if (portrait?.status !== "confirmed") setActiveBrief(null);
+    if (portrait?.status !== "confirmed") {
+      setSlicesReady(false);
+      setActiveBrief(null);
+    }
   }, []);
 
   const handleBriefStatusChange = useCallback((brief: BriefPanelValue | null) => {
@@ -914,6 +922,7 @@ export function VideoEditor({
       analysisReady: analysisState === "done" && Boolean(activeAnalysisId),
       entityConfirmed,
       portraitConfirmed: activePortrait?.status === "confirmed",
+      slicesReady,
       briefConfirmed: activeBrief?.status === "confirmed",
       campaignReady: Boolean(activeCampaign),
       bundle: analysisBundle,
@@ -930,6 +939,7 @@ export function VideoEditor({
     confirmedEntityLabel,
     entityConfirmed,
     onWorkflowStateChange,
+    slicesReady,
     videoId,
   ]);
 
@@ -1295,19 +1305,19 @@ export function VideoEditor({
         </main>
 
         <aside className="videoops-editor-controls" style={s.rightPanel} aria-label="剪辑设置">
-          {isGenericAsset && showsStage("source") ? (
-            <section style={s.analysisPanel} aria-label="来源状态">
-              <div style={s.analysisPanelHeading}>
-                <div>
-                  <span style={s.analysisEyebrow}>来源建档</span>
-                  <strong>视频已进入当前任务</strong>
-                </div>
-              </div>
-              <p style={s.hintText}>先播放检查源视频；确认无误后开始字幕、音频和画面分析。</p>
-              <button type="button" style={s.secondaryBtn} disabled={generating} onClick={() => void handleGenerateHighlights()}>
-                {generating ? "分析中..." : "开始分析"}
-              </button>
-            </section>
+          {isGenericAsset && showsStage("source_context") ? (
+            <SourceContextPanel
+              jobId={activeJobId}
+              assetId={videoId}
+              busy={generating || analysisState === "running"}
+              onStartAnalysis={({ researchMode, depth }) => {
+                setGenerating(true);
+                setGenerateError(null);
+                void analyzeVideoAsset(Boolean(activeAnalysisId), researchMode, depth)
+                  .catch((error) => setGenerateError(error instanceof Error ? error.message : "视频分析失败"))
+                  .finally(() => setGenerating(false));
+              }}
+            />
           ) : null}
           {isGenericAsset && showsStage("analysis") ? (
             <section className="videoops-editor-analysis" style={s.analysisPanel} aria-label="内容理解进度">
@@ -1329,6 +1339,12 @@ export function VideoEditor({
                 bundle={analysisBundle}
                 errorMessage={analysisState === "error" ? generateError ?? undefined : undefined}
               />
+              {activeAnalysisId ? (
+                <AnalysisConfirmationPanel
+                  analysisId={activeAnalysisId}
+                  onConfirmationChange={handleConfirmationChange}
+                />
+              ) : null}
             </section>
           ) : null}
           {(!isGenericAsset || (activeCampaign && showEditingTools)) ? <section style={s.tabSection}>
@@ -1421,15 +1437,6 @@ export function VideoEditor({
 
           {isGenericAsset ? (
             <>
-              {activeAnalysisId && showsStage("confirmation") ? (
-                <>
-                  <AnalysisConfirmationPanel
-                    analysisId={activeAnalysisId}
-                    onConfirmationChange={handleConfirmationChange}
-                  />
-                  <EvidencePanel jobId={activeJobId} assetId={videoId} analysisId={activeAnalysisId} />
-                </>
-              ) : null}
               {entityConfirmed && showsStage("portrait") ? (
                 <VideoPortraitPanel
                   jobId={activeJobId}
@@ -1440,14 +1447,32 @@ export function VideoEditor({
                   }}
                 />
               ) : null}
-              {activePortrait?.status === "confirmed" && showsStage("brief") ? (
-                <BriefPanel
+              {activePortrait?.status === "confirmed" && showsStage("slices") ? (
+                <VideoSlicePanel
                   jobId={activeJobId}
-                  portrait={activePortrait}
-                  objective={objective}
-                  targetPlatform={targetPlatform}
-                  onStatusChange={handleBriefStatusChange}
+                  portraitId={activePortrait.id}
+                  onReadyChange={setSlicesReady}
+                  onSelectRange={(range) => {
+                    if (range.sourceAssetId === videoId) handleSeek(range.startMs);
+                  }}
                 />
+              ) : null}
+              {(!usesStagedWorkflow || slicesReady) && activePortrait?.status === "confirmed" && showsStage("campaign") ? (
+                <>
+                  <BriefPanel
+                    jobId={activeJobId}
+                    portrait={activePortrait}
+                    objective={objective}
+                    targetPlatform={targetPlatform}
+                    onStatusChange={handleBriefStatusChange}
+                  />
+                  {activeBrief?.status === "confirmed" ? (
+                    <section style={s.tabSection} aria-label="生成运营成片">
+                      <p style={s.hintText}>策略已确认。系统将对已启用切片进行语义排序，并生成一个或多个平台输出。</p>
+                      <button type="button" style={s.generateBtn} disabled={generating} onClick={() => void handleGenerateHighlights()}>{generating ? "生成中..." : "生成运营成片"}</button>
+                    </section>
+                  ) : null}
+                </>
               ) : null}
               {outputCount && showEditingTools ? (
                 <section style={s.tabSection} aria-label="运营输出">

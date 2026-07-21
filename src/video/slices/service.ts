@@ -1,7 +1,8 @@
+import { getVideoAsset } from "../asset-store";
 import { getVideoOpsJob } from "../job-store";
 import { getVideoPortrait } from "../portrait/store";
 import type { VideoPortrait, VideoPortraitClipOpportunity, VideoPortraitTimelineUnit } from "../portrait/types";
-import { listPortraitSlices, replacePortraitSlices } from "./store";
+import { getPortraitSlice, listPortraitSlices, replacePortraitSlices, updatePortraitSlice } from "./store";
 import type { SavePortraitSliceInput } from "./types";
 
 function unique(values: string[]) {
@@ -36,6 +37,7 @@ function sliceFromUnits(
       return { dimension, score: value?.score ?? 0.5, evidenceIds: (value?.evidenceIds ?? []).filter((id) => evidenceIds.includes(id)) };
     }),
     suggestedUses,
+    enabled: true,
     qualityScore: opportunity?.score ?? (confidences.length > 0 ? confidences.reduce((sum, value) => sum + value, 0) / confidences.length : 0.5),
     integrityRisk: {
       constraints: [...portrait.integrityConstraints],
@@ -75,4 +77,31 @@ export function generatePortraitSlices(input: { jobId: string; videoPortraitId: 
   }
   if (inputs.length === 0) throw new Error("Confirmed portrait has no semantic units to slice");
   return replacePortraitSlices(portrait.id, inputs);
+}
+
+export function updatePortraitSliceSelection(input: { id: string; enabled?: boolean; startMs?: number; endMs?: number }) {
+  const slice = getPortraitSlice(input.id);
+  if (!slice) throw new Error("Portrait slice not found");
+  const job = getVideoOpsJob(slice.jobId);
+  const portrait = getVideoPortrait(slice.videoPortraitId);
+  if (!job || !portrait || portrait.status !== "confirmed" || portrait.version !== slice.videoPortraitVersion) {
+    throw new Error("Portrait slice source is no longer current");
+  }
+  if (!job.sourceAssetIds.includes(slice.sourceAssetId)) throw new Error("Portrait slice source asset is outside job");
+  const startMs = input.startMs ?? slice.startMs;
+  const endMs = input.endMs ?? slice.endMs;
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs < 0 || endMs <= startMs) {
+    throw new Error("Portrait slice has invalid boundaries");
+  }
+  const durationMs = getVideoAsset(slice.sourceAssetId)?.durationMs;
+  if (durationMs === undefined || endMs > durationMs) throw new Error("Portrait slice boundaries are outside the source video");
+  const sourceUnits = portrait.timelineUnits.filter((unit) => slice.portraitTimelineUnitIds.includes(unit.id));
+  if (sourceUnits.length === 0 || !sourceUnits.some((unit) => unit.startMs < endMs && unit.endMs > startMs)) {
+    throw new Error("Portrait slice boundaries no longer overlap semantic evidence");
+  }
+  return updatePortraitSlice(slice.id, {
+    enabled: input.enabled ?? slice.enabled,
+    startMs: Math.round(startMs),
+    endMs: Math.round(endMs),
+  });
 }

@@ -82,7 +82,7 @@ export function generateCampaignCandidates(input: GenerateCampaignCandidatesInpu
   if (slices.some((slice) => slice.jobId !== job.id || slice.videoPortraitId !== portrait.id || slice.videoPortraitVersion !== portrait.version)) {
     throw new Error("Portrait slice does not belong to the requested portrait version");
   }
-  const candidateInputs: SaveCampaignCandidateInput[] = slices.map((slice) => candidateFromSlice(slice, portrait, input, brief));
+  const candidateInputs: SaveCampaignCandidateInput[] = slices.filter((slice) => slice.enabled !== false).map((slice) => candidateFromSlice(slice, portrait, input, brief));
   if (candidateInputs.some((candidate) => !job.sourceAssetIds.includes(candidate.sourceAssetId))) {
     throw new Error("Candidate source asset is outside job");
   }

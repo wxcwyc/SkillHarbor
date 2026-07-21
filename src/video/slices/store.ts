@@ -65,6 +65,16 @@ export function getPortraitSlice(id: string) {
   return slice ? clone(slice) : null;
 }
 
+export function updatePortraitSlice(id: string, update: Pick<PortraitSlice, "enabled" | "startMs" | "endMs">) {
+  ensureLoaded();
+  const existing = slices.get(id);
+  if (!existing) return null;
+  const updated = { ...existing, ...update };
+  slices.set(id, updated);
+  persist();
+  return clone(updated);
+}
+
 export function __resetPortraitSliceStoreForTests() {
   slices.clear();
   loaded = true;

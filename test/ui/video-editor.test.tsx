@@ -35,10 +35,10 @@ describe("VideoEditor", () => {
       return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
     });
 
-    render(<VideoEditor videoId="video_asset_source" workflowStage="source" />);
+    render(<VideoEditor videoId="video_asset_source" workflowStage="source_context" />);
 
     expect(await screen.findByLabelText("视频预览")).toHaveAttribute("src", "https://cdn.example.com/source.mp4");
-    expect(screen.getByRole("region", { name: "来源状态" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "来源资料" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "内容理解进度" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "分析确认" })).not.toBeInTheDocument();
   });

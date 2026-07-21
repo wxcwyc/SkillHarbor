@@ -7,6 +7,7 @@ import {
 import {
   __resetVideoAnalysisStoreForTests,
   getStoredVideoAnalysisBundle,
+  saveVideoAnalysisBundle,
 } from "../../src/video/analysis-store";
 import { __resetClipAssetStoreForTests } from "../../src/video/clip-asset-store";
 import {
@@ -14,6 +15,7 @@ import {
   createVideoOpsJob,
   findLatestVideoOpsJobForAsset,
   getVideoOpsJob,
+  updateVideoOpsJob,
 } from "../../src/video/job-store";
 import { __resetVideoEditPlanStoreForTests } from "../../src/video/plan-store";
 import { __resetEntityProfileStoreForTests, __resetVideoAnalysisConfirmationStoreForTests, confirmAnalysisEntity } from "../../src/video/entities/store";
@@ -74,13 +76,48 @@ describe("video analysis api routes", () => {
       id: analyzed.bundle.id,
       assetId: asset.id,
     });
+    const semanticBundle = saveVideoAnalysisBundle({
+      ...analyzed.bundle,
+      id: undefined,
+      transcriptText: "这一回合先被包围，随后反杀并赢下关键交锋。",
+      transcriptSegments: [{
+        id: "transcript_1",
+        startMs: 10_000,
+        endMs: 25_000,
+        text: "这一回合先被包围，随后反杀并赢下关键交锋。",
+        source: "transcript",
+      }],
+      signals: [...analyzed.bundle.signals, {
+        kind: "transcript",
+        startMs: 10_000,
+        endMs: 25_000,
+        score: 0.9,
+        text: "这一回合先被包围，随后反杀并赢下关键交锋。",
+        labels: ["反杀", "关键交锋"],
+        evidence: { source: "transcriptText" },
+      }],
+      semanticSegments: [{
+        id: "semantic_1",
+        startMs: 10_000,
+        endMs: 25_000,
+        summary: "被包围后完成反杀并赢下关键交锋",
+        evidenceIds: ["transcript_1"],
+        label: "clutch",
+        eventType: "combat",
+        outcome: "win",
+        recommendedUses: ["hook", "payoff"],
+        valueDimensions: ["intensity", "result"],
+        confidence: 0.9,
+      }],
+    });
+    updateVideoOpsJob(analyzed.job.id, { analysisBundleIds: [semanticBundle.id] });
     confirmAnalysisEntity({
-      analysisId: analyzed.bundle.id,
+      analysisId: semanticBundle.id,
       assetId: asset.id,
-      classification: analyzed.bundle.classification,
+      classification: semanticBundle.classification,
       entity: { label: "Valorant", entityType: "game", confidence: 0.9 },
     });
-    const portrait = await generateVideoPortrait({ jobId: analyzed.job.id }, { aggregate: async () => null });
+    const portrait = await generateVideoPortrait({ jobId: analyzed.job.id, analysisBundleIds: [semanticBundle.id] }, { aggregate: async () => null });
     confirmVideoPortrait(portrait.id);
 
     const { POST: editPlanPOST } = await import("../../app/api/video/edit-plan/route");
@@ -94,18 +131,17 @@ describe("video analysis api routes", () => {
         }),
       })
     );
-    expect(planResponse.status).toBe(200);
     const planBody = await planResponse.json();
+    expect(planResponse.status, JSON.stringify(planBody)).toBe(200);
     expect(planBody.plan).toMatchObject({
-      status: "needs_review",
-      needsReviewReason: "no_timed_candidates",
-      clips: [],
+      status: "ready",
       sourcePortraitId: portrait.id,
       sourcePortraitVersion: portrait.version,
     });
+    expect(planBody.plan.clips.length).toBeGreaterThan(0);
     expect(planBody.clipAssets.length).toBe(planBody.plan.clips.length);
     expect(planBody.job.planIds).toContain(planBody.plan.id);
-    expect(planBody.job.status).toBe("analyzed");
+    expect(planBody.job.status).toBe("planned");
 
     const { GET: clipsGET } = await import("../../app/api/video/clip-assets/route");
     const clipsResponse = await clipsGET(
