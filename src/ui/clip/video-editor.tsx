@@ -179,6 +179,7 @@ export function VideoEditor({
   const isYoutubeSource = sourceMode === "youtube";
   const usesYoutubeHighlightApi = sourceMode !== "video-asset";
   const isGenericAsset = sourceMode === "video-asset";
+  const usesStagedWorkflow = isGenericAsset && Boolean(workflowStage);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -425,6 +426,58 @@ export function VideoEditor({
       });
     return () => { cancelled = true; };
   }, [activeAnalysisId, isGenericAsset]);
+
+  useEffect(() => {
+    if (!usesStagedWorkflow || !activeJobId || !activeAnalysisId) return;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const confirmationResponse = await fetch(
+          `/api/video/analyses/${encodeURIComponent(activeAnalysisId)}/confirmation`,
+        );
+        if (!confirmationResponse.ok) return;
+        const confirmationBody = await confirmationResponse.json() as {
+          confirmation?: { entity?: { label?: string } } | null;
+        };
+        if (cancelled || !confirmationBody.confirmation) return;
+        setEntityConfirmed(true);
+        setConfirmedEntityLabel(confirmationBody.confirmation.entity?.label ?? "");
+
+        const portraitsResponse = await fetch(`/api/video/portraits?jobId=${encodeURIComponent(activeJobId)}`);
+        if (!portraitsResponse.ok) return;
+        const portraitsBody = await portraitsResponse.json() as {
+          portraits?: Array<VideoPortraitPanelValue & { analysisBundleIds?: string[] }>;
+        };
+        if (cancelled) return;
+        const portrait = portraitsBody.portraits?.find((item) =>
+          item.status !== "stale" && (!item.analysisBundleIds || item.analysisBundleIds.includes(activeAnalysisId))
+        ) ?? null;
+        setActivePortrait(portrait);
+        if (!portrait || portrait.status !== "confirmed") return;
+
+        const slicesResponse = await fetch(
+          `/api/video/slices?jobId=${encodeURIComponent(activeJobId)}&portraitId=${encodeURIComponent(portrait.id)}`,
+        );
+        if (slicesResponse.ok) {
+          const slicesBody = await slicesResponse.json() as { slices?: unknown[] };
+          if (!cancelled) setSlicesReady(Boolean(slicesBody.slices?.length));
+        }
+
+        const briefsResponse = await fetch(`/api/video/briefs?jobId=${encodeURIComponent(activeJobId)}`);
+        if (!briefsResponse.ok) return;
+        const briefsBody = await briefsResponse.json() as { briefs?: BriefPanelValue[] };
+        if (cancelled) return;
+        setActiveBrief(
+          briefsBody.briefs?.find((item) => item.status !== "stale" && item.videoPortraitId === portrait.id) ?? null,
+        );
+      } catch {
+        // Individual workflow panels surface load errors when the user opens them.
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [activeAnalysisId, activeJobId, usesStagedWorkflow]);
 
   function applyPalette(raw: { id?: string; title?: string; startMs: number; endMs: number; score?: number; confidence?: number }[]): TimelineClip[] {
     return raw.map((c, i) => ({
@@ -1129,7 +1182,6 @@ export function VideoEditor({
             : "生成运营方案"
     : "生成高光";
   const regenerateLabel = isGenericAsset ? "重新分析" : "重新生成高光";
-  const usesStagedWorkflow = isGenericAsset && Boolean(workflowStage);
   const showsStage = (target: VideoOpsStage) => !usesStagedWorkflow || workflowStage === target;
   const showEditingTools = !usesStagedWorkflow || workflowStage === "edit";
 

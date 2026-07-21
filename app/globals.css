@@ -48,11 +48,14 @@ textarea:focus-visible {
 }
 
 .shell {
+  width: 100%;
+  min-width: 0;
   min-height: 0;
   padding: 24px;
 }
 
 .app-shell {
+  min-width: 0;
   min-height: 100vh;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -67,7 +70,7 @@ textarea:focus-visible {
 
 .videoops-job-header {
   display: flex;
-  align-items: end;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 20px;
   padding-bottom: 18px;
@@ -95,6 +98,7 @@ textarea:focus-visible {
 }
 
 .app-nav-shell {
+  min-width: 0;
   position: sticky;
   top: 0;
   z-index: 24;
@@ -104,6 +108,8 @@ textarea:focus-visible {
 }
 
 .app-nav-inner {
+  width: 100%;
+  min-width: 0;
   max-width: 1240px;
   margin: 0 auto;
   padding: 10px 24px;
@@ -120,6 +126,8 @@ textarea:focus-visible {
 }
 
 .app-nav-links {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;

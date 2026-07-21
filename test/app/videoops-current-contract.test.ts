@@ -26,6 +26,7 @@ const buildFfmpegRenderPlanMock = vi.hoisted(() => vi.fn());
 const executeFfmpegRenderPlanMock = vi.hoisted(() => vi.fn());
 const buildVideoEditPlanWithRefinementMock = vi.hoisted(() => vi.fn());
 const loadYoutubeVideoPageModelMock = vi.hoisted(() => vi.fn());
+const runVisualAnalysisMock = vi.hoisted(() => vi.fn());
 const redirectMock = vi.hoisted(() =>
   vi.fn((url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);
@@ -53,6 +54,10 @@ vi.mock("../../src/youtube/highlights/render-runner", () => ({
 
 vi.mock("../../src/video/edit-plan", () => ({
   buildVideoEditPlanWithRefinement: buildVideoEditPlanWithRefinementMock,
+}));
+
+vi.mock("../../src/video/analysis/visual", () => ({
+  createConfiguredVisualAnalysisService: () => runVisualAnalysisMock,
 }));
 
 vi.mock("../../src/ui/clip/video-editor", () => ({
@@ -94,6 +99,28 @@ beforeEach(() => {
   executeFfmpegRenderPlanMock.mockReset();
   buildVideoEditPlanWithRefinementMock.mockReset();
   loadYoutubeVideoPageModelMock.mockReset();
+  runVisualAnalysisMock.mockReset();
+  runVisualAnalysisMock.mockResolvedValue({
+    visualSummary: "The player lands a headshot and completes a clutch round.",
+    ocrText: ["HEADSHOT", "CLUTCH"],
+    signals: [
+      {
+        kind: "frameOcr",
+        startMs: 4_000,
+        endMs: 6_000,
+        score: 0.92,
+        text: "HEADSHOT CLUTCH",
+        evidence: { timestampMs: 4_000, source: "visual_model" },
+      },
+    ],
+    metrics: {
+      provider: "contract-visual-analyzer",
+      providerVersion: "v1",
+      cacheHit: false,
+      costUnits: 1,
+      inputSize: 1,
+    },
+  });
   redirectMock.mockClear();
   notFoundMock.mockClear();
 });
@@ -160,7 +187,6 @@ describe("current VideoOps compatibility contract", () => {
         method: "POST",
         body: JSON.stringify({
           assetId: uploadBody.assetId,
-          ocrText: ["headshot", "clutch"],
         }),
       }),
     );

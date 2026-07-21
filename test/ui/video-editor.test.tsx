@@ -74,6 +74,112 @@ describe("VideoEditor", () => {
     expect(screen.queryByRole("region", { name: "分析确认" })).not.toBeInTheDocument();
   });
 
+  test("restores persisted staged workflow state before later panels are mounted", async () => {
+    const fetchMock = vi.mocked(fetch);
+    const onWorkflowStateChange = vi.fn();
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url === "/api/video/assets?assetId=video_asset_restore") {
+        return new Response(JSON.stringify({ asset: {
+          id: "video_asset_restore",
+          source: "direct",
+          originalUrl: "https://cdn.example.com/restore.mp4",
+          platformMetadata: { playbackUrl: "https://cdn.example.com/restore.mp4" },
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/clip-assets?assetId=video_asset_restore") {
+        return new Response(JSON.stringify({ clipAssets: [] }), { status: 200 });
+      }
+      if (url === "/api/video/plans?assetId=video_asset_restore") {
+        return new Response(JSON.stringify({ plans: [] }), { status: 200 });
+      }
+      if (url === "/api/video/analyses/analysis_restore") {
+        return new Response(JSON.stringify({ bundle: {
+          id: "analysis_restore",
+          assetId: "video_asset_restore",
+          metadata: { durationMs: 60_000, source: "local" },
+          signals: [],
+          classification: { contentType: "game", confidence: 0.9, reasons: [] },
+          riskSignals: [],
+          createdAt: "2026-07-21T00:00:00.000Z",
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/analyses/analysis_restore/confirmation") {
+        return new Response(JSON.stringify({
+          confirmation: { entity: { label: "Valorant" }, reuseScope: "same_source" },
+        }), { status: 200 });
+      }
+      if (url === "/api/video/portraits?jobId=job_restore") {
+        return new Response(JSON.stringify({ portraits: [{
+          id: "portrait_restore",
+          version: 1,
+          status: "confirmed",
+          summary: "已确认画像",
+          structure: [],
+          timelineUnits: [],
+          valueMap: [],
+          integrityConstraints: [],
+          risks: [],
+          quality: { score: 0.8, completeness: 0.8, timedEvidenceCoverage: 0.8 },
+          degradedReasons: [],
+          generation: { mode: "llm" },
+        }] }), { status: 200 });
+      }
+      if (url === "/api/video/slices?jobId=job_restore&portraitId=portrait_restore") {
+        return new Response(JSON.stringify({ slices: [{ id: "slice_restore" }] }), { status: 200 });
+      }
+      if (url === "/api/video/briefs?jobId=job_restore") {
+        return new Response(JSON.stringify({ briefs: [{
+          id: "brief_restore",
+          version: 1,
+          videoPortraitId: "portrait_restore",
+          videoPortraitVersion: 1,
+          status: "confirmed",
+          audience: "玩家",
+          objective: "growth",
+          targetPlatforms: ["douyin"],
+          outputCount: 1,
+          durationRangeMs: { min: 8_000, max: 30_000 },
+          focusPoints: ["skill"],
+          maxCrossOutputOverlap: 0.65,
+          tone: "紧凑",
+          cta: "关注",
+          strategySource: "user_provided",
+        }] }), { status: 200 });
+      }
+      if (url === "/api/video/campaigns?jobId=job_restore") {
+        return new Response(JSON.stringify({ campaigns: [{
+          id: "campaign_restore",
+          status: "ready",
+          outputs: [],
+        }] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+    });
+
+    render(
+      <VideoEditor
+        videoId="video_asset_restore"
+        initialJobId="job_restore"
+        initialAnalysisId="analysis_restore"
+        workflowStage="source_context"
+        onWorkflowStateChange={onWorkflowStateChange}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(onWorkflowStateChange).toHaveBeenCalledWith("video_asset_restore", expect.objectContaining({
+        analysisReady: true,
+        entityConfirmed: true,
+        portraitConfirmed: true,
+        slicesReady: true,
+        briefConfirmed: true,
+        campaignReady: true,
+        entityLabel: "Valorant",
+      }));
+    });
+  });
+
   test("renders iframe playback for generic assets marked with iframe playbackKind", async () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {

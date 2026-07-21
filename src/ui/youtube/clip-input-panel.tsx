@@ -402,6 +402,7 @@ const s: Record<string, React.CSSProperties> = {
   },
   textInput: {
     flex: 1,
+    minWidth: 0,
     height: 44,
     padding: "0 14px",
     fontSize: 14,
