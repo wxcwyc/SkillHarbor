@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { EditorTimeline, type BgmTrack, type TimelineClip } from "./editor-timeline";
 import { VideoPreview } from "./video-preview";
 import { AnalysisConfirmationPanel } from "./analysis-confirmation-panel";
@@ -10,6 +9,9 @@ import { VideoSlicePanel } from "./video-slice-panel";
 import { VideoPortraitPanel, type VideoPortraitPanelValue } from "./video-portrait-panel";
 import { BriefPanel, type BriefPanelValue } from "./brief-panel";
 import { VideoAnalysisProgress, type VideoAnalysisState } from "./video-analysis-progress";
+import { VideoClipBin } from "./video-clip-bin";
+import { VideoEditorInspector } from "./video-editor-inspector";
+import { VideoEditorToolbar } from "./video-editor-toolbar";
 import type { VideoOpsStage } from "./video-ops-process-panel";
 import type { VideoAnalysisBundle } from "../../video/types";
 import type { OutputPlan, OutputPlanVersion, OutputTimelineV1 } from "../../video/output-plan/types";
@@ -1094,16 +1096,11 @@ export function VideoEditor({
   const showEditingTools = !usesStagedWorkflow || workflowStage === "edit";
 
   return (
-    <div className={`videoops-editor-root${usesStagedWorkflow ? " is-embedded" : ""}`} style={s.root}>
-      <div className="videoops-editor-header" style={s.header}>
-        <Link href="/clip/library" style={s.backBtn}>素材库</Link>
-        <div style={s.headerMeta}>
-          <span style={s.headerTitle}>{videoId}</span>
-          <span style={s.headerSub}>
-            {contentType} / {objective} / {targetPlatform} / {enabledClips.length} 个启用片段 / {totalEnabledSec}s
-          </span>
-        </div>
-        {!usesStagedWorkflow || workflowStage === "edit" ? <button
+    <div className={`videoops-editor-root${usesStagedWorkflow ? " is-embedded" : ""}${showEditingTools ? " is-editing" : ""}`} style={s.root}>
+      <VideoEditorToolbar
+        title={videoId}
+        metadata={`${contentType} / ${objective} / ${targetPlatform} / ${enabledClips.length} 个启用片段 / ${totalEnabledSec}s`}
+        primaryAction={!usesStagedWorkflow || workflowStage === "edit" ? <button
           style={{
             ...s.generateBtn,
             opacity: generating ? 0.55 : 1,
@@ -1114,6 +1111,7 @@ export function VideoEditor({
         >
           {generating ? "生成中…" : generateLabel}
         </button> : null}
+        actions={<>
         {!isGenericAsset ? (
           <button
             style={{
@@ -1153,14 +1151,11 @@ export function VideoEditor({
         >
           {renderState === "saving" ? "导出中..." : renderState === "saved" ? "已导出" : "导出 MP4"}
         </button> : null}
-      </div>
+        </>}
+      />
 
       <div className="videoops-editor-workspace" style={s.workspace}>
-        {showEditingTools ? <aside className="videoops-editor-clips" style={s.leftPanel} aria-label="剪辑片段">
-          <div style={s.panelHeader}>
-            <strong>剪辑片段</strong>
-            <span>{enabledClips.length}/{clips.length}</span>
-          </div>
+        {showEditingTools ? <VideoClipBin enabledCount={enabledClips.length} totalCount={clips.length}>
           {clips.length === 0 ? (
             <div style={s.emptyState}>
               <p style={s.emptyHint}>{isGenericAsset ? "暂无剪辑候选片段" : "暂无高光片段"}</p>
@@ -1245,9 +1240,9 @@ export function VideoEditor({
               ))}
             </section>
           )}
-        </aside> : null}
+        </VideoClipBin> : null}
 
-        <main className="videoops-editor-viewer" style={s.playerWrap}>
+        <main className="videoops-editor-viewer" style={s.playerWrap} aria-label="源视频播放器">
           {generateError && (
             <div style={s.generateError}>{generateError}</div>
           )}
@@ -1304,7 +1299,7 @@ export function VideoEditor({
           </div>
         </main>
 
-        <aside className="videoops-editor-controls" style={s.rightPanel} aria-label="剪辑设置">
+        <VideoEditorInspector editing={showEditingTools}>
           {isGenericAsset && showsStage("source_context") ? (
             <SourceContextPanel
               jobId={activeJobId}
@@ -1642,10 +1637,10 @@ export function VideoEditor({
             ) : null}
             <p style={s.hintText}>本地可解析源可直接渲染 MP4；远程平台链接需要先上传源视频。</p>
           </section> : null}
-        </aside>
+        </VideoEditorInspector>
       </div>
 
-      {showEditingTools ? <div className="videoops-editor-timeline" style={{ height: timelineH, flexShrink: 0 }}>
+      {showEditingTools ? <section className="videoops-editor-timeline" aria-label="多轨时间轴" style={{ height: timelineH, flexShrink: 0 }}>
         <EditorTimeline
           durationMs={durationMs}
           currentMs={currentMs}
@@ -1658,7 +1653,7 @@ export function VideoEditor({
           onUpdateClip={updateClipRange}
           onUpdateBgm={updateBgmRange}
         />
-      </div> : null}
+      </section> : null}
     </div>
   );
 }

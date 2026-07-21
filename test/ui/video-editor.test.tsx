@@ -14,6 +14,37 @@ afterEach(() => {
 });
 
 describe("VideoEditor", () => {
+  test("renders a production editing workspace with one toolbar, clip bin, tabbed inspector, and bottom timeline", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url === "/api/video/assets?assetId=video_asset_edit") {
+        return new Response(JSON.stringify({ asset: {
+          id: "video_asset_edit",
+          source: "direct",
+          originalUrl: "https://cdn.example.com/edit.mp4",
+          platformMetadata: { playbackUrl: "https://cdn.example.com/edit.mp4" },
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/clip-assets?assetId=video_asset_edit") return new Response(JSON.stringify({ clipAssets: [] }), { status: 200 });
+      if (url === "/api/video/plans?assetId=video_asset_edit") return new Response(JSON.stringify({ plans: [] }), { status: 200 });
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+    });
+
+    render(<VideoEditor videoId="video_asset_edit" workflowStage="edit" />);
+
+    expect(await screen.findByLabelText("视频预览")).toBeInTheDocument();
+    expect(screen.getByRole("toolbar", { name: "视频编辑工具栏" })).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "片段素材" })).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "编辑检查器" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "多轨时间轴" })).toBeInTheDocument();
+    for (const tab of ["方案", "字幕", "解说", "配音", "音乐", "画面", "导出"]) {
+      expect(screen.getByRole("tab", { name: tab })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("region", { name: "来源资料" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "内容理解进度" })).not.toBeInTheDocument();
+  });
+
   test("keeps the video preview mounted while the restored source stage hides later workflow panels", async () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
@@ -252,8 +283,8 @@ describe("VideoEditor", () => {
       "https://cdn.example.com/demo.mp4"
     );
     expect(screen.getByRole("link", { name: "素材库" })).toHaveAttribute("href", "/clip/library");
-    expect(screen.getByRole("complementary", { name: "剪辑片段" })).toBeInTheDocument();
-    expect(screen.getByRole("complementary", { name: "剪辑设置" })).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "片段素材" })).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "编辑检查器" })).toBeInTheDocument();
     expect(await screen.findByText("历史沉淀片段")).toBeInTheDocument();
 
     const generateButton = await screen.findByRole("button", { name: "生成运营方案" });

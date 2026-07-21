@@ -3025,6 +3025,186 @@ textarea:focus-visible {
   .videoops-analysis-steps { grid-template-columns: 1fr; }
 }
 
+/* Semantic editor: stable bin / viewer / inspector / timeline composition. */
+.videoops-editor-root {
+  --editor-bg: #111315;
+  --editor-panel: #181b1f;
+  --editor-panel-strong: #1d2126;
+  --editor-line: rgba(255, 255, 255, 0.09);
+  --editor-text: #eef1f4;
+  --editor-muted: #9299a2;
+  --editor-accent: #e46f3f;
+  background: var(--editor-bg) !important;
+  color: var(--editor-text) !important;
+}
+
+.videoops-editor-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 50px;
+  padding: 0 14px;
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--editor-line);
+  background: var(--editor-panel);
+}
+
+.videoops-toolbar-back {
+  color: var(--editor-muted);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.videoops-toolbar-title {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+
+.videoops-toolbar-title strong,
+.videoops-toolbar-title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.videoops-toolbar-title strong { font: 600 13px/1.3 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.videoops-toolbar-title span { color: var(--editor-muted); font-size: 11px; }
+.videoops-toolbar-actions { display: flex; align-items: center; gap: 8px; }
+
+.videoops-editor-root.is-editing .videoops-editor-workspace {
+  display: grid !important;
+  grid-template-columns: clamp(220px, 17vw, 270px) minmax(320px, 1fr) clamp(340px, 27vw, 400px);
+  min-height: 0;
+}
+
+.videoops-editor-clips,
+.videoops-editor-inspector,
+.videoops-workflow-controls {
+  min-width: 0;
+  overflow: auto;
+  background: var(--editor-panel);
+}
+
+.videoops-editor-clips {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--editor-line);
+}
+
+.videoops-clip-bin-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 52px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--editor-line);
+}
+
+.videoops-clip-bin-header div { display: grid; gap: 2px; }
+.videoops-clip-bin-header span { color: var(--editor-muted); font-size: 10px; text-transform: uppercase; }
+.videoops-clip-bin-header strong { font-size: 13px; }
+.videoops-clip-bin-header b { color: var(--editor-muted); font-size: 11px; font-weight: 600; }
+.videoops-clip-bin-body { min-height: 0; overflow: auto; }
+
+.videoops-editor-viewer {
+  background: #090b0d !important;
+  padding: 18px 20px 12px;
+}
+
+.videoops-editor-viewer > div:first-of-type:not([style*="position: absolute"]) {
+  width: min(100%, 860px) !important;
+}
+
+.videoops-editor-inspector,
+.videoops-workflow-controls {
+  border-left: 1px solid var(--editor-line);
+}
+
+.videoops-workflow-controls {
+  width: clamp(360px, 34vw, 520px);
+  flex: 0 0 auto;
+}
+
+.videoops-editor-inspector {
+  display: flex;
+  flex-direction: column;
+}
+
+.videoops-inspector-tabs {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(40px, 1fr));
+  min-height: 42px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--editor-line);
+}
+
+.videoops-inspector-tabs button {
+  min-width: 46px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--editor-muted);
+  font: 600 11px/1 inherit;
+  cursor: pointer;
+}
+
+.videoops-inspector-tabs button:hover,
+.videoops-inspector-tabs button.is-active {
+  border-bottom-color: var(--editor-accent);
+  color: var(--editor-text);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.videoops-inspector-body { min-height: 0; flex: 1; overflow: auto; }
+.videoops-inspector-empty { display: grid; gap: 8px; padding: 20px; }
+.videoops-inspector-empty strong { font-size: 14px; }
+.videoops-inspector-empty p { margin: 0; color: var(--editor-muted); font-size: 12px; line-height: 1.6; }
+
+.videoops-editor-root input:not([type="range"]),
+.videoops-editor-root select,
+.videoops-editor-root textarea {
+  border-color: var(--editor-line) !important;
+  background: #121519 !important;
+  color: var(--editor-text) !important;
+}
+
+.videoops-editor-root input:focus-visible,
+.videoops-editor-root select:focus-visible,
+.videoops-editor-root textarea:focus-visible,
+.videoops-editor-root button:focus-visible,
+.videoops-editor-root a:focus-visible {
+  outline: 2px solid #f19a74;
+  outline-offset: 2px;
+}
+
+.videoops-editor-timeline {
+  overflow: hidden;
+  border-top: 1px solid var(--editor-line);
+  background: #14171a;
+}
+
+@media (max-width: 1000px) {
+  .videoops-editor-root.is-editing .videoops-editor-workspace {
+    grid-template-columns: minmax(300px, 1fr) 360px;
+  }
+  .videoops-editor-root.is-editing .videoops-editor-clips { display: none; }
+}
+
+@media (max-width: 680px) {
+  .videoops-editor-toolbar { align-items: stretch; flex-wrap: wrap; padding-block: 9px; }
+  .videoops-toolbar-title { flex-basis: calc(100% - 64px); }
+  .videoops-toolbar-actions { width: 100%; overflow-x: auto; }
+  .videoops-editor-root.is-editing .videoops-editor-workspace { grid-template-columns: minmax(0, 1fr); }
+  .videoops-editor-root.is-editing .videoops-editor-viewer { min-height: 330px; padding: 12px; }
+  .videoops-editor-inspector,
+  .videoops-workflow-controls { width: 100%; max-width: none; border-left: 0; border-top: 1px solid var(--editor-line); }
+  .videoops-editor-inspector { min-height: 300px; }
+  .videoops-inspector-tabs { grid-template-columns: repeat(7, minmax(52px, 1fr)); }
+}
+
 
 .youtube-highlight-list {
   display: grid;
