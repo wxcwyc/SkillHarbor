@@ -48,6 +48,36 @@ describe("video semantic segments", () => {
     expect(segments.flatMap((segment) => segment.evidenceIds)).not.toContain("signal_sceneChange_1");
   });
 
+  test("uses technical boundaries without promoting them into semantic evidence", () => {
+    const segments = buildVideoSemanticSegments({
+      durationMs: 10_000,
+      contentType: "unknown",
+      transcriptSegments: [
+        { id: "t1", startMs: 0, endMs: 10_000, text: "完整讲解流程", source: "transcript" },
+      ],
+      signals: [{ kind: "sceneChange", startMs: 5_000, endMs: 5_000, score: 0.8 }],
+    });
+
+    expect(segments).toEqual([
+      expect.objectContaining({
+        startMs: 0,
+        endMs: 5_000,
+        summary: "完整讲解流程",
+        evidenceIds: ["t1"],
+        evidenceKinds: ["transcript"],
+      }),
+      expect.objectContaining({
+        startMs: 5_000,
+        endMs: 10_000,
+        summary: "完整讲解流程",
+        evidenceIds: ["t1"],
+        evidenceKinds: ["transcript"],
+      }),
+    ]);
+    expect(segments.every((segment) => !segment.summary.includes("sceneChange"))).toBe(true);
+    expect(segments.flatMap((segment) => segment.evidenceIds)).not.toContain("signal_sceneChange_1");
+  });
+
   test("treats frame OCR text as semantic evidence", () => {
     const segments = buildVideoSemanticSegments({
       durationMs: 8_000,

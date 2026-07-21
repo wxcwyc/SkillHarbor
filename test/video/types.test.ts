@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, expectTypeOf, test } from "vitest";
 import { VIDEO_SOURCES } from "../../src/video/types";
 import type { VideoSemanticSegment } from "../../src/video/analysis-types";
 import type {
@@ -129,7 +129,7 @@ describe("video domain types", () => {
       entities: ["主播", "产品"],
       outcome: "演示完成并给出购买指令",
       valueDimensions: ["clarity", "conversion"],
-      recommendedUses: ["hook", "cta"],
+      recommendedUses: ["hook", "transition"],
       avoidReasons: ["缺少价格上下文"],
       confidence: 0.88,
       evidenceKinds: ["transcript", "frameOcr"],
@@ -156,10 +156,16 @@ describe("video domain types", () => {
       entities: ["主播", "产品"],
       outcome: "演示完成并给出购买指令",
       valueDimensions: ["clarity", "conversion"],
-      recommendedUses: ["hook", "cta"],
+      recommendedUses: ["hook", "transition"],
       avoidReasons: ["缺少价格上下文"],
       confidence: 0.88,
       evidenceKinds: ["transcript", "frameOcr"],
     });
+  });
+
+  test("restricts semantic recommended uses to editorial stages", () => {
+    expectTypeOf<VideoSemanticSegment["recommendedUses"]>().toEqualTypeOf<
+      Array<"hook" | "context" | "proof" | "payoff" | "transition"> | undefined
+    >();
   });
 });

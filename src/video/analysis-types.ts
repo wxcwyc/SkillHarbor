@@ -56,7 +56,7 @@ export type VideoSemanticSegment = {
   entities?: string[];
   outcome?: string;
   valueDimensions?: string[];
-  recommendedUses?: string[];
+  recommendedUses?: Array<"hook" | "context" | "proof" | "payoff" | "transition">;
   avoidReasons?: string[];
   confidence?: number;
   evidenceKinds?: string[];
