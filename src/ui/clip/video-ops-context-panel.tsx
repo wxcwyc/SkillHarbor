@@ -1,11 +1,14 @@
 import React from "react";
 import type { VideoAnalysisBundle } from "../../video/types";
-import type { VideoPortrait } from "../../video/portrait/types";
+
+type PortraitSummary = {
+  timelineUnits: Array<unknown>;
+};
 
 export function VideoOpsContextPanel(props: {
   assetCount: number;
   bundle: VideoAnalysisBundle | null;
-  portrait: VideoPortrait | null;
+  portrait: PortraitSummary | null;
   entityLabel: string;
 }) {
   const technicalSignals = props.bundle?.signals.filter((signal) =>

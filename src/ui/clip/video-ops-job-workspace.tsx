@@ -1,10 +1,13 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { VideoOpsJob } from "../../video/types";
-import { VideoEditor } from "./video-editor";
+import { VideoEditor, type VideoEditorWorkflowState } from "./video-editor";
 import { uploadVideoAsset } from "./upload-video-asset";
+import { VideoOpsContextPanel } from "./video-ops-context-panel";
+import { VideoOpsPlayerPanel } from "./video-ops-player-panel";
+import { VideoOpsProcessPanel, type VideoOpsStage } from "./video-ops-process-panel";
 
 type WorkspaceAsset = {
   id: string;
@@ -50,6 +53,8 @@ export function VideoOpsJobWorkspace({ initialJob, initialSourceAssets, initialA
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [pendingUploadAsset, setPendingUploadAsset] = useState<WorkspaceAsset | null>(null);
   const [analysisIdsByAsset, setAnalysisIdsByAsset] = useState(initialAnalysisIds);
+  const [stage, setStage] = useState<VideoOpsStage>("source");
+  const [workflowByAsset, setWorkflowByAsset] = useState<Record<string, VideoEditorWorkflowState>>({});
 
   useEffect(() => () => abortUploadRef.current?.(), []);
 
@@ -57,6 +62,21 @@ export function VideoOpsJobWorkspace({ initialJob, initialSourceAssets, initialA
     () => sourceAssets.find((asset) => asset.id === selectedAssetId) ?? sourceAssets[0] ?? null,
     [selectedAssetId, sourceAssets],
   );
+  const selectedWorkflow = selectedAsset ? workflowByAsset[selectedAsset.id] : undefined;
+
+  const handleWorkflowStateChange = useCallback((assetId: string, state: VideoEditorWorkflowState) => {
+    setWorkflowByAsset((current) => ({ ...current, [assetId]: state }));
+  }, []);
+
+  function canOpenStage(target: VideoOpsStage) {
+    if (!selectedAsset) return target === "source";
+    if (target === "source" || target === "analysis") return true;
+    const analysisReady = selectedWorkflow?.analysisReady ?? Boolean(analysisIdsByAsset[selectedAsset.id]);
+    if (target === "confirmation") return analysisReady;
+    if (target === "portrait") return Boolean(selectedWorkflow?.entityConfirmed);
+    if (target === "brief") return Boolean(selectedWorkflow?.portraitConfirmed);
+    return Boolean(selectedWorkflow?.briefConfirmed);
+  }
 
   async function attachAsset(assetId: string) {
     const response = await fetch(`/api/video/jobs/${encodeURIComponent(job.id)}/sources`, {
@@ -215,7 +235,10 @@ export function VideoOpsJobWorkspace({ initialJob, initialSourceAssets, initialA
                   ...s.assetCard,
                   ...(selectedAsset?.id === asset.id ? s.assetCardActive : {}),
                 }}
-                onClick={() => setSelectedAssetId(asset.id)}
+                onClick={() => {
+                  setSelectedAssetId(asset.id);
+                  setStage("source");
+                }}
               >
                 <strong>{asset.title ?? asset.id}</strong>
                 <span>{asset.id}</span>
@@ -228,24 +251,43 @@ export function VideoOpsJobWorkspace({ initialJob, initialSourceAssets, initialA
           </div>
         </aside>
 
-        <main style={s.editorPanel}>
-          {selectedAsset ? (
-            <VideoEditor
-              key={selectedAsset.id}
-              videoId={selectedAsset.id}
-              initialGame={job.contentType}
-              initialObjective={job.objective}
-              initialTargetPlatform={job.targetPlatform}
-              initialJobId={job.id}
-              initialAnalysisId={analysisIdsByAsset[selectedAsset.id]}
-              onAnalysisComplete={(assetId, analysisId) => {
-                setAnalysisIdsByAsset((current) => ({ ...current, [assetId]: analysisId }));
-              }}
-            />
-          ) : (
-            <div style={s.emptyState}>当前作业还没有可编辑的来源素材。</div>
-          )}
-        </main>
+      </div>
+
+      <div className="videoops-job-workspace">
+        <header className="videoops-workspace-toolbar">
+          <div><p className="videoops-panel-label">VideoOps</p><strong>视频运营工作台</strong></div>
+          <span>{selectedAsset?.title ?? selectedAsset?.id ?? "等待来源"}</span>
+        </header>
+        <VideoOpsProcessPanel stage={stage} canOpenStage={canOpenStage} onStageChange={setStage} />
+        <VideoOpsContextPanel
+          assetCount={sourceAssets.length}
+          bundle={selectedWorkflow?.bundle ?? null}
+          portrait={selectedWorkflow?.portrait ?? null}
+          entityLabel={selectedWorkflow?.entityLabel ?? ""}
+        />
+        <VideoOpsPlayerPanel>
+          <main className="videoops-stage-workspace" aria-label="阶段工作区">
+            {selectedAsset ? (
+              <VideoEditor
+                key={selectedAsset.id}
+                videoId={selectedAsset.id}
+                initialGame={job.contentType}
+                initialObjective={job.objective}
+                initialTargetPlatform={job.targetPlatform}
+                initialJobId={job.id}
+                initialAnalysisId={analysisIdsByAsset[selectedAsset.id]}
+                workflowStage={stage}
+                onWorkflowStateChange={handleWorkflowStateChange}
+                onAnalysisComplete={(assetId, analysisId) => {
+                  setAnalysisIdsByAsset((current) => ({ ...current, [assetId]: analysisId }));
+                  setStage("confirmation");
+                }}
+              />
+            ) : (
+              <div style={s.emptyState}>当前作业还没有可编辑的来源素材。</div>
+            )}
+          </main>
+        </VideoOpsPlayerPanel>
       </div>
     </div>
   );

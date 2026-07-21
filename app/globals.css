@@ -2454,10 +2454,16 @@ textarea:focus-visible {
 
 .videoops-player-stage {
   display: grid;
-  place-items: center;
+  align-items: stretch;
   min-height: 370px;
-  padding: 18px;
-  background: #e9e8e4;
+  padding: 0;
+  background: #18120f;
+}
+
+.videoops-player-panel > .videoops-player-stage > .videoops-stage-workspace {
+  width: 100%;
+  padding: 0;
+  background: transparent;
 }
 
 .videoops-player-stage .video-preview-shell,
@@ -3376,4 +3382,92 @@ textarea:focus-visible {
   .videoops-confirmation-grid { grid-template-columns: 1fr; }
   .videoops-trusted-fields { grid-template-columns: 1fr; }
   .videoops-confirmation-footer .videoops-primary-action { width: 100%; }
+}
+
+/* Restored staged shell backed by the current VideoEditor workflow. */
+.videoops-job-root .videoops-job-workspace {
+  grid-template-columns: 180px minmax(0, 1fr);
+  grid-template-areas:
+    "toolbar toolbar"
+    "process context"
+    "player player";
+  gap: 1px;
+}
+
+.videoops-job-root .videoops-player-panel {
+  min-width: 0;
+}
+
+.videoops-job-root .videoops-player-panel > .videoops-panel-header {
+  background: #f7f6f3;
+}
+
+.videoops-editor-root.is-embedded {
+  height: min(860px, calc(100vh - 88px)) !important;
+  min-height: 680px;
+}
+
+@media (max-width: 1000px) {
+  .videoops-job-root .videoops-job-workspace {
+    grid-template-columns: 160px minmax(0, 1fr);
+    grid-template-areas:
+      "toolbar toolbar"
+      "process context"
+      "player player";
+  }
+
+  .videoops-editor-root.is-embedded {
+    min-height: 720px;
+  }
+
+  .videoops-editor-root.is-embedded .videoops-editor-clips {
+    display: none !important;
+  }
+
+  .videoops-editor-root.is-embedded .videoops-editor-controls {
+    width: 360px !important;
+    max-width: 42vw !important;
+  }
+}
+
+@media (max-width: 680px) {
+  .videoops-job-root .videoops-job-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "toolbar" "process" "context" "player";
+  }
+
+  .videoops-editor-root.is-embedded {
+    height: auto !important;
+    min-height: 0;
+    overflow: visible !important;
+  }
+
+  .videoops-editor-root.is-embedded .videoops-editor-header {
+    align-items: stretch !important;
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 10px !important;
+  }
+
+  .videoops-editor-root.is-embedded .videoops-editor-workspace {
+    display: grid !important;
+    overflow: visible !important;
+  }
+
+  .videoops-editor-root.is-embedded .videoops-editor-viewer {
+    min-height: 390px;
+  }
+
+  .videoops-editor-root.is-embedded .videoops-editor-controls {
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    border-left: 0 !important;
+  }
+
+  .videoops-editor-root.is-embedded .videoops-editor-timeline {
+    min-height: 184px;
+    overflow-x: auto;
+  }
 }

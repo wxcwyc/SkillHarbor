@@ -5,8 +5,27 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { VideoOpsJobWorkspace } from "../../src/ui/clip/video-ops-job-workspace";
 
 vi.mock("../../src/ui/clip/video-editor", () => ({
-  VideoEditor: ({ videoId, initialJobId, initialAnalysisId }: { videoId: string; initialJobId?: string; initialAnalysisId?: string }) => (
-    <div>editor:{videoId}:{initialJobId}:{initialAnalysisId ?? "none"}</div>
+  VideoEditor: ({ videoId, initialJobId, initialAnalysisId, workflowStage, onWorkflowStateChange }: {
+    videoId: string;
+    initialJobId?: string;
+    initialAnalysisId?: string;
+    workflowStage?: string;
+    onWorkflowStateChange?: (assetId: string, state: unknown) => void;
+  }) => (
+    <div>
+      <span>editor:{videoId}:{initialJobId}:{initialAnalysisId ?? "none"}</span>
+      <span>stage:{workflowStage ?? "unset"}</span>
+      <button type="button" onClick={() => onWorkflowStateChange?.(videoId, {
+        analysisReady: true,
+        entityConfirmed: true,
+        portraitConfirmed: true,
+        briefConfirmed: true,
+        campaignReady: true,
+        bundle: null,
+        portrait: null,
+        entityLabel: "Valorant",
+      })}>report-ready</button>
+    </div>
   ),
 }));
 
@@ -81,6 +100,31 @@ function makeAssets() {
 }
 
 describe("VideoOpsJobWorkspace", () => {
+  test("mounts the restored staged workspace and lets navigation control the editor stage", () => {
+    render(
+      <VideoOpsJobWorkspace
+        initialJob={makeJob()}
+        initialSourceAssets={makeAssets()}
+        initialAnalysisIds={{ video_asset_1: "analysis_1" }}
+      />,
+    );
+
+    expect(screen.getByRole("navigation", { name: "处理流程" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "任务资料" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "视频预览" })).toBeInTheDocument();
+    expect(screen.getByRole("main", { name: "阶段工作区" })).toBeInTheDocument();
+    expect(screen.getByText("stage:source")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "视频画像" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "分析" }));
+
+    expect(screen.getByText("stage:analysis")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "report-ready" }));
+    expect(screen.getByRole("button", { name: "视频画像" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "运营策略" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "剪辑与导出" })).toBeEnabled();
+  });
+
   test("shows truthful per-source statuses and lets the user switch the active editor source", () => {
     render(
       <VideoOpsJobWorkspace

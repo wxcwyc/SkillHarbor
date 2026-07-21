@@ -14,6 +14,35 @@ afterEach(() => {
 });
 
 describe("VideoEditor", () => {
+  test("keeps the video preview mounted while the restored source stage hides later workflow panels", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url === "/api/video/assets?assetId=video_asset_source") {
+        return new Response(JSON.stringify({ asset: {
+          id: "video_asset_source",
+          source: "direct",
+          originalUrl: "https://cdn.example.com/source.mp4",
+          platformMetadata: { playbackUrl: "https://cdn.example.com/source.mp4" },
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/clip-assets?assetId=video_asset_source") {
+        return new Response(JSON.stringify({ clipAssets: [] }), { status: 200 });
+      }
+      if (url === "/api/video/plans?assetId=video_asset_source") {
+        return new Response(JSON.stringify({ plans: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+    });
+
+    render(<VideoEditor videoId="video_asset_source" workflowStage="source" />);
+
+    expect(await screen.findByLabelText("视频预览")).toHaveAttribute("src", "https://cdn.example.com/source.mp4");
+    expect(screen.getByRole("region", { name: "来源状态" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "内容理解进度" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "分析确认" })).not.toBeInTheDocument();
+  });
+
   test("renders iframe playback for generic assets marked with iframe playbackKind", async () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {

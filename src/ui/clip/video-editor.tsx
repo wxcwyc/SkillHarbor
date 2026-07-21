@@ -9,6 +9,7 @@ import { EvidencePanel } from "./evidence-panel";
 import { VideoPortraitPanel, type VideoPortraitPanelValue } from "./video-portrait-panel";
 import { BriefPanel, type BriefPanelValue } from "./brief-panel";
 import { VideoAnalysisProgress, type VideoAnalysisState } from "./video-analysis-progress";
+import type { VideoOpsStage } from "./video-ops-process-panel";
 import type { VideoAnalysisBundle } from "../../video/types";
 import type { OutputPlan, OutputPlanVersion, OutputTimelineV1 } from "../../video/output-plan/types";
 import {
@@ -126,7 +127,20 @@ type Props = {
   initialTargetPlatform?: string;
   initialJobId?: string;
   initialAnalysisId?: string;
+  workflowStage?: VideoOpsStage;
   onAnalysisComplete?: (assetId: string, analysisId: string) => void;
+  onWorkflowStateChange?: (assetId: string, state: VideoEditorWorkflowState) => void;
+};
+
+export type VideoEditorWorkflowState = {
+  analysisReady: boolean;
+  entityConfirmed: boolean;
+  portraitConfirmed: boolean;
+  briefConfirmed: boolean;
+  campaignReady: boolean;
+  bundle: VideoAnalysisBundle | null;
+  portrait: VideoPortraitPanelValue | null;
+  entityLabel: string;
 };
 
 function getEditorSourceMode(videoId: string): EditorSourceMode {
@@ -149,7 +163,9 @@ export function VideoEditor({
   initialTargetPlatform,
   initialJobId,
   initialAnalysisId,
+  workflowStage,
   onAnalysisComplete,
+  onWorkflowStateChange,
 }: Props) {
   const sourceMode = getEditorSourceMode(videoId);
   const isYoutubeSource = sourceMode === "youtube";
@@ -185,6 +201,7 @@ export function VideoEditor({
   const [analysisState, setAnalysisState] = useState<VideoAnalysisState>(initialAnalysisId ? "running" : "idle");
   const [analysisStartedAt, setAnalysisStartedAt] = useState<number | null>(null);
   const [entityConfirmed, setEntityConfirmed] = useState(false);
+  const [confirmedEntityLabel, setConfirmedEntityLabel] = useState("");
   const [activePortrait, setActivePortrait] = useState<VideoPortraitPanelValue | null>(null);
   const [activeBrief, setActiveBrief] = useState<BriefPanelValue | null>(null);
   const [campaigns, setCampaigns] = useState<CampaignPayload[]>([]);
@@ -879,6 +896,8 @@ export function VideoEditor({
 
   const handleConfirmationChange = useCallback((confirmation: unknown) => {
     setEntityConfirmed(Boolean(confirmation));
+    const value = confirmation as { entity?: { label?: string } } | null;
+    setConfirmedEntityLabel(value?.entity?.label ?? "");
   }, []);
 
   const handlePortraitStatusChange = useCallback((portrait: VideoPortraitPanelValue | null) => {
@@ -889,6 +908,30 @@ export function VideoEditor({
   const handleBriefStatusChange = useCallback((brief: BriefPanelValue | null) => {
     setActiveBrief(brief);
   }, []);
+
+  useEffect(() => {
+    onWorkflowStateChange?.(videoId, {
+      analysisReady: analysisState === "done" && Boolean(activeAnalysisId),
+      entityConfirmed,
+      portraitConfirmed: activePortrait?.status === "confirmed",
+      briefConfirmed: activeBrief?.status === "confirmed",
+      campaignReady: Boolean(activeCampaign),
+      bundle: analysisBundle,
+      portrait: activePortrait,
+      entityLabel: confirmedEntityLabel,
+    });
+  }, [
+    activeAnalysisId,
+    activeBrief,
+    activeCampaign,
+    activePortrait,
+    analysisBundle,
+    analysisState,
+    confirmedEntityLabel,
+    entityConfirmed,
+    onWorkflowStateChange,
+    videoId,
+  ]);
 
   function buildCompositionPayload() {
     const enabled = clips.filter((c) => c.enabled);
@@ -1036,10 +1079,13 @@ export function VideoEditor({
             : "生成运营方案"
     : "生成高光";
   const regenerateLabel = isGenericAsset ? "重新分析" : "重新生成高光";
+  const usesStagedWorkflow = isGenericAsset && Boolean(workflowStage);
+  const showsStage = (target: VideoOpsStage) => !usesStagedWorkflow || workflowStage === target;
+  const showEditingTools = !usesStagedWorkflow || workflowStage === "edit";
 
   return (
-    <div style={s.root}>
-      <div style={s.header}>
+    <div className={`videoops-editor-root${usesStagedWorkflow ? " is-embedded" : ""}`} style={s.root}>
+      <div className="videoops-editor-header" style={s.header}>
         <Link href="/clip/library" style={s.backBtn}>素材库</Link>
         <div style={s.headerMeta}>
           <span style={s.headerTitle}>{videoId}</span>
@@ -1047,7 +1093,7 @@ export function VideoEditor({
             {contentType} / {objective} / {targetPlatform} / {enabledClips.length} 个启用片段 / {totalEnabledSec}s
           </span>
         </div>
-        <button
+        {!usesStagedWorkflow || workflowStage === "edit" ? <button
           style={{
             ...s.generateBtn,
             opacity: generating ? 0.55 : 1,
@@ -1057,7 +1103,7 @@ export function VideoEditor({
           disabled={generating}
         >
           {generating ? "生成中…" : generateLabel}
-        </button>
+        </button> : null}
         {!isGenericAsset ? (
           <button
             style={{
@@ -1075,7 +1121,7 @@ export function VideoEditor({
             {regenerateLabel}
           </button>
         ) : null}
-        <button
+        {showEditingTools ? <button
           style={{
             ...s.headerSecondaryBtn,
             opacity: enabledClips.length && saveState === "idle" ? 1 : 0.45,
@@ -1085,8 +1131,8 @@ export function VideoEditor({
           disabled={!enabledClips.length || saveState !== "idle"}
         >
           {saveState === "saving" ? "保存中..." : saveState === "saved" ? "已保存" : "保存方案"}
-        </button>
-        <button
+        </button> : null}
+        {showEditingTools ? <button
           style={{
             ...s.headerSecondaryBtn,
             opacity: enabledClips.length && renderState === "idle" ? 1 : 0.45,
@@ -1096,11 +1142,11 @@ export function VideoEditor({
           disabled={!enabledClips.length || renderState === "saving"}
         >
           {renderState === "saving" ? "导出中..." : renderState === "saved" ? "已导出" : "导出 MP4"}
-        </button>
+        </button> : null}
       </div>
 
-      <div style={s.workspace}>
-        <aside style={s.leftPanel} aria-label="剪辑片段">
+      <div className="videoops-editor-workspace" style={s.workspace}>
+        {showEditingTools ? <aside className="videoops-editor-clips" style={s.leftPanel} aria-label="剪辑片段">
           <div style={s.panelHeader}>
             <strong>剪辑片段</strong>
             <span>{enabledClips.length}/{clips.length}</span>
@@ -1189,9 +1235,9 @@ export function VideoEditor({
               ))}
             </section>
           )}
-        </aside>
+        </aside> : null}
 
-        <main style={s.playerWrap}>
+        <main className="videoops-editor-viewer" style={s.playerWrap}>
           {generateError && (
             <div style={s.generateError}>{generateError}</div>
           )}
@@ -1248,17 +1294,31 @@ export function VideoEditor({
           </div>
         </main>
 
-        <aside style={s.rightPanel} aria-label="剪辑设置">
-          {isGenericAsset ? (
+        <aside className="videoops-editor-controls" style={s.rightPanel} aria-label="剪辑设置">
+          {isGenericAsset && showsStage("source") ? (
+            <section style={s.analysisPanel} aria-label="来源状态">
+              <div style={s.analysisPanelHeading}>
+                <div>
+                  <span style={s.analysisEyebrow}>来源建档</span>
+                  <strong>视频已进入当前任务</strong>
+                </div>
+              </div>
+              <p style={s.hintText}>先播放检查源视频；确认无误后开始字幕、音频和画面分析。</p>
+              <button type="button" style={s.secondaryBtn} disabled={generating} onClick={() => void handleGenerateHighlights()}>
+                {generating ? "分析中..." : "开始分析"}
+              </button>
+            </section>
+          ) : null}
+          {isGenericAsset && showsStage("analysis") ? (
             <section className="videoops-editor-analysis" style={s.analysisPanel} aria-label="内容理解进度">
               <div style={s.analysisPanelHeading}>
                 <div>
                   <span style={s.analysisEyebrow}>内容理解</span>
                   <strong>分析进度与日志</strong>
                 </div>
-                {activeAnalysisId && analysisState !== "running" ? (
-                  <button type="button" style={s.miniBtn} onClick={() => void handleGenerateHighlights({ force: true })} disabled={generating}>
-                    重新分析
+                {analysisState !== "running" ? (
+                  <button type="button" style={s.miniBtn} onClick={() => void handleGenerateHighlights(activeAnalysisId ? { force: true } : undefined)} disabled={generating}>
+                    {activeAnalysisId ? "重新分析" : "开始分析"}
                   </button>
                 ) : null}
               </div>
@@ -1271,7 +1331,7 @@ export function VideoEditor({
               />
             </section>
           ) : null}
-          {(!isGenericAsset || activeCampaign) ? <section style={s.tabSection}>
+          {(!isGenericAsset || (activeCampaign && showEditingTools)) ? <section style={s.tabSection}>
             <div style={s.panelHeader}>
               <strong>方案设置</strong>
               <span>{latestPlan?.id ? "已生成" : "未生成"}</span>
@@ -1361,7 +1421,7 @@ export function VideoEditor({
 
           {isGenericAsset ? (
             <>
-              {activeAnalysisId ? (
+              {activeAnalysisId && showsStage("confirmation") ? (
                 <>
                   <AnalysisConfirmationPanel
                     analysisId={activeAnalysisId}
@@ -1370,7 +1430,7 @@ export function VideoEditor({
                   <EvidencePanel jobId={activeJobId} assetId={videoId} analysisId={activeAnalysisId} />
                 </>
               ) : null}
-              {entityConfirmed ? (
+              {entityConfirmed && showsStage("portrait") ? (
                 <VideoPortraitPanel
                   jobId={activeJobId}
                   analysisId={activeAnalysisId}
@@ -1380,7 +1440,7 @@ export function VideoEditor({
                   }}
                 />
               ) : null}
-              {activePortrait?.status === "confirmed" ? (
+              {activePortrait?.status === "confirmed" && showsStage("brief") ? (
                 <BriefPanel
                   jobId={activeJobId}
                   portrait={activePortrait}
@@ -1389,7 +1449,7 @@ export function VideoEditor({
                   onStatusChange={handleBriefStatusChange}
                 />
               ) : null}
-              {outputCount ? (
+              {outputCount && showEditingTools ? (
                 <section style={s.tabSection} aria-label="运营输出">
                   <div style={s.inlineHeader}>
                     <label style={s.label}>运营输出</label>
@@ -1446,7 +1506,7 @@ export function VideoEditor({
             </>
           ) : null}
 
-          {activeOutputPlan ? (
+          {activeOutputPlan && showEditingTools ? (
             <section style={s.tabSection} aria-label="字幕编辑">
               <label style={s.label}>字幕</label>
               <input aria-label="字幕文本" style={s.input} value={subtitleText} onChange={(event) => setSubtitleText(event.target.value)} placeholder="输入字幕文本" />
@@ -1470,7 +1530,7 @@ export function VideoEditor({
             </section>
           ) : null}
 
-          <section style={s.tabSection}>
+          {showEditingTools ? <section style={s.tabSection}>
             <label style={s.label}>背景音乐 URL</label>
             <input
               style={s.input}
@@ -1504,9 +1564,9 @@ export function VideoEditor({
               </>
             ) : null}
             {bgmTrack ? <p style={s.hintText}>BGM 已添加，可在底部轨道拖动两端调整范围。</p> : null}
-          </section>
+          </section> : null}
 
-          <section style={s.tabSection}>
+          {showEditingTools ? <section style={s.tabSection}>
             <label style={s.label}>画幅比例</label>
             <div style={s.segControl}>
               {(["16:9", "9:16", "1:1"] as const).map((r) => (
@@ -1556,11 +1616,11 @@ export function VideoEditor({
               </div>
             ) : null}
             <p style={s.hintText}>本地可解析源可直接渲染 MP4；远程平台链接需要先上传源视频。</p>
-          </section>
+          </section> : null}
         </aside>
       </div>
 
-      <div style={{ height: timelineH, flexShrink: 0 }}>
+      {showEditingTools ? <div className="videoops-editor-timeline" style={{ height: timelineH, flexShrink: 0 }}>
         <EditorTimeline
           durationMs={durationMs}
           currentMs={currentMs}
@@ -1573,7 +1633,7 @@ export function VideoEditor({
           onUpdateClip={updateClipRange}
           onUpdateBgm={updateBgmRange}
         />
-      </div>
+      </div> : null}
     </div>
   );
 }
