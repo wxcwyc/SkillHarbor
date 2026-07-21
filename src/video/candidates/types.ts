@@ -5,6 +5,7 @@ export type CampaignCandidate = {
   videoPortraitVersion: number;
   creativeBriefId: string;
   creativeBriefVersion: number;
+  portraitSliceId: string;
   sourceAssetId: string;
   portraitTimelineUnitIds: string[];
   sourceOpportunityId?: string;

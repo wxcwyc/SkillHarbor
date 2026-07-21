@@ -32,6 +32,7 @@ function cloneJob(job: VideoOpsJob) {
     sourceAssetIds: [...job.sourceAssetIds],
     analysisBundleIds: [...job.analysisBundleIds],
     portraitIds: [...(job.portraitIds ?? [])],
+    sliceIds: [...(job.sliceIds ?? [])],
     clipAssetIds: [...job.clipAssetIds],
     planIds: [...job.planIds],
     renderResultIds: [...job.renderResultIds],
@@ -73,6 +74,7 @@ export function createVideoOpsJob(input: CreateVideoOpsJobInput) {
     status: input.status ?? "pending",
     analysisBundleIds: [],
     portraitIds: [],
+    sliceIds: [],
     clipAssetIds: [],
     planIds: [],
     renderResultIds: [],
@@ -122,6 +124,7 @@ export function updateVideoOpsJob(
     sourceAssetIds: unique(update.sourceAssetIds ?? existing.sourceAssetIds),
     analysisBundleIds: unique(update.analysisBundleIds ?? existing.analysisBundleIds),
     portraitIds: unique(update.portraitIds ?? existing.portraitIds ?? []),
+    sliceIds: unique(update.sliceIds ?? existing.sliceIds ?? []),
     clipAssetIds: unique(update.clipAssetIds ?? existing.clipAssetIds),
     planIds: unique(update.planIds ?? existing.planIds),
     renderResultIds: unique(update.renderResultIds ?? existing.renderResultIds),
@@ -133,7 +136,7 @@ export function updateVideoOpsJob(
 
 export function attachVideoOpsJobRecords(
   id: string,
-  patch: { analysisBundleIds?: string[]; portraitIds?: string[]; clipAssetIds?: string[]; planIds?: string[]; status?: VideoOpsJobStatus }
+  patch: { analysisBundleIds?: string[]; portraitIds?: string[]; sliceIds?: string[]; clipAssetIds?: string[]; planIds?: string[]; status?: VideoOpsJobStatus }
 ) {
   const job = getVideoOpsJob(id);
   if (!job) return null;
@@ -141,6 +144,7 @@ export function attachVideoOpsJobRecords(
     status: patch.status ?? job.status,
     analysisBundleIds: unique([...job.analysisBundleIds, ...(patch.analysisBundleIds ?? [])]),
     portraitIds: unique([...(job.portraitIds ?? []), ...(patch.portraitIds ?? [])]),
+    sliceIds: unique([...(job.sliceIds ?? []), ...(patch.sliceIds ?? [])]),
     clipAssetIds: unique([...job.clipAssetIds, ...(patch.clipAssetIds ?? [])]),
     planIds: unique([...job.planIds, ...(patch.planIds ?? [])]),
   });

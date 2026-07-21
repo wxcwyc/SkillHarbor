@@ -340,6 +340,7 @@ export type VideoOpsJob = {
   status: VideoOpsJobStatus;
   analysisBundleIds: string[];
   portraitIds?: string[];
+  sliceIds?: string[];
   clipAssetIds: string[];
   planIds: string[];
   renderResultIds: string[];

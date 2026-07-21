@@ -7,6 +7,8 @@ import { __resetCampaignCandidateStoreForTests, listCampaignCandidates } from ".
 import { __resetVideoOpsJobStoreForTests, createVideoOpsJob } from "../../src/video/job-store";
 import { __resetVideoPortraitStoreForTests, confirmVideoPortrait, createVideoPortrait, markVideoPortraitStale } from "../../src/video/portrait/store";
 import type { CreateVideoPortraitInput } from "../../src/video/portrait/types";
+import { generatePortraitSlices } from "../../src/video/slices/service";
+import { __resetPortraitSliceStoreForTests } from "../../src/video/slices/store";
 
 function portraitInput(jobId: string, sourceAssetId = "video_asset_1"): CreateVideoPortraitInput {
   return {
@@ -37,23 +39,25 @@ beforeEach(() => {
   __resetVideoPortraitStoreForTests();
   __resetCreativeBriefStoreForTests();
   __resetCampaignCandidateStoreForTests();
+  __resetPortraitSliceStoreForTests();
 });
 
 function arrange(sourceAssetId = "video_asset_1") {
   const job = createVideoOpsJob({ sourceAssetIds: [sourceAssetId] });
   const portrait = createVideoPortrait(portraitInput(job.id, sourceAssetId));
   confirmVideoPortrait(portrait.id);
+  const slices = generatePortraitSlices({ jobId: job.id, videoPortraitId: portrait.id });
   const brief = createCreativeBrief({
     jobId: job.id, videoPortraitId: portrait.id, objective: "growth", targetPlatforms: ["douyin"],
     focusPoints: ["skill", "emotion"], outputCount: 2,
   });
   confirmCreativeBrief(brief.id);
-  return { job, portrait, brief };
+  return { job, portrait, brief, slices };
 }
 
 describe("campaign candidate service", () => {
   test("persists evidence-bound candidates from portrait opportunities", () => {
-    const { job, portrait, brief } = arrange();
+    const { job, portrait, brief, slices } = arrange();
     const candidates = generateCampaignCandidates({ jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id });
 
     expect(candidates).toHaveLength(1);
@@ -66,6 +70,7 @@ describe("campaign candidate service", () => {
       sourceAssetId: "video_asset_1",
       portraitTimelineUnitIds: ["unit_1"],
       sourceOpportunityId: "opportunity_1",
+      portraitSliceId: slices[0]!.id,
       startMs: 10_000,
       endMs: 22_000,
       role: "hook",
