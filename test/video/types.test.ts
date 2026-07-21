@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { VIDEO_SOURCES } from "../../src/video/types";
+import type { VideoSemanticSegment } from "../../src/video/analysis-types";
 import type {
   VideoAnalysisBundle,
   VideoAsset,
@@ -108,5 +109,57 @@ describe("video domain types", () => {
     expect(job.objective).toBeUndefined();
     expect(job.targetPlatform).toBeUndefined();
     expect(job.contentType).toBeUndefined();
+  });
+
+  test("supports enriched and legacy semantic segment shapes", () => {
+    const legacySegment: VideoSemanticSegment = {
+      id: "semantic_legacy",
+      startMs: 0,
+      endMs: 4_000,
+      summary: "旧版摘要",
+      evidenceIds: ["transcript_1"],
+    };
+    const enrichedSegment: VideoSemanticSegment = {
+      id: "semantic_enriched",
+      startMs: 4_000,
+      endMs: 9_000,
+      summary: "强调结果与利益点",
+      evidenceIds: ["transcript_2", "signal_frameOcr_1"],
+      eventType: "payoff",
+      entities: ["主播", "产品"],
+      outcome: "演示完成并给出购买指令",
+      valueDimensions: ["clarity", "conversion"],
+      recommendedUses: ["hook", "cta"],
+      avoidReasons: ["缺少价格上下文"],
+      confidence: 0.88,
+      evidenceKinds: ["transcript", "frameOcr"],
+    };
+
+    const bundle: VideoAnalysisBundle = {
+      assetId: "video_asset_1",
+      metadata: { title: "demo", durationMs: 9_000 },
+      signals: [],
+      semanticSegments: [legacySegment, enrichedSegment],
+      classification: {
+        contentType: "seeding",
+        confidence: 0.82,
+        objective: "conversion",
+        reasons: ["transcript and OCR both describe a product outcome"],
+      },
+      riskSignals: [],
+      createdAt: "2026-07-21T00:00:00.000Z",
+    };
+
+    expect(bundle.semanticSegments?.[0]?.summary).toBe("旧版摘要");
+    expect(bundle.semanticSegments?.[1]).toMatchObject({
+      eventType: "payoff",
+      entities: ["主播", "产品"],
+      outcome: "演示完成并给出购买指令",
+      valueDimensions: ["clarity", "conversion"],
+      recommendedUses: ["hook", "cta"],
+      avoidReasons: ["缺少价格上下文"],
+      confidence: 0.88,
+      evidenceKinds: ["transcript", "frameOcr"],
+    });
   });
 });

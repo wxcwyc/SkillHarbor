@@ -39,6 +39,12 @@ function overlaps(startMs: number, endMs: number, evidenceStartMs: number, evide
   return evidenceStartMs < endMs && evidenceEndMs > startMs;
 }
 
+function asSemanticSignalText(signal: HighlightSignal) {
+  if (signal.kind !== "frameOcr") return undefined;
+  const text = signal.text?.trim();
+  return text ? text : undefined;
+}
+
 export function buildVideoSemanticSegments(input: {
   durationMs: number;
   contentType: VideoContentType;
@@ -54,19 +60,37 @@ export function buildVideoSemanticSegments(input: {
     const transcripts = input.transcriptSegments.filter((segment) =>
       overlaps(startMs, endMs, segment.startMs, segment.endMs)
     );
-    const signals = input.signals
+    const contentSignals = input.signals
       .map((signal, signalIndex) => ({ signal, signalIndex }))
-      .filter(({ signal }) => overlaps(startMs, endMs, signal.startMs, signal.endMs));
+      .filter(
+        ({ signal }) =>
+          overlaps(startMs, endMs, signal.startMs, signal.endMs) &&
+          asSemanticSignalText(signal) !== undefined
+      );
     const evidenceIds = [
       ...transcripts.map((segment) => segment.id),
-      ...signals.map(({ signal, signalIndex }) => `signal_${signal.kind}_${signalIndex + 1}`),
+      ...contentSignals.map(({ signal, signalIndex }) => `signal_${signal.kind}_${signalIndex + 1}`),
     ];
     if (evidenceIds.length === 0) continue;
-    const texts = [...new Set([
-      ...transcripts.map((segment) => segment.text.trim()),
-      ...signals.map(({ signal }) => signal.text?.trim() || signal.labels?.join(" ") || signal.kind),
-    ].filter(Boolean))];
-    const dominantSignal = [...signals].sort((a, b) => b.signal.score - a.signal.score)[0]?.signal;
+    const texts = [
+      ...new Set(
+        [
+          ...transcripts.map((segment) => segment.text.trim()),
+          ...contentSignals.map(({ signal }) => asSemanticSignalText(signal)),
+        ].filter((value): value is string => Boolean(value))
+      ),
+    ];
+    const dominantSignal = [...contentSignals].sort((a, b) => b.signal.score - a.signal.score)[0]?.signal;
+    const confidenceCandidates = [
+      ...transcripts.map((segment) => segment.confidence).filter((value): value is number => typeof value === "number"),
+      ...contentSignals.map(({ signal }) => signal.score),
+    ];
+    const evidenceKinds = [
+      ...new Set([
+        ...transcripts.map(() => "transcript"),
+        ...contentSignals.map(({ signal }) => signal.kind),
+      ]),
+    ];
     segments.push({
       id: `semantic_${segments.length + 1}`,
       startMs,
@@ -74,6 +98,16 @@ export function buildVideoSemanticSegments(input: {
       summary: texts.join(" / ").slice(0, 500),
       evidenceIds: [...new Set(evidenceIds)],
       label: dominantSignal?.kind ?? (transcripts.length > 0 ? "transcript" : undefined),
+      confidence:
+        confidenceCandidates.length > 0
+          ? Number(
+              (
+                confidenceCandidates.reduce((total, value) => total + value, 0) /
+                confidenceCandidates.length
+              ).toFixed(3)
+            )
+          : undefined,
+      evidenceKinds,
     });
   }
   return segments;

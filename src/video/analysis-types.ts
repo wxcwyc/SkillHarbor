@@ -52,6 +52,14 @@ export type VideoSemanticSegment = {
   summary: string;
   evidenceIds: string[];
   label?: string;
+  eventType?: string;
+  entities?: string[];
+  outcome?: string;
+  valueDimensions?: string[];
+  recommendedUses?: string[];
+  avoidReasons?: string[];
+  confidence?: number;
+  evidenceKinds?: string[];
 };
 
 export type VideoAnalysisClassificationCandidate<TContentType = string, TObjective = string> = {
