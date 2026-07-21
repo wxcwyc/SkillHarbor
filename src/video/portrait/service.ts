@@ -79,6 +79,39 @@ function evidenceForUnit(evidence: EvidenceRecord[], bundle: StoredVideoAnalysis
   );
 }
 
+function videoEvidenceIds(bundle: StoredVideoAnalysisBundle) {
+  const ids = new Set(bundle.transcriptSegments.map((segment) => segment.id));
+  bundle.signals.forEach((signal, index) => {
+    const hasFrameText = signal.kind === "frameOcr" && Boolean(signal.text?.trim());
+    const hasVisualObservation = signal.kind === "metadata" && signal.evidence?.source === "visual_model" && Boolean(signal.text?.trim());
+    if (hasFrameText || hasVisualObservation) ids.add(`signal_${signal.kind}_${index + 1}`);
+  });
+  return ids;
+}
+
+function semanticCoverage(units: VideoPortraitTimelineUnit[], bundles: StoredVideoAnalysisBundle[]) {
+  const coveredMs = bundles.reduce((total, bundle) => {
+    const ranges = units
+      .filter((unit) => unit.sourceAssetId === bundle.assetId)
+      .map((unit) => ({ startMs: unit.startMs, endMs: unit.endMs }))
+      .sort((left, right) => left.startMs - right.startMs);
+    let covered = 0;
+    let current: { startMs: number; endMs: number } | null = null;
+    for (const range of ranges) {
+      if (!current || range.startMs > current.endMs) {
+        if (current) covered += current.endMs - current.startMs;
+        current = { ...range };
+      } else {
+        current.endMs = Math.max(current.endMs, range.endMs);
+      }
+    }
+    if (current) covered += current.endMs - current.startMs;
+    return total + covered;
+  }, 0);
+  const totalMs = bundles.reduce((total, bundle) => total + Math.max(0, bundle.metadata.durationMs ?? 0), 0);
+  return totalMs > 0 ? Math.min(1, coveredMs / totalMs) : 0;
+}
+
 export async function generateVideoPortrait(
   input: { jobId: string; analysisBundleIds?: string[] },
   dependencies: PortraitServiceDependencies = {},
@@ -117,32 +150,39 @@ export async function generateVideoPortrait(
   }
 
   updateVideoOpsJob(job.id, { status: "portraiting" });
-  const timelineUnits: VideoPortraitTimelineUnit[] = storedBundles.flatMap((bundle) =>
-    bundle.semanticSegments.map((segment, index) => {
+  const timelineUnits: VideoPortraitTimelineUnit[] = storedBundles.flatMap((bundle) => {
+    const allowedVideoEvidence = videoEvidenceIds(bundle);
+    return bundle.semanticSegments.flatMap((segment, index) => {
+      const segmentEvidenceIds = segment.evidenceIds.filter((id) => allowedVideoEvidence.has(id));
+      if (segmentEvidenceIds.length === 0) return [];
       const unitEvidence = evidenceForUnit(evidence, bundle, segment.startMs, segment.endMs);
-      return {
+      return [{
         id: `portrait_unit_${bundle.id}_${index + 1}`,
         sourceAssetId: bundle.assetId,
         analysisBundleId: bundle.id,
         semanticSegmentIds: [segment.id],
         startMs: segment.startMs,
         endMs: segment.endMs,
-        role: segment.label || contentProfile.portrait.timelineUnitRoles[index % contentProfile.portrait.timelineUnitRoles.length]!,
+        role: segment.recommendedUses?.[0] || segment.label || segment.eventType || "content",
         summary: segment.summary,
-        evidenceIds: unitEvidence.map((record) => record.id),
-        valueDimensions: contentProfile.portrait.valueDimensions,
+        evidenceIds: [...new Set([...segmentEvidenceIds, ...unitEvidence.map((record) => record.id)])],
+        eventType: segment.eventType,
+        entities: segment.entities,
+        outcome: segment.outcome,
+        valueDimensions: segment.valueDimensions ?? [],
+        recommendedUses: segment.recommendedUses,
+        avoidReasons: segment.avoidReasons,
+        confidence: segment.confidence,
         riskFlags: bundle.riskSignals,
-      };
-    })
-  );
-  const signalScores = storedBundles.flatMap((bundle) => bundle.signals.map((signal) => signal.score));
-  const baseScore = signalScores.length > 0 ? Math.max(...signalScores) : 0.5;
+      }];
+    });
+  });
   const summaryParts = timelineUnits.map((unit) => unit.summary).filter(Boolean);
   const deterministicSummary = summaryParts.join("；").slice(0, 1_500) ||
     storedBundles.map((bundle) => bundle.visualSummary || bundle.transcriptText || bundle.metadata.title).filter(Boolean).join("；").slice(0, 1_500) ||
     "当前分析没有足够内容摘要。";
   const risks = [...new Set(storedBundles.flatMap((bundle) => bundle.riskSignals))];
-  const aggregate = dependencies.aggregate ?? configuredAggregator();
+  const aggregate = timelineUnits.length > 0 ? dependencies.aggregate ?? configuredAggregator() : undefined;
   const aggregationResult = aggregate ? await aggregate({
     contentIdentity: {
       contentType: primaryClassification.contentType,
@@ -165,10 +205,11 @@ export async function generateVideoPortrait(
     .map((item) => [item.unitId, item]));
   const enrichedUnits = timelineUnits.map((unit) => {
     const item = unitAggregation.get(unit.id);
+    const suggestedDimensions = cleanStrings(item?.valueDimensions).filter((dimension) => unit.valueDimensions.includes(dimension));
     return {
       ...unit,
       role: typeof item?.role === "string" && item.role.trim() ? item.role.trim().slice(0, 80) : unit.role,
-      valueDimensions: cleanStrings(item?.valueDimensions).length > 0 ? cleanStrings(item?.valueDimensions) : unit.valueDimensions,
+      valueDimensions: suggestedDimensions.length > 0 ? suggestedDimensions : unit.valueDimensions,
     };
   });
   const degradedReasons = [...new Set([
@@ -177,14 +218,28 @@ export async function generateVideoPortrait(
     ...(timelineUnits.length === 0 ? ["no_timed_semantic_units"] : []),
   ])];
   const qualityScores = storedBundles.map((bundle) => bundle.quality.score);
-  const timedEvidenceCoverage = timelineUnits.length === 0 ? 0 : timelineUnits.filter((unit) => unit.semanticSegmentIds.length > 0).length / timelineUnits.length;
+  const timedEvidenceCoverage = timelineUnits.length === 0 ? 0 : timelineUnits.filter((unit) => unit.evidenceIds.length > 0).length / timelineUnits.length;
+  const completeness = semanticCoverage(enrichedUnits, storedBundles);
+  const portraitEvidenceIds = [...new Set([
+    ...evidence.map((record) => record.id),
+    ...enrichedUnits.flatMap((unit) => unit.evidenceIds),
+  ])];
+  const valueMap = [...new Set(enrichedUnits.flatMap((unit) => unit.valueDimensions))].map((dimension) => {
+    const matching = enrichedUnits.filter((unit) => unit.valueDimensions.includes(dimension));
+    const scores = matching.map((unit) => unit.confidence ?? 0.5);
+    return {
+      dimension,
+      score: scores.reduce((total, score) => total + score, 0) / scores.length,
+      evidenceIds: [...new Set(matching.flatMap((unit) => unit.evidenceIds))],
+    };
+  });
   const portraitInput: CreateVideoPortraitInput = {
     jobId: job.id,
     sourceAssetIds,
     analysisBundleIds: analysisIds,
-    evidenceIds: evidence.map((record) => record.id),
+    evidenceIds: portraitEvidenceIds,
     entityProfileIds: entityProfiles.map((profile) => profile.id),
-    status: "needs_confirmation",
+    status: enrichedUnits.length > 0 ? "needs_confirmation" : "needs_review",
     contentIdentity: {
       contentType: primaryClassification.contentType,
       entityName: entityProfiles.map((profile) => profile.canonicalName).join(" + "),
@@ -193,8 +248,14 @@ export async function generateVideoPortrait(
     },
     summary: typeof aggregation?.summary === "string" && aggregation.summary.trim() ? aggregation.summary.trim().slice(0, 1_500) : deterministicSummary,
     structure: cleanStrings(aggregation?.structure).length > 0 ? cleanStrings(aggregation?.structure) : contentProfile.portrait.structureHints,
+    guidance: {
+      recommendedRecognition: contentProfile.portrait.recommendedRecognition,
+      disabledRecognition: contentProfile.portrait.disabledRecognition,
+      uiSignals: contentProfile.portrait.uiSignals,
+      misclassificationBoundaries: contentProfile.portrait.misclassificationBoundaries,
+    },
     timelineUnits: enrichedUnits,
-    valueMap: contentProfile.portrait.valueDimensions.map((dimension) => ({ dimension, score: baseScore, evidenceIds: evidence.map((record) => record.id) })),
+    valueMap,
     clipOpportunities: enrichedUnits.map((unit, index) => ({
       id: `portrait_opportunity_${index + 1}`,
       timelineUnitIds: [unit.id],
@@ -203,18 +264,18 @@ export async function generateVideoPortrait(
         ? unitAggregation.get(unit.id)!.opportunityReason!.trim().slice(0, 240)
         : unit.summary,
       evidenceIds: unit.evidenceIds,
-      score: baseScore,
+      score: unit.confidence ?? 0.5,
     })),
     integrityConstraints: contentProfile.portrait.integrityConstraints,
     risks,
     riskBoundaries: risks.map((risk, index) => ({ code: `analysis_risk_${index + 1}`, summary: risk, evidenceIds: evidence.map((record) => record.id) })),
     quality: {
-      score: qualityScores.reduce((sum, score) => sum + score, 0) / qualityScores.length,
-      completeness: timelineUnits.length > 0 ? 1 : 0.35,
+      score: qualityScores.length > 0 ? qualityScores.reduce((sum, score) => sum + score, 0) / qualityScores.length : 0,
+      completeness,
       timedEvidenceCoverage,
     },
     degradedReasons,
-    missingContext: timelineUnits.length > 0 ? [] : ["缺少可定位的字幕、音频或画面语义段"],
+    missingContext: timelineUnits.length > 0 ? [] : ["缺少有字幕、OCR 或视觉证据支撑的内容事件"],
     generation: aggregationResult
       ? { mode: "llm", provider: aggregationResult.provider, model: aggregationResult.model }
       : { mode: "deterministic" },

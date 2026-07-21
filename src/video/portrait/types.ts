@@ -1,7 +1,7 @@
 import type { VideoContentType } from "../types";
 import type { EntityProfileType } from "../entities/types";
 
-export type VideoPortraitStatus = "draft" | "needs_confirmation" | "confirmed" | "stale";
+export type VideoPortraitStatus = "draft" | "needs_review" | "needs_confirmation" | "confirmed" | "stale";
 
 export type VideoPortraitTimelineUnit = {
   id: string;
@@ -13,8 +13,21 @@ export type VideoPortraitTimelineUnit = {
   role: string;
   summary: string;
   evidenceIds: string[];
+  eventType?: string;
+  entities?: string[];
+  outcome?: string;
   valueDimensions: string[];
+  recommendedUses?: Array<"hook" | "context" | "proof" | "payoff" | "transition">;
+  avoidReasons?: string[];
+  confidence?: number;
   riskFlags: string[];
+};
+
+export type VideoPortraitGuidance = {
+  recommendedRecognition: string[];
+  disabledRecognition: string[];
+  uiSignals: string[];
+  misclassificationBoundaries: string[];
 };
 
 export type VideoPortraitValue = {
@@ -55,6 +68,7 @@ export type VideoPortrait = {
   };
   summary: string;
   structure: string[];
+  guidance: VideoPortraitGuidance;
   timelineUnits: VideoPortraitTimelineUnit[];
   valueMap: VideoPortraitValue[];
   clipOpportunities: VideoPortraitClipOpportunity[];
@@ -80,8 +94,8 @@ export type VideoPortrait = {
 
 export type CreateVideoPortraitInput = Omit<
   VideoPortrait,
-  "id" | "version" | "createdAt" | "updatedAt" | "confirmedBy" | "confirmedAt" | "staleReason"
->;
+  "id" | "version" | "createdAt" | "updatedAt" | "confirmedBy" | "confirmedAt" | "staleReason" | "guidance"
+> & { guidance?: VideoPortraitGuidance };
 
 export type UpdateVideoPortraitInput = Partial<Pick<
   VideoPortrait,

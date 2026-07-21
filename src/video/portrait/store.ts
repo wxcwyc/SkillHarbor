@@ -33,11 +33,20 @@ function unique(values: string[]) {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
+function emptyGuidance() {
+  return {
+    recommendedRecognition: [],
+    disabledRecognition: [],
+    uiSignals: [],
+    misclassificationBoundaries: [],
+  };
+}
+
 function ensureLoaded() {
   if (loaded) return;
   loaded = true;
   for (const portrait of Object.values(readJsonRecordFile<VideoPortrait>(STORE_PATH))) {
-    portraits.set(portrait.id, clone(portrait));
+    portraits.set(portrait.id, clone({ ...portrait, guidance: portrait.guidance ?? emptyGuidance() }));
   }
 }
 
@@ -52,6 +61,7 @@ function normalize(input: CreateVideoPortraitInput, version: number): VideoPortr
   const timestamp = nowIso();
   const portrait: VideoPortrait = {
     ...structuredClone(input),
+    guidance: structuredClone(input.guidance ?? emptyGuidance()),
     id: makeId(),
     version,
     sourceAssetIds: unique(input.sourceAssetIds),
@@ -66,7 +76,7 @@ function normalize(input: CreateVideoPortraitInput, version: number): VideoPortr
 
 export function createVideoPortrait(input: CreateVideoPortraitInput) {
   ensureLoaded();
-  if (input.status !== "draft" && input.status !== "needs_confirmation") {
+  if (input.status !== "draft" && input.status !== "needs_review" && input.status !== "needs_confirmation") {
     throw new Error("Video portrait initial status must require confirmation");
   }
   const currentVersion = Math.max(
@@ -135,6 +145,7 @@ export function confirmVideoPortrait(id: string, confirmedBy?: string) {
   ensureLoaded();
   const existing = portraits.get(id);
   if (!existing) return null;
+  if (existing.status === "needs_review") throw new Error("Portrait requires semantic evidence before confirmation");
   if (existing.status === "stale") throw new Error("Stale portrait cannot be confirmed");
   const timestamp = nowIso();
   const confirmed: VideoPortrait = {

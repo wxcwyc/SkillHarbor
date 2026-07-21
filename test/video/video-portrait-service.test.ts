@@ -41,7 +41,21 @@ function arrangeConfirmedAnalysis() {
     metadata: { title: asset.title, durationMs: asset.durationMs, source: "local" },
     transcriptText: "残局一打三，最后完成反杀",
     transcriptSegments: [{ id: "transcript_1", startMs: 10_000, endMs: 20_000, text: "最后一个，反杀", source: "transcript" }],
-    semanticSegments: [{ id: "semantic_1", startMs: 10_000, endMs: 20_000, summary: "残局反杀", evidenceIds: ["transcript_1"], label: "payoff" }],
+    semanticSegments: [{
+      id: "semantic_1",
+      startMs: 10_000,
+      endMs: 20_000,
+      summary: "残局反杀",
+      evidenceIds: ["transcript_1"],
+      label: "payoff",
+      eventType: "combat_clutch",
+      outcome: "一打三反杀成功",
+      valueDimensions: ["skill", "emotion"],
+      recommendedUses: ["hook", "payoff"],
+      avoidReasons: ["不能剪掉交战起因"],
+      confidence: 0.91,
+      evidenceKinds: ["transcript"],
+    }],
     signals: [{ kind: "transcript", startMs: 10_000, endMs: 20_000, score: 0.9, text: "反杀", labels: ["payoff"] }],
     classification,
     riskSignals: ["toxic language at 00:18"],
@@ -89,7 +103,7 @@ describe("video portrait service", () => {
       sourceAssetIds: [arranged.asset.id],
       analysisBundleIds: [arranged.bundle.id],
       entityProfileIds: [arranged.entityProfile.id],
-      evidenceIds: [arranged.evidence.id],
+      evidenceIds: [arranged.evidence.id, "transcript_1"],
       contentIdentity: { contentType: "game", entityName: "Valorant" },
       risks: ["toxic language at 00:18"],
     });
@@ -97,9 +111,19 @@ describe("video portrait service", () => {
       sourceAssetId: arranged.asset.id,
       analysisBundleId: arranged.bundle.id,
       semanticSegmentIds: ["semantic_1"],
-      evidenceIds: [arranged.evidence.id],
+      eventType: "combat_clutch",
+      outcome: "一打三反杀成功",
+      valueDimensions: ["skill", "emotion"],
+      recommendedUses: ["hook", "payoff"],
+      avoidReasons: ["不能剪掉交战起因"],
+      evidenceIds: ["transcript_1", arranged.evidence.id],
     });
-    expect(portrait.timelineUnits[0]?.evidenceIds).not.toContain("transcript_1");
+    expect(portrait.guidance).toMatchObject({
+      recommendedRecognition: expect.arrayContaining(["战斗冲突", "反杀"]),
+      disabledRecognition: expect.arrayContaining(["纯风景空镜", "长时间菜单"]),
+      uiSignals: expect.arrayContaining(["damage_numbers", "boss_health_bar"]),
+    });
+    expect(portrait.valueMap.map((value) => value.dimension)).toEqual(["skill", "emotion"]);
     expect(portrait.summary).toContain("残局反杀");
     expect(portrait.integrityConstraints.length).toBeGreaterThan(0);
     expect(portrait.degradedReasons).toContain("llm_unavailable_deterministic_portrait");
@@ -107,6 +131,40 @@ describe("video portrait service", () => {
       status: "portrait_ready",
       portraitIds: [portrait.id],
     });
+  });
+
+  test("does not turn technical-only signals or profile suggestions into portrait facts", async () => {
+    const asset = createVideoAsset({
+      source: "local", inputType: "upload", ingestStatus: "ready", needsUpload: false,
+      title: "Technical only", durationMs: 30_000,
+    });
+    const job = createVideoOpsJob({ sourceAssetIds: [asset.id] });
+    const classification = { contentType: "game" as const, confidence: 0.8, reasons: ["user confirmed"] };
+    const bundle = saveVideoAnalysisBundle({
+      assetId: asset.id,
+      metadata: { title: asset.title, durationMs: asset.durationMs, source: "local" },
+      signals: [{ kind: "sceneChange", startMs: 2_000, endMs: 4_000, score: 0.9, labels: ["sceneChange"] }],
+      semanticSegments: [{ id: "technical_1", startMs: 2_000, endMs: 4_000, summary: "sceneChange", evidenceIds: ["signal_sceneChange_1"] }],
+      classification,
+      riskSignals: [],
+      createdAt: "2026-07-21T00:00:00.000Z",
+    }, { jobId: job.id });
+    confirmAnalysisEntity({
+      analysisId: bundle.id,
+      assetId: asset.id,
+      classification,
+      entity: { label: "Unknown Game", entityType: "game", confidence: 0.8 },
+    });
+
+    const portrait = await generateVideoPortrait({ jobId: job.id }, { aggregate: async () => null });
+
+    expect(portrait.status).toBe("needs_review");
+    expect(portrait.timelineUnits).toEqual([]);
+    expect(portrait.valueMap).toEqual([]);
+    expect(portrait.clipOpportunities).toEqual([]);
+    expect(portrait.guidance.recommendedRecognition).toContain("战斗冲突");
+    expect(portrait.summary).not.toContain("sceneChange");
+    expect(portrait.missingContext).toContain("缺少有字幕、OCR 或视觉证据支撑的内容事件");
   });
 
   test("requires a confirmation for every stored analysis", async () => {

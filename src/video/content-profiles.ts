@@ -10,6 +10,10 @@ export type ContentPortraitProfile = {
   valueDimensions: string[];
   integrityConstraints: string[];
   riskRules: string[];
+  recommendedRecognition: string[];
+  disabledRecognition: string[];
+  uiSignals: string[];
+  misclassificationBoundaries: string[];
 };
 
 export type ContentProfile = {
@@ -42,8 +46,21 @@ function portrait(
   integrityConstraints: string[],
   riskRules: string[],
   terminologyHints: ContentPortraitProfile["terminologyHints"] = [],
+  recognition: Partial<Pick<ContentPortraitProfile, "recommendedRecognition" | "disabledRecognition" | "uiSignals" | "misclassificationBoundaries">> = {},
 ): ContentPortraitProfile {
-  return { entityTypes, structureHints, terminologyHints, timelineUnitRoles, valueDimensions, integrityConstraints, riskRules };
+  return {
+    entityTypes,
+    structureHints,
+    terminologyHints,
+    timelineUnitRoles,
+    valueDimensions,
+    integrityConstraints,
+    riskRules,
+    recommendedRecognition: recognition.recommendedRecognition ?? terminologyHints.map((term) => term.canonical),
+    disabledRecognition: recognition.disabledRecognition ?? [],
+    uiSignals: recognition.uiSignals ?? [],
+    misclassificationBoundaries: recognition.misclassificationBoundaries ?? riskRules,
+  };
 }
 
 export const DEFAULT_SLICING_SIGNAL_WEIGHTS: HighlightProfile["signals"] = {
@@ -112,7 +129,12 @@ export const DEFAULT_CONTENT_PROFILES: ContentProfile[] = [
     clipRoles: ["hook", "skill", "turning_point", "payoff"],
     operatingStructure: ["peak action first", "context", "payoff", "follow for more"],
     riskChecks: ["copyrighted music", "toxic language"],
-    portrait: portrait(["game"], ["setup", "conflict", "turning_point", "payoff"], ["setup", "action", "turning_point", "payoff"], ["skill", "emotion", "novelty"], ["保留关键操作发生前的必要上下文"], ["辱骂、版权音乐和误导性战绩"], [{ canonical: "反杀", aliases: ["clutch"], category: "event" }]),
+    portrait: portrait(["game"], ["setup", "conflict", "turning_point", "payoff"], ["setup", "action", "turning_point", "payoff"], ["skill", "emotion", "novelty"], ["保留关键操作发生前的必要上下文"], ["辱骂、版权音乐和误导性战绩"], [{ canonical: "反杀", aliases: ["clutch"], category: "event" }], {
+      recommendedRecognition: ["战斗冲突", "受击危机", "反杀", "多人混战", "据点攻防", "带兵推进", "敌人倒地", "胜负结果"],
+      disabledRecognition: ["纯风景空镜", "长时间菜单", "无结果操作", "加载页", "低变化采集", "普通建造"],
+      uiSignals: ["damage_numbers", "boss_health_bar", "quest_text", "loot_popup", "scan_progress", "research_progress"],
+      misclassificationBoundaries: ["不适合用作开头", "不适合紧张战斗场景", "无结果反馈不能作为高潮"],
+    }),
     slicing: slicing("game", ["hook", "skill", "turning_point", "payoff"], ["辱骂、版权音乐和误导性战绩"], { audioPeak: 0.32, sceneChange: 0.26, hud: 0.3 }, { minClipMs: 6_000, maxClipMs: 35_000 }),
   },
   {

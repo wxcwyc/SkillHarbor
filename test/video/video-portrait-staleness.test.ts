@@ -28,6 +28,7 @@ describe("video portrait staleness", () => {
       assetId: asset.id,
       metadata: { durationMs: 20_000, source: "local" },
       transcriptText: "第一步设置，第二步验证",
+      transcriptSegments: [{ id: "transcript_1", startMs: 0, endMs: 10_000, text: "第一步设置", source: "transcript" }],
       semanticSegments: [{ id: "semantic_1", startMs: 0, endMs: 10_000, summary: "第一步设置", evidenceIds: ["transcript_1"], label: "step" }],
       signals: [],
       classification,
@@ -67,6 +68,7 @@ describe("video portrait staleness", () => {
     const first = saveVideoAnalysisBundle({
       assetId: asset.id,
       metadata: { durationMs: 20_000, source: "local" },
+      transcriptSegments: [{ id: "transcript_1", startMs: 0, endMs: 5_000, text: "步骤", source: "transcript" }],
       semanticSegments: [{ id: "semantic_1", startMs: 0, endMs: 5_000, summary: "步骤", evidenceIds: ["transcript_1"] }],
       signals: [], classification, riskSignals: [], createdAt: "2026-07-16T00:00:00.000Z",
     }, { jobId: job.id });
@@ -77,6 +79,7 @@ describe("video portrait staleness", () => {
     saveVideoAnalysisBundle({
       assetId: asset.id,
       metadata: { durationMs: 20_000, source: "local" },
+      transcriptSegments: [{ id: "transcript_2", startMs: 0, endMs: 6_000, text: "更新步骤", source: "transcript" }],
       semanticSegments: [{ id: "semantic_2", startMs: 0, endMs: 6_000, summary: "更新步骤", evidenceIds: ["transcript_2"] }],
       signals: [], classification, riskSignals: [], createdAt: "2026-07-16T01:00:00.000Z",
     }, { jobId: job.id });

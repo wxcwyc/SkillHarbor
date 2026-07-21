@@ -25,6 +25,7 @@ function arrange() {
     assetId: asset.id,
     metadata: { title: "知识解释", durationMs: 30_000, source: "local" },
     transcriptText: "问题、解释和结论",
+    transcriptSegments: [{ id: "transcript_1", startMs: 1_000, endMs: 12_000, text: "解释核心问题", source: "transcript" }],
     semanticSegments: [{ id: "semantic_1", startMs: 1_000, endMs: 12_000, summary: "解释核心问题", evidenceIds: ["transcript_1"], label: "insight" }],
     signals: [],
     classification,
@@ -87,5 +88,74 @@ describe("video portraits API", () => {
     }));
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ error: "analysis_confirmation_required" });
+  });
+
+  test("updates a known timeline unit without allowing provenance or invalid boundaries to change", async () => {
+    const { job, asset } = arrange();
+    const { POST } = await import("../../app/api/video/portraits/route");
+    const createdResponse = await POST(new Request("http://localhost/api/video/portraits", {
+      method: "POST",
+      body: JSON.stringify({ jobId: job.id }),
+    }));
+    const created = await createdResponse.json();
+    const detail = await import("../../app/api/video/portraits/[portraitId]/route");
+    const unit = created.portrait.timelineUnits[0];
+
+    const updatedResponse = await detail.PATCH(new Request("http://localhost/api/video/portraits/id", {
+      method: "PATCH",
+      body: JSON.stringify({ timelineUnit: { id: unit.id, startMs: 2_000, endMs: 11_000, role: "answer", summary: "核心答案" } }),
+    }), { params: Promise.resolve({ portraitId: created.portrait.id }) });
+    const updated = await updatedResponse.json();
+    expect(updatedResponse.status).toBe(200);
+    expect(updated.portrait.timelineUnits[0]).toMatchObject({
+      sourceAssetId: asset.id,
+      analysisBundleId: created.portrait.timelineUnits[0].analysisBundleId,
+      semanticSegmentIds: ["semantic_1"],
+      evidenceIds: ["transcript_1"],
+      startMs: 2_000,
+      endMs: 11_000,
+      role: "answer",
+      summary: "核心答案",
+    });
+
+    const forgedEvidence = await detail.PATCH(new Request("http://localhost/api/video/portraits/id", {
+      method: "PATCH",
+      body: JSON.stringify({ timelineUnit: { id: unit.id, evidenceIds: ["forged"] } }),
+    }), { params: Promise.resolve({ portraitId: created.portrait.id }) });
+    expect(forgedEvidence.status).toBe(400);
+
+    const forgedSource = await detail.PATCH(new Request("http://localhost/api/video/portraits/id", {
+      method: "PATCH",
+      body: JSON.stringify({ summary: "attempt", sourceAssetIds: ["forged_asset"] }),
+    }), { params: Promise.resolve({ portraitId: created.portrait.id }) });
+    expect(forgedSource.status).toBe(400);
+
+    const invalidBoundary = await detail.PATCH(new Request("http://localhost/api/video/portraits/id", {
+      method: "PATCH",
+      body: JSON.stringify({ timelineUnit: { id: unit.id, startMs: 0, endMs: 31_000 } }),
+    }), { params: Promise.resolve({ portraitId: created.portrait.id }) });
+    expect(invalidBoundary.status).toBe(400);
+  });
+
+  test("updates a clip opportunity only with known timeline units", async () => {
+    const { job } = arrange();
+    const { POST } = await import("../../app/api/video/portraits/route");
+    const created = await (await POST(new Request("http://localhost/api/video/portraits", {
+      method: "POST",
+      body: JSON.stringify({ jobId: job.id }),
+    }))).json();
+    const detail = await import("../../app/api/video/portraits/[portraitId]/route");
+    const opportunity = created.portrait.clipOpportunities[0];
+    const response = await detail.PATCH(new Request("http://localhost/api/video/portraits/id", {
+      method: "PATCH",
+      body: JSON.stringify({ clipOpportunity: { id: opportunity.id, role: "hook", reason: "首屏结论明确", score: 0.95 } }),
+    }), { params: Promise.resolve({ portraitId: created.portrait.id }) });
+    expect(await response.json()).toMatchObject({ portrait: { clipOpportunities: [{ id: opportunity.id, role: "hook", reason: "首屏结论明确", score: 0.95 }] } });
+
+    const unknownUnit = await detail.PATCH(new Request("http://localhost/api/video/portraits/id", {
+      method: "PATCH",
+      body: JSON.stringify({ clipOpportunity: { id: opportunity.id, timelineUnitIds: ["unknown_unit"] } }),
+    }), { params: Promise.resolve({ portraitId: created.portrait.id }) });
+    expect(unknownUnit.status).toBe(400);
   });
 });

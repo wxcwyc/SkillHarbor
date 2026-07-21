@@ -7,8 +7,12 @@ export function assertValidVideoPortrait(input: CreateVideoPortraitInput | Video
   if (input.entityProfileIds.length === 0) {
     throw new Error("Video portrait requires confirmed entity profiles");
   }
+  if (input.guidance && Object.values(input.guidance).some((items) => !Array.isArray(items) || items.some((item) => typeof item !== "string"))) {
+    throw new Error("Video portrait guidance must contain string lists");
+  }
   const sourceAssets = new Set(input.sourceAssetIds);
   const analysisBundles = new Set(input.analysisBundleIds);
+  const evidenceIds = new Set(input.evidenceIds);
   const unitIds = new Set<string>();
   for (const unit of input.timelineUnits) {
     if (!sourceAssets.has(unit.sourceAssetId)) {
@@ -26,11 +30,27 @@ export function assertValidVideoPortrait(input: CreateVideoPortraitInput | Video
     if (unitIds.has(unit.id)) {
       throw new Error("Timeline unit IDs must be unique");
     }
+    if (unit.evidenceIds.some((id) => !evidenceIds.has(id))) {
+      throw new Error("Timeline unit references evidence outside the portrait");
+    }
     unitIds.add(unit.id);
   }
   for (const opportunity of input.clipOpportunities) {
     if (opportunity.timelineUnitIds.some((id) => !unitIds.has(id))) {
       throw new Error("Clip opportunity references an unknown timeline unit");
+    }
+    if (opportunity.evidenceIds.some((id) => !evidenceIds.has(id))) {
+      throw new Error("Clip opportunity references evidence outside the portrait");
+    }
+  }
+  for (const value of input.valueMap) {
+    if (value.evidenceIds.some((id) => !evidenceIds.has(id))) {
+      throw new Error("Portrait value references evidence outside the portrait");
+    }
+  }
+  for (const boundary of input.riskBoundaries) {
+    if (boundary.evidenceIds.some((id) => !evidenceIds.has(id))) {
+      throw new Error("Risk boundary references evidence outside the portrait");
     }
   }
   for (const score of [

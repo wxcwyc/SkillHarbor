@@ -6,6 +6,17 @@ import {
 } from "../../src/video/content-profiles";
 
 describe("content profiles", () => {
+  test("keeps gameplay recognition guidance separate from observed video facts", () => {
+    const profile = resolveContentProfile("game");
+
+    expect(profile?.portrait).toMatchObject({
+      recommendedRecognition: expect.arrayContaining(["战斗冲突", "受击危机", "反杀"]),
+      disabledRecognition: expect.arrayContaining(["纯风景空镜", "长时间菜单", "无结果操作"]),
+      uiSignals: expect.arrayContaining(["damage_numbers", "boss_health_bar", "loot_popup"]),
+      misclassificationBoundaries: expect.arrayContaining(["不适合用作开头", "不适合紧张战斗场景"]),
+    });
+  });
+
   test("contains first-wave operating profiles", () => {
     expect(DEFAULT_CONTENT_PROFILES.map((profile) => profile.contentType)).toEqual(
       expect.arrayContaining([
