@@ -13,6 +13,7 @@ type AnalyzeRequestBody = {
   force?: unknown;
   depth?: unknown;
   jobId?: unknown;
+  researchMode?: unknown;
 };
 
 function isAnalysisDepth(value: unknown): value is AnalysisDepth {
@@ -34,6 +35,9 @@ export async function POST(request: Request) {
   if (body.jobId !== undefined && (typeof body.jobId !== "string" || !body.jobId.trim())) {
     return NextResponse.json({ error: "Invalid jobId" }, { status: 400 });
   }
+  if (body.researchMode !== undefined && body.researchMode !== "auto" && body.researchMode !== "off") {
+    return NextResponse.json({ error: "Invalid researchMode" }, { status: 400 });
+  }
 
   try {
     const result = await analysisCoordinator.analyze({
@@ -41,6 +45,7 @@ export async function POST(request: Request) {
       depth: body.depth,
       force: body.force,
       jobId: typeof body.jobId === "string" ? body.jobId.trim() : undefined,
+      researchMode: body.researchMode as "auto" | "off" | undefined,
     });
     return NextResponse.json(result);
   } catch (error) {

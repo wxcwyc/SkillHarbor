@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { analyzeVideoAsset } from "../analyze";
 import {
   listStoredVideoAnalysisBundles,
@@ -12,6 +14,8 @@ import type { HighlightSignal } from "../../youtube/highlights/signals/types";
 import { getVideoAsset } from "../asset-store";
 import { classifyVideoContent } from "../classifier";
 import { resolveContentProfile } from "../content-profiles";
+import { createEvidenceRecord, listEvidenceRecords } from "../evidence/store";
+import type { EvidenceRecord } from "../evidence/types";
 import {
   attachVideoOpsJobRecords,
   createVideoOpsJob,
@@ -20,6 +24,8 @@ import {
   updateVideoOpsJob,
 } from "../job-store";
 import type { StoredVideoAnalysisBundle, VideoAnalysisBundle, VideoOpsJob } from "../types";
+import { researchEntity as runEntityResearch } from "../research/service";
+import type { ResearchDocument, ResearchSubject } from "../research/registry";
 import {
   ANALYSIS_PIPELINE_VERSION,
   buildAnalysisCandidateWindows,
@@ -84,7 +90,13 @@ type CoordinatorDependencies = {
     signals: HighlightSignal[];
     candidateWindows: AnalysisTimeRange[];
     fallbackSegments: NonNullable<VideoAnalysisBundle["semanticSegments"]>;
+    supportingContext?: { user?: string[]; official?: string[] };
   }) => Promise<VideoSemanticUnderstandingResult>;
+  researchEntity?: (subject: ResearchSubject) => Promise<{
+    status: "completed" | "no_source" | "failed";
+    documents: ResearchDocument[];
+    warnings: string[];
+  }>;
 };
 
 export type CoordinateAnalysisInput = {
@@ -92,6 +104,7 @@ export type CoordinateAnalysisInput = {
   jobId?: string;
   force?: boolean;
   depth?: AnalysisDepth;
+  researchMode?: "auto" | "off";
 };
 
 export type CoordinateAnalysisResult = {
@@ -239,6 +252,81 @@ function ensureJob(assetId: string, jobId?: string) {
   return findLatestVideoOpsJobForAsset(assetId) ?? createVideoOpsJob({ sourceAssetIds: [assetId] });
 }
 
+function scopedContext(jobId: string, assetId: string) {
+  return listEvidenceRecords().filter((record) =>
+    record.isActive &&
+    record.adoptionState !== "rejected" &&
+    (!record.jobId || record.jobId === jobId) &&
+    (!record.assetId || record.assetId === assetId) &&
+    Boolean(record.jobId || record.assetId)
+  );
+}
+
+function contextSnapshot(records: EvidenceRecord[]) {
+  return records
+    .map((record) => ({
+      id: record.id,
+      updatedAt: record.updatedAt,
+      kind: record.kind,
+      adoptionState: record.adoptionState,
+      sourceUrl: record.sourceUrl,
+    }))
+    .sort((left, right) => left.id.localeCompare(right.id));
+}
+
+function contextFingerprint(records: EvidenceRecord[]) {
+  if (records.length === 0) return undefined;
+  return createHash("sha1").update(JSON.stringify(contextSnapshot(records))).digest("hex");
+}
+
+function platformString(asset: NonNullable<ReturnType<typeof getVideoAsset>>, key: string) {
+  const value = asset.platformMetadata?.[key];
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function researchSubject(bundle: VideoAnalysisBundle, asset: NonNullable<ReturnType<typeof getVideoAsset>>): ResearchSubject | null {
+  const entityName = asset.domainLabel?.trim() || bundle.entityCandidates?.[0]?.label?.trim();
+  if (!entityName) return null;
+  return {
+    entityName,
+    entityType: bundle.classification.contentType === "game" ? "game" : bundle.entityCandidates?.[0]?.entityType ?? bundle.classification.contentType,
+    contentType: bundle.classification.contentType,
+    officialUrl: platformString(asset, "officialUrl"),
+    steamAppId: platformString(asset, "steamAppId"),
+    steamStoreUrl: platformString(asset, "steamStoreUrl"),
+  };
+}
+
+function needsEntityResearch(bundle: VideoAnalysisBundle) {
+  const entityConfidence = bundle.entityCandidates?.[0]?.confidence ?? 0;
+  return bundle.classification.confidence < 0.75 || entityConfidence < 0.75;
+}
+
+function storeResearchDocuments(jobId: string, assetId: string, documents: ResearchDocument[]) {
+  const existing = scopedContext(jobId, assetId);
+  return documents.map((document) => {
+    const stored = existing.find((record) => record.sourceUrl === document.sourceUrl && record.kind === document.sourceKind);
+    return stored ?? createEvidenceRecord({
+      jobId,
+      assetId,
+      kind: document.sourceKind,
+      sourceUrl: document.sourceUrl,
+      sourceTitle: document.sourceTitle,
+      text: document.text,
+      capturedAt: document.capturedAt,
+      factKind: "context",
+      adoptionState: "pending",
+    });
+  });
+}
+
+function supportingContext(records: EvidenceRecord[]) {
+  return {
+    user: records.filter((record) => record.kind === "user").map((record) => record.text),
+    official: records.filter((record) => record.kind === "official" || record.kind === "trusted" || record.kind === "platform").map((record) => record.text),
+  };
+}
+
 export function createAnalysisCoordinator(dependencies: CoordinatorDependencies = {}) {
   const analyzeBase = dependencies.analyzeBase ?? analyzeVideoAsset;
   const acquireTranscript = dependencies.acquireTranscript ?? acquireVideoTranscript;
@@ -246,6 +334,7 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
   const runVisualAnalysis = dependencies.runVisualAnalysis ?? createConfiguredVisualAnalysisService();
   const runSemanticUnderstanding =
     dependencies.runSemanticUnderstanding ?? createConfiguredVideoSemanticUnderstandingService();
+  const researchEntity = dependencies.researchEntity ?? runEntityResearch;
 
   return {
     async analyze(input: CoordinateAnalysisInput): Promise<CoordinateAnalysisResult> {
@@ -255,12 +344,15 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
       }
 
       const policy = resolveAnalysisPolicy(input.depth ?? "standard", asset.durationMs ?? 0);
+      const job = ensureJob(input.assetId, input.jobId);
+      const initialContext = scopedContext(job.id, input.assetId);
+      const initialContextFingerprint = contextFingerprint(initialContext);
       const compatible = listStoredVideoAnalysisBundles({ assetId: input.assetId }).find((bundle) =>
         bundle.pipelineVersion === ANALYSIS_PIPELINE_VERSION &&
         bundle.analysisPolicyVersion === policy.version &&
-        bundle.technicalMetadata.assetUpdatedAt === asset.updatedAt
+        bundle.technicalMetadata.assetUpdatedAt === asset.updatedAt &&
+        bundle.technicalMetadata.analysisContextFingerprint === initialContextFingerprint
       );
-      const job = ensureJob(input.assetId, input.jobId);
 
       if (!input.force && compatible) {
         const attached = attachVideoOpsJobRecords(job.id, {
@@ -398,6 +490,27 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
         }
 
         bundle = finalizeUnderstanding(bundle, asset);
+        const researchWarnings: string[] = [];
+        let researchStatus: "skipped" | "completed" | "no_source" | "failed" = "skipped";
+        let analysisContext = initialContext;
+        const subject = researchSubject(bundle, asset);
+        const hasOfficialContext = analysisContext.some((record) =>
+          record.kind === "platform" || record.kind === "official" || record.kind === "trusted"
+        );
+        if (input.researchMode !== "off" && subject && needsEntityResearch(bundle) && !hasOfficialContext) {
+          try {
+            const researched = await researchEntity(subject);
+            researchStatus = researched.status;
+            researchWarnings.push(...researched.warnings);
+            if (researched.documents.length > 0) {
+              storeResearchDocuments(job.id, input.assetId, researched.documents);
+              analysisContext = scopedContext(job.id, input.assetId);
+            }
+          } catch (error) {
+            researchStatus = "failed";
+            researchWarnings.push(error instanceof Error ? error.message : "official research failed");
+          }
+        }
         const deterministicSemanticSegments = bundle.semanticSegments ?? [];
         const semantic = await (async () => {
           if (!runSemanticUnderstanding) {
@@ -418,6 +531,7 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
             signals: bundle.signals,
             candidateWindows: windows,
             fallbackSegments: deterministicSemanticSegments,
+            supportingContext: supportingContext(analysisContext),
           });
         })();
         bundle = {
@@ -466,7 +580,12 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
             semanticUnderstandingWarnings: semantic.warnings,
             semanticUnderstandingNeedsReview: semantic.needsReview,
             semanticUnderstandingDegradedReason: semantic.degradedReason,
+            analysisContextSnapshot: contextSnapshot(analysisContext),
+            analysisContextFingerprint: contextFingerprint(analysisContext),
+            researchStatus,
+            researchWarnings,
           },
+          evidenceIds: [...new Set([...(bundle.evidenceIds ?? []), ...analysisContext.map((record) => record.id)])],
           stageCosts,
           degradedReasons: [...new Set(degradedReasons)],
         };

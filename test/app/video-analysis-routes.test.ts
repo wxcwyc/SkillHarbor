@@ -133,6 +133,17 @@ describe("video analysis api routes", () => {
     expect(fallbackBody.job.status).toBe("planned");
   });
 
+  test("rejects unsupported research modes", async () => {
+    const { POST } = await import("../../app/api/video/analyze/route");
+    const response = await POST(new Request("http://localhost/api/video/analyze", {
+      method: "POST",
+      body: JSON.stringify({ assetId: "asset_1", researchMode: "crawl_everything" }),
+    }));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Invalid researchMode" });
+  });
+
   test("rejects unsupported edit-plan fallback modes", async () => {
     const { POST } = await import("../../app/api/video/edit-plan/route");
     const response = await POST(

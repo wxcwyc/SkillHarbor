@@ -8,6 +8,7 @@ import {
 import { createAnalysisCoordinator } from "../../src/video/analysis/coordinator";
 import type { VideoSemanticUnderstandingResult } from "../../src/video/analysis/semantic-understanding";
 import { __resetVideoAssetStoreForTests, createVideoAsset, updateVideoAsset } from "../../src/video/asset-store";
+import { __resetEvidenceStoreForTests, createEvidenceRecord, deactivateEvidenceRecord } from "../../src/video/evidence/store";
 import { __resetVideoOpsJobStoreForTests, createVideoOpsJob, getVideoOpsJob } from "../../src/video/job-store";
 import type { VideoAnalysisBundle } from "../../src/video/types";
 
@@ -38,6 +39,7 @@ function makeBundle(assetId: string, overrides: Partial<VideoAnalysisBundle> = {
 beforeEach(() => {
   __resetVideoAssetStoreForTests();
   __resetVideoAnalysisStoreForTests();
+  __resetEvidenceStoreForTests();
   __resetVideoOpsJobStoreForTests();
 });
 
@@ -447,5 +449,85 @@ describe("AnalysisCoordinator", () => {
     expect(result.bundle.degradedReasons).toEqual(expect.arrayContaining(["no_semantic_video_evidence"]));
     expect(result.bundle.semanticSegments.map((segment) => segment.summary).join(" ")).not.toContain("sceneChange");
     expect(result.bundle.semanticSegments.map((segment) => segment.summary).join(" ")).not.toContain("audioPeak");
+  });
+
+  test("passes only active in-scope pre-analysis context to semantic understanding and invalidates cache when context changes", async () => {
+    const asset = createVideoAsset({ source: "local", inputType: "upload", ingestStatus: "ready", needsUpload: false, title: "Context demo", durationMs: 12_000 });
+    const otherAsset = createVideoAsset({ source: "local", inputType: "upload", ingestStatus: "ready", needsUpload: false, title: "Other", durationMs: 5_000 });
+    const job = createVideoOpsJob({ sourceAssetIds: [asset.id] });
+    const valid = createEvidenceRecord({ jobId: job.id, assetId: asset.id, kind: "user", text: "这是产品功能演示", capturedAt: "2026-07-21T00:00:00.000Z", factKind: "context", adoptionState: "adopted" });
+    createEvidenceRecord({ jobId: job.id, assetId: asset.id, kind: "user", text: "不要采用", capturedAt: "2026-07-21T00:00:00.000Z", factKind: "claim", adoptionState: "rejected" });
+    createEvidenceRecord({ jobId: job.id, assetId: otherAsset.id, kind: "user", text: "其它视频", capturedAt: "2026-07-21T00:00:00.000Z", factKind: "context" });
+    const inactive = createEvidenceRecord({ jobId: job.id, assetId: asset.id, kind: "user", text: "已停用", capturedAt: "2026-07-21T00:00:00.000Z", factKind: "context" });
+    deactivateEvidenceRecord(inactive.id);
+    const analyzeBase = vi.fn(async () => makeBundle(asset.id));
+    const runSemanticUnderstanding = vi.fn(async (input: { fallbackSegments: NonNullable<VideoAnalysisBundle["semanticSegments"]> }) => ({
+      semanticSegments: input.fallbackSegments,
+      warnings: [],
+      needsReview: false,
+    }));
+    const coordinator = createAnalysisCoordinator({ analyzeBase, runSemanticUnderstanding });
+
+    const first = await coordinator.analyze({ assetId: asset.id, jobId: job.id, researchMode: "off" });
+    const cached = await coordinator.analyze({ assetId: asset.id, jobId: job.id, researchMode: "off" });
+    createEvidenceRecord({ jobId: job.id, assetId: asset.id, kind: "user", text: "新增背景", capturedAt: "2026-07-21T00:01:00.000Z", factKind: "context" });
+    const refreshed = await coordinator.analyze({ assetId: asset.id, jobId: job.id, researchMode: "off" });
+
+    expect(first.cacheHit).toBe(false);
+    expect(cached.cacheHit).toBe(true);
+    expect(refreshed.cacheHit).toBe(false);
+    expect(analyzeBase).toHaveBeenCalledTimes(2);
+    expect(runSemanticUnderstanding.mock.calls[0]?.[0]).toMatchObject({ supportingContext: { user: [valid.text], official: [] } });
+    expect(first.bundle.technicalMetadata.analysisContextSnapshot).toEqual([
+      expect.objectContaining({ id: valid.id, updatedAt: valid.updatedAt }),
+    ]);
+  });
+
+  test("adopts resolved official research as supporting context without failing analysis when research warns", async () => {
+    const asset = createVideoAsset({
+      source: "local", inputType: "upload", ingestStatus: "ready", needsUpload: false,
+      title: "Game demo", durationMs: 12_000, contentType: "game", domainLabel: "Demo Game",
+      platformMetadata: { steamAppId: "123" },
+    });
+    const job = createVideoOpsJob({ sourceAssetIds: [asset.id] });
+    const researchEntity = vi.fn(async () => ({
+      status: "completed" as const,
+      documents: [{ adapterId: "steam", sourceKind: "trusted" as const, trustLevel: "trusted_secondary" as const, sourceUrl: "https://store.steampowered.com/app/123/", sourceTitle: "Demo Game", text: "官方商店背景", capturedAt: "2026-07-21T00:00:00.000Z", untrustedWebContent: true as const }],
+      warnings: ["secondary field missing"],
+    }));
+    const runSemanticUnderstanding = vi.fn(async (input: { fallbackSegments: NonNullable<VideoAnalysisBundle["semanticSegments"]> }) => ({ semanticSegments: input.fallbackSegments, warnings: [], needsReview: false }));
+    const coordinator = createAnalysisCoordinator({
+      analyzeBase: async () => makeBundle(asset.id, { classification: { contentType: "game", confidence: 0.42, reasons: [] } }),
+      researchEntity,
+      runSemanticUnderstanding,
+    });
+
+    const result = await coordinator.analyze({ assetId: asset.id, jobId: job.id });
+
+    expect(researchEntity).toHaveBeenCalledWith(expect.objectContaining({ entityName: "Demo Game", contentType: "game", steamAppId: "123" }));
+    expect(runSemanticUnderstanding.mock.calls[0]?.[0]).toMatchObject({ supportingContext: { official: ["官方商店背景"] } });
+    expect(result.bundle.technicalMetadata.researchWarnings).toEqual(["secondary field missing"]);
+    expect(result.bundle.technicalMetadata.researchStatus).toBe("completed");
+  });
+
+  test("skips research when classification and entity confidence are sufficient", async () => {
+    const asset = createVideoAsset({
+      source: "local", inputType: "upload", ingestStatus: "ready", needsUpload: false,
+      title: "Known demo", durationMs: 12_000, contentType: "game", domainLabel: "Known Game",
+      platformMetadata: { steamAppId: "123" },
+    });
+    const researchEntity = vi.fn();
+    const coordinator = createAnalysisCoordinator({
+      analyzeBase: async () => makeBundle(asset.id, {
+        classification: { contentType: "game", confidence: 0.9, reasons: [] },
+        entityCandidates: [{ id: "entity_1", label: "Known Game", entityType: "game", confidence: 0.9, mentions: ["Known Game"] }],
+      }),
+      researchEntity,
+    });
+
+    const result = await coordinator.analyze({ assetId: asset.id });
+
+    expect(researchEntity).not.toHaveBeenCalled();
+    expect(result.bundle.technicalMetadata.researchStatus).toBe("skipped");
   });
 });
