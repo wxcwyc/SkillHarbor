@@ -129,6 +129,14 @@ describe("video analysis store", () => {
             summary: "hook to proof transition",
             evidenceIds: ["evidence_1", "evidence_2"],
             label: "story-beat",
+            eventType: "proof",
+            entities: ["Demo Serum", "speaker-a"],
+            outcome: "product result demonstrated",
+            valueDimensions: ["clarity", "conversion"],
+            recommendedUses: ["proof", "transition"],
+            avoidReasons: ["price context missing"],
+            confidence: 0.88,
+            evidenceKinds: ["transcript", "frameOcr"],
           },
         ],
         classificationCandidates: [
@@ -200,6 +208,40 @@ describe("video analysis store", () => {
     __clearVideoAnalysisMemoryForTests();
 
     expect(getStoredVideoAnalysisBundle(saved.id)).toEqual(saved);
+  });
+
+  test.each([
+    ["eventType", 42],
+    ["entities", ["Demo Serum", 42]],
+    ["outcome", 42],
+    ["valueDimensions", ["clarity", 42]],
+    ["recommendedUses", ["cta"]],
+    ["avoidReasons", ["missing context", 42]],
+    ["confidence", 1.1],
+    ["evidenceKinds", ["sceneChange"]],
+  ])("rejects persisted semantic segments with invalid %s", (field, invalidValue) => {
+    const saved = saveVideoAnalysisBundle(
+      makeBundle(`video_asset_invalid_${field}`, {
+        semanticSegments: [
+          {
+            id: "semantic_invalid",
+            startMs: 0,
+            endMs: 12_000,
+            summary: "product proof",
+            evidenceIds: ["evidence_1"],
+          },
+        ],
+      }),
+    );
+    const malformed = structuredClone(saved);
+    (malformed.semanticSegments[0] as unknown as Record<string, unknown>)[field] = invalidValue;
+
+    writeJsonRecordFile(videoOpsStorePath("analysis-bundles.json"), {
+      [saved.id]: malformed,
+    });
+    __clearVideoAnalysisMemoryForTests();
+
+    expect(getStoredVideoAnalysisBundle(saved.id)).toBeNull();
   });
 
   test("uses conservative defaults for untimed plain text bundles", () => {

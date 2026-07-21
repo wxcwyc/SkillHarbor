@@ -1,5 +1,9 @@
 import type { HighlightSignal } from "../../youtube/highlights/signals/types";
-import type { VideoSemanticSegment, VideoTranscriptSegment } from "../analysis-types";
+import type {
+  VideoSemanticEvidenceKind,
+  VideoSemanticSegment,
+  VideoTranscriptSegment,
+} from "../analysis-types";
 import type { VideoContentType } from "../types";
 
 function minimumSegmentMs(contentType: VideoContentType) {
@@ -85,11 +89,9 @@ export function buildVideoSemanticSegments(input: {
       ...transcripts.map((segment) => segment.confidence).filter((value): value is number => typeof value === "number"),
       ...contentSignals.map(({ signal }) => signal.score),
     ];
-    const evidenceKinds = [
-      ...new Set([
-        ...transcripts.map(() => "transcript"),
-        ...contentSignals.map(({ signal }) => signal.kind),
-      ]),
+    const evidenceKinds: VideoSemanticEvidenceKind[] = [
+      ...(transcripts.length > 0 ? ["transcript" as const] : []),
+      ...(contentSignals.length > 0 ? ["frameOcr" as const] : []),
     ];
     segments.push({
       id: `semantic_${segments.length + 1}`,

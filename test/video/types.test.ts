@@ -168,4 +168,10 @@ describe("video domain types", () => {
       Array<"hook" | "context" | "proof" | "payoff" | "transition"> | undefined
     >();
   });
+
+  test("restricts semantic evidence kinds to content evidence", () => {
+    expectTypeOf<VideoSemanticSegment["evidenceKinds"]>().toEqualTypeOf<
+      Array<"transcript" | "asr" | "frameOcr" | "visual"> | undefined
+    >();
+  });
 });

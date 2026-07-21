@@ -49,6 +49,29 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
+function isSemanticRecommendedUses(value: unknown) {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item) =>
+        item === "hook" ||
+        item === "context" ||
+        item === "proof" ||
+        item === "payoff" ||
+        item === "transition",
+    )
+  );
+}
+
+function isSemanticEvidenceKinds(value: unknown) {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item) => item === "transcript" || item === "asr" || item === "frameOcr" || item === "visual",
+    )
+  );
+}
+
 function isVideoTranscriptSegment(value: unknown): value is VideoTranscriptSegment {
   return (
     isRecord(value) &&
@@ -101,7 +124,16 @@ function isVideoSemanticSegment(value: unknown): value is VideoSemanticSegment {
     isFiniteNumber(value.endMs) &&
     typeof value.summary === "string" &&
     isStringArray(value.evidenceIds) &&
-    (value.label === undefined || typeof value.label === "string")
+    (value.label === undefined || typeof value.label === "string") &&
+    (value.eventType === undefined || typeof value.eventType === "string") &&
+    (value.entities === undefined || isStringArray(value.entities)) &&
+    (value.outcome === undefined || typeof value.outcome === "string") &&
+    (value.valueDimensions === undefined || isStringArray(value.valueDimensions)) &&
+    (value.recommendedUses === undefined || isSemanticRecommendedUses(value.recommendedUses)) &&
+    (value.avoidReasons === undefined || isStringArray(value.avoidReasons)) &&
+    (value.confidence === undefined ||
+      (isFiniteNumber(value.confidence) && value.confidence >= 0 && value.confidence <= 1)) &&
+    (value.evidenceKinds === undefined || isSemanticEvidenceKinds(value.evidenceKinds))
   );
 }
 

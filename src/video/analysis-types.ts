@@ -45,6 +45,8 @@ export type VideoTranscriptQuality = {
   issueFlags: string[];
 };
 
+export type VideoSemanticEvidenceKind = "transcript" | "asr" | "frameOcr" | "visual";
+
 export type VideoSemanticSegment = {
   id: string;
   startMs: number;
@@ -59,7 +61,7 @@ export type VideoSemanticSegment = {
   recommendedUses?: Array<"hook" | "context" | "proof" | "payoff" | "transition">;
   avoidReasons?: string[];
   confidence?: number;
-  evidenceKinds?: string[];
+  evidenceKinds?: VideoSemanticEvidenceKind[];
 };
 
 export type VideoAnalysisClassificationCandidate<TContentType = string, TObjective = string> = {
