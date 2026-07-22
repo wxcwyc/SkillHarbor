@@ -4,9 +4,14 @@ import { analyzeVideoAsset } from "../analyze";
 import {
   listStoredVideoAnalysisBundles,
   saveVideoAnalysisBundle,
+  saveVideoAnalysisCheckpoint,
 } from "../analysis-store";
 import type {
+  VideoAnalysisPartition,
   VideoAnalysisStageMetrics,
+  VideoEventCandidate,
+  VideoGlobalUnderstanding,
+  VideoLocalEventObservation,
   VideoTranscriptQuality,
   VideoTranscriptSegment,
 } from "../analysis-types";
@@ -40,10 +45,12 @@ import { createConfiguredGapAsrService } from "./asr";
 import { acquireVideoTranscript, buildTranscriptQuality } from "./transcript-resolver";
 import {
   createConfiguredVideoSemanticUnderstandingService,
+  localObservationsToSemanticSegments,
   type VideoSemanticUnderstandingResult,
 } from "./semantic-understanding";
 import { createConfiguredVisualAnalysisService } from "./visual";
 import { buildVideoSemanticSegments } from "./semantic-segments";
+import { createConfiguredPartitionedEventPipeline } from "./partitioned-event-pipeline";
 
 type StageMetadata = {
   provider?: string;
@@ -66,6 +73,16 @@ type VisualStageResult = StageMetadata & {
   metrics?: StageMetadata;
 };
 
+type EventPipelineResult = {
+  partitions: VideoAnalysisPartition[];
+  eventCandidates: VideoEventCandidate[];
+  localEventObservations: VideoLocalEventObservation[];
+  globalUnderstanding?: VideoGlobalUnderstanding;
+  warnings: string[];
+  provider?: string;
+  providerVersion?: string;
+};
+
 type CoordinatorDependencies = {
   analyzeBase?: typeof analyzeVideoAsset;
   acquireTranscript?: (input: {
@@ -82,6 +99,24 @@ type CoordinatorDependencies = {
     windows: AnalysisTimeRange[];
     policy: AnalysisPolicy;
   }) => Promise<VisualStageResult>;
+  runEventPipeline?: ((input: {
+    assetId: string;
+    videoPath: string;
+    durationMs: number;
+    policy: AnalysisPolicy;
+    bundle: VideoAnalysisBundle;
+    supportingContext: { user?: string[]; official?: string[] };
+    resume?: {
+      partitions: VideoAnalysisPartition[];
+      eventCandidates: VideoEventCandidate[];
+      localEventObservations: VideoLocalEventObservation[];
+    };
+    onCheckpoint?: (checkpoint: {
+      partitions: VideoAnalysisPartition[];
+      eventCandidates: VideoEventCandidate[];
+      localEventObservations: VideoLocalEventObservation[];
+    }) => Promise<void> | void;
+  }) => Promise<EventPipelineResult>) | null;
   runSemanticUnderstanding?: ((input: {
     assetId: string;
     durationMs: number;
@@ -343,6 +378,9 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
   const acquireTranscript = dependencies.acquireTranscript ?? acquireVideoTranscript;
   const runGapAsr = dependencies.runGapAsr ?? createConfiguredGapAsrService();
   const runVisualAnalysis = dependencies.runVisualAnalysis ?? createConfiguredVisualAnalysisService();
+  const runEventPipeline = Object.prototype.hasOwnProperty.call(dependencies, "runEventPipeline")
+    ? dependencies.runEventPipeline ?? undefined
+    : createConfiguredPartitionedEventPipeline();
   const runSemanticUnderstanding = Object.prototype.hasOwnProperty.call(dependencies, "runSemanticUnderstanding")
     ? dependencies.runSemanticUnderstanding ?? undefined
     : createConfiguredVideoSemanticUnderstandingService();
@@ -354,7 +392,10 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
       if (!asset) {
         throw new AnalysisCoordinatorError(404, "Missing video asset");
       }
-      if (input.requireLlm && !runSemanticUnderstanding) {
+      const assetCanRunEventPipeline = Boolean(
+        runEventPipeline && asset.storagePath && (asset.durationMs ?? 0) > 0,
+      );
+      if (input.requireLlm && !assetCanRunEventPipeline && !runSemanticUnderstanding) {
         throw new AnalysisCoordinatorError(
           503,
           "视频内容分析需要 LLM。请在模型连接中保存 API Key，或配置 OPENAI_API_KEY。",
@@ -370,10 +411,19 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
         bundle.analysisPolicyVersion === policy.version &&
         bundle.technicalMetadata.assetUpdatedAt === asset.updatedAt &&
         bundle.technicalMetadata.analysisContextFingerprint === initialContextFingerprint &&
+        bundle.technicalMetadata.eventPipelineComplete !== false &&
         (!input.requireLlm || (
           Boolean(bundle.providerVersions?.semantic_understanding) &&
           !isDeterministicSemanticFallback(bundle.technicalMetadata.semanticUnderstandingDegradedReason)
         ))
+      );
+      const resumable = input.force ? undefined : listStoredVideoAnalysisBundles({ assetId: input.assetId }).find((bundle) =>
+        bundle.pipelineVersion === ANALYSIS_PIPELINE_VERSION &&
+        bundle.analysisPolicyVersion === policy.version &&
+        bundle.technicalMetadata.assetUpdatedAt === asset.updatedAt &&
+        bundle.technicalMetadata.analysisContextFingerprint === initialContextFingerprint &&
+        bundle.technicalMetadata.eventPipelineComplete === false &&
+        Boolean(bundle.analysisPartitions?.some((partition) => partition.status === "completed"))
       );
 
       if (!input.force && compatible) {
@@ -471,8 +521,12 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
             .sort((left, right) => right.score - left.score)
             .map((signal) => ({ startMs: signal.startMs, endMs: signal.endMs, reason: signal.kind })),
         });
+        const canRunEventPipeline = Boolean(
+          runEventPipeline && asset.storagePath && (bundle.metadata.durationMs ?? 0) > 0,
+        );
         if (
           (!sufficient || policy.forceVisualAnalysis) &&
+          !canRunEventPipeline &&
           runVisualAnalysis &&
           windows.length > 0 &&
           asset.mediaStatus === "ready" &&
@@ -505,6 +559,8 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
             {},
             sufficient && !policy.forceVisualAnalysis
               ? "sufficient_evidence"
+              : canRunEventPipeline
+                ? "partitioned_event_pipeline_enabled"
               : windows.length === 0
                 ? "no_candidate_windows"
                 : asset.mediaStatus !== "ready" || !asset.storagePath
@@ -536,7 +592,89 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
           }
         }
         const deterministicSemanticSegments = bundle.semanticSegments ?? [];
+        let eventPipeline: EventPipelineResult | undefined;
+        let eventPipelineHasFailedPartitions = false;
+        let checkpointId = resumable?.id;
+        if (canRunEventPipeline && runEventPipeline && asset.storagePath) {
+          eventPipeline = await runEventPipeline({
+            assetId: input.assetId,
+            videoPath: asset.storagePath,
+            durationMs: bundle.metadata.durationMs ?? 0,
+            policy,
+            bundle,
+            supportingContext: supportingContext(analysisContext),
+            resume: resumable?.analysisPartitions ? {
+              partitions: resumable.analysisPartitions,
+              eventCandidates: resumable.eventCandidates ?? [],
+              localEventObservations: resumable.localEventObservations ?? [],
+            } : undefined,
+            onCheckpoint: (checkpoint) => {
+              const savedCheckpoint = saveVideoAnalysisCheckpoint({
+                ...bundle,
+                pipelineVersion: ANALYSIS_PIPELINE_VERSION,
+                analysisPolicyVersion: policy.version,
+                analysisPartitions: checkpoint.partitions,
+                eventCandidates: checkpoint.eventCandidates,
+                localEventObservations: checkpoint.localEventObservations,
+                semanticSegments: localObservationsToSemanticSegments(checkpoint.localEventObservations),
+                technicalMetadata: {
+                  ...(bundle.technicalMetadata ?? {}),
+                  assetUpdatedAt: asset.updatedAt,
+                  analysisContextFingerprint: contextFingerprint(analysisContext),
+                  eventPipelineComplete: false,
+                },
+                stageCosts,
+              }, checkpointId);
+              checkpointId = savedCheckpoint.id;
+            },
+          });
+          bundle = {
+            ...bundle,
+            analysisPartitions: eventPipeline.partitions,
+            eventCandidates: eventPipeline.eventCandidates,
+            localEventObservations: eventPipeline.localEventObservations,
+            globalUnderstanding: eventPipeline.globalUnderstanding,
+          };
+          stageCosts.partitioning = stageMetrics("completed", eventPipeline.partitions.length, { provider: "deterministic-partitioner", providerVersion: "v1" });
+          eventPipelineHasFailedPartitions = eventPipeline.partitions.some((partition) => partition.status === "failed");
+          stageCosts.technical_event_recall = stageMetrics(
+            eventPipeline.eventCandidates.length && !eventPipelineHasFailedPartitions ? "completed" : "degraded",
+            eventPipeline.eventCandidates.length,
+            { provider: "local-signal-fusion", providerVersion: "v1" },
+            eventPipelineHasFailedPartitions ? "partition_failures" : eventPipeline.eventCandidates.length ? undefined : "no_event_candidates",
+          );
+          stageCosts.local_event_understanding = stageMetrics(
+            eventPipeline.localEventObservations.length && !eventPipelineHasFailedPartitions ? "completed" : "degraded",
+            eventPipeline.localEventObservations.length,
+            { provider: eventPipeline.provider, providerVersion: eventPipeline.providerVersion },
+            eventPipelineHasFailedPartitions ? "partition_failures" : eventPipeline.localEventObservations.length ? undefined : "no_validated_local_events",
+          );
+          stageCosts.global_understanding = stageMetrics(
+            eventPipeline.globalUnderstanding?.status === "completed" && !eventPipelineHasFailedPartitions ? "completed" : "degraded",
+            eventPipeline.localEventObservations.length,
+            { provider: eventPipeline.provider, providerVersion: eventPipeline.providerVersion },
+            eventPipelineHasFailedPartitions
+              ? "partition_failures"
+              : eventPipeline.globalUnderstanding?.status === "completed" ? undefined : "global_understanding_needs_review",
+          );
+          if (eventPipeline.provider || eventPipeline.providerVersion) {
+            providerVersions.event_understanding = [eventPipeline.provider, eventPipeline.providerVersion].filter(Boolean).join("@");
+          }
+        }
         const semantic = await (async () => {
+          if (eventPipeline) {
+            const semanticSegments = localObservationsToSemanticSegments(eventPipeline.localEventObservations);
+            return {
+              semanticSegments,
+              warnings: eventPipeline.warnings,
+              degradedReason: eventPipelineHasFailedPartitions
+                ? "partition_failures"
+                : eventPipeline.globalUnderstanding?.status === "completed" ? undefined : "global_understanding_needs_review",
+              provider: eventPipeline.provider,
+              providerVersion: eventPipeline.providerVersion,
+              needsReview: eventPipelineHasFailedPartitions || eventPipeline.globalUnderstanding?.status !== "completed",
+            } satisfies VideoSemanticUnderstandingResult;
+          }
           if (!runSemanticUnderstanding) {
             return {
               semanticSegments: deterministicSemanticSegments,
@@ -559,7 +697,12 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
           });
         })();
         const usedDeterministicFallback = isDeterministicSemanticFallback(semantic.degradedReason);
-        if (input.requireLlm && (!semantic.provider || semantic.semanticSegments.length === 0 || usedDeterministicFallback)) {
+        if (input.requireLlm && (
+          !semantic.provider ||
+          semantic.semanticSegments.length === 0 ||
+          usedDeterministicFallback ||
+          (eventPipeline && eventPipeline.globalUnderstanding?.status !== "completed")
+        )) {
           const noEvidence = semantic.degradedReason === "no_semantic_video_evidence";
           const failureDetail = semantic.warnings.find((warning) => warning && !warning.startsWith("semantic_understanding degraded:"));
           throw new AnalysisCoordinatorError(
@@ -619,6 +762,7 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
             analysisContextFingerprint: contextFingerprint(analysisContext),
             researchStatus,
             researchWarnings,
+            eventPipelineComplete: eventPipeline ? true : undefined,
           },
           evidenceIds: [...new Set([...(bundle.evidenceIds ?? []), ...analysisContext.map((record) => record.id)])],
           stageCosts,

@@ -7,6 +7,7 @@ import {
   getStoredVideoAnalysisBundle,
   listStoredVideoAnalysisBundles,
   saveVideoAnalysisBundle,
+  saveVideoAnalysisCheckpoint,
 } from "../../src/video/analysis-store";
 import {
   __resetVideoOpsJobStoreForTests,
@@ -58,6 +59,25 @@ function makeBundle(assetId: string, overrides: Partial<VideoAnalysisBundle> = {
 }
 
 describe("video analysis store", () => {
+  test("updates an analysis checkpoint in place instead of creating a version per partition", () => {
+    const first = saveVideoAnalysisCheckpoint(makeBundle("video_asset_checkpoint", {
+      technicalMetadata: { eventPipelineComplete: false },
+    }));
+    const second = saveVideoAnalysisCheckpoint(makeBundle("video_asset_checkpoint", {
+      technicalMetadata: { eventPipelineComplete: false, completedPartitionCount: 2 },
+    }), first.id);
+
+    expect(second.id).toBe(first.id);
+    expect(second.version).toBe(first.version);
+    expect(second.technicalMetadata.completedPartitionCount).toBe(2);
+    expect(listStoredVideoAnalysisBundles({ assetId: "video_asset_checkpoint" })).toHaveLength(1);
+
+    const completed = saveVideoAnalysisBundle(makeBundle("video_asset_checkpoint", {
+      technicalMetadata: { eventPipelineComplete: true },
+    }));
+    expect(completed.version).toBe(2);
+  });
+
   test("assigns independent ids and increments versions per asset", () => {
     const first = saveVideoAnalysisBundle(makeBundle("video_asset_1"));
     const second = saveVideoAnalysisBundle(

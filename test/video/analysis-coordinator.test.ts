@@ -44,6 +44,236 @@ beforeEach(() => {
 });
 
 describe("AnalysisCoordinator", () => {
+  test("persists partitioned event analysis and exposes compatible semantic segments", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Event pipeline",
+      durationMs: 60_000,
+      storagePath: "/tmp/event-pipeline.mp4",
+    });
+    const runEventPipeline = vi.fn(async () => ({
+      partitions: [{ id: "partition_1", startMs: 0, endMs: 60_000, overlapBeforeMs: 0, overlapAfterMs: 0, status: "completed" as const }],
+      eventCandidates: [{
+        id: "candidate_1",
+        partitionId: "partition_1",
+        startMs: 10_000,
+        peakMs: 12_000,
+        endMs: 15_000,
+        score: 0.9,
+        signalScores: { motion: 0.9 },
+        reasons: ["motion" as const],
+        evidenceIds: ["frame_1"] as [string, ...string[]],
+      }],
+      localEventObservations: [{
+        id: "local_1",
+        eventCandidateId: "candidate_1",
+        partitionId: "partition_1",
+        startMs: 10_000,
+        peakMs: 12_000,
+        endMs: 15_000,
+        subject: "玩家",
+        action: "完成关键操作",
+        result: "出现胜利提示",
+        evidenceIds: ["frame_1"] as [string, ...string[]],
+        frameReferences: [{ timestampMs: 12_000, role: "peak" as const, evidenceIds: ["frame_1"] as [string, ...string[]] }],
+        confidence: 0.9,
+        uncertainty: [],
+      }],
+      globalUnderstanding: {
+        status: "completed" as const,
+        theme: "游戏挑战",
+        contentStructure: ["行动", "结果"],
+        entities: ["玩家"],
+        keyEventIds: ["local_1"] as [string, ...string[]],
+        valueOpportunities: ["展示结果"],
+        missingContext: [],
+        risks: [],
+        evidenceIds: ["frame_1"] as [string, ...string[]],
+        confidence: 0.88,
+      },
+      warnings: [],
+      provider: "openai",
+      providerVersion: "gpt-test",
+    }));
+    const coordinator = createAnalysisCoordinator({
+      analyzeBase: async () => makeBundle(asset.id),
+      runEventPipeline,
+      runSemanticUnderstanding: null,
+    });
+
+    const result = await coordinator.analyze({ assetId: asset.id, requireLlm: true });
+
+    expect(runEventPipeline).toHaveBeenCalledOnce();
+    expect(result.bundle.analysisPartitions).toHaveLength(1);
+    expect(result.bundle.eventCandidates).toHaveLength(1);
+    expect(result.bundle.localEventObservations).toHaveLength(1);
+    expect(result.bundle.globalUnderstanding?.theme).toBe("游戏挑战");
+    expect(result.bundle.semanticSegments).toEqual([
+      expect.objectContaining({ id: "local_1", summary: "玩家完成关键操作，出现胜利提示" }),
+    ]);
+    expect(result.bundle.stageCosts.global_understanding.status).toBe("completed");
+    expect(result.bundle.providerVersions.event_understanding).toBe("openai@gpt-test");
+  });
+
+  test("marks event understanding degraded when any analysis partition fails", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      durationMs: 120_000,
+      storagePath: "/tmp/partial-event-pipeline.mp4",
+    });
+    const coordinator = createAnalysisCoordinator({
+      analyzeBase: async () => makeBundle(asset.id),
+      runEventPipeline: async () => ({
+        partitions: [
+          { id: "partition_1", startMs: 0, endMs: 60_000, overlapBeforeMs: 0, overlapAfterMs: 0, status: "completed" as const },
+          { id: "partition_2", startMs: 60_000, endMs: 120_000, overlapBeforeMs: 0, overlapAfterMs: 0, status: "failed" as const },
+        ],
+        eventCandidates: [{
+          id: "candidate_partial",
+          partitionId: "partition_1",
+          startMs: 10_000,
+          peakMs: 12_000,
+          endMs: 15_000,
+          score: 0.9,
+          signalScores: { motion: 0.9 },
+          reasons: ["motion" as const],
+          evidenceIds: ["frame_partial"] as [string, ...string[]],
+        }],
+        localEventObservations: [{
+          id: "local_partial",
+          eventCandidateId: "candidate_partial",
+          partitionId: "partition_1",
+          startMs: 10_000,
+          peakMs: 12_000,
+          endMs: 15_000,
+          subject: "玩家",
+          action: "完成操作",
+          result: "出现结果",
+          evidenceIds: ["frame_partial"] as [string, ...string[]],
+          frameReferences: [{ timestampMs: 12_000, role: "peak" as const, evidenceIds: ["frame_partial"] as [string, ...string[]] }],
+          confidence: 0.8,
+          uncertainty: [],
+        }],
+        globalUnderstanding: {
+          status: "completed" as const,
+          theme: "部分分析",
+          contentStructure: [],
+          entities: [],
+          keyEventIds: ["local_partial"] as [string, ...string[]],
+          valueOpportunities: [],
+          missingContext: [],
+          risks: [],
+          evidenceIds: ["frame_partial"] as [string, ...string[]],
+          confidence: 0.7,
+        },
+        warnings: ["partition_2: extraction failed"],
+        provider: "openai",
+        providerVersion: "gpt-test",
+      }),
+      runSemanticUnderstanding: null,
+    });
+
+    const result = await coordinator.analyze({ assetId: asset.id });
+
+    expect(result.bundle.stageCosts.global_understanding).toMatchObject({
+      status: "degraded",
+      reason: "partition_failures",
+    });
+    expect(result.bundle.stageCosts.semantic_understanding).toMatchObject({
+      status: "degraded",
+      reason: "partition_failures",
+    });
+    expect(result.bundle.technicalMetadata.semanticUnderstandingNeedsReview).toBe(true);
+    expect(result.bundle.degradedReasons).toContain("partition_failures");
+  });
+
+  test("persists partition checkpoints and supplies them when retrying an interrupted analysis", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      durationMs: 60_000,
+      storagePath: "/tmp/resume.mp4",
+    });
+    const partition = { id: "partition_1", startMs: 0, endMs: 60_000, overlapBeforeMs: 0, overlapAfterMs: 0, status: "completed" as const };
+    const eventCandidate = {
+      id: "candidate_resume",
+      partitionId: partition.id,
+      startMs: 1_000,
+      peakMs: 2_000,
+      endMs: 3_000,
+      score: 0.8,
+      signalScores: { motion: 0.8 },
+      reasons: ["motion" as const],
+      evidenceIds: ["frame_resume"] as [string, ...string[]],
+    };
+    const localEvent = {
+      id: "local_resume",
+      eventCandidateId: eventCandidate.id,
+      partitionId: partition.id,
+      startMs: 1_000,
+      peakMs: 2_000,
+      endMs: 3_000,
+      subject: "主体",
+      action: "动作",
+      result: "结果",
+      evidenceIds: ["frame_resume"] as [string, ...string[]],
+      frameReferences: [{ timestampMs: 2_000, role: "peak" as const, evidenceIds: ["frame_resume"] as [string, ...string[]] }],
+      confidence: 0.8,
+      uncertainty: [],
+    };
+    const interrupted = createAnalysisCoordinator({
+      analyzeBase: async () => makeBundle(asset.id),
+      runEventPipeline: async (input) => {
+        await input.onCheckpoint?.({ partitions: [partition], eventCandidates: [eventCandidate], localEventObservations: [localEvent] });
+        throw new Error("process interrupted");
+      },
+      runSemanticUnderstanding: null,
+    });
+
+    await expect(interrupted.analyze({ assetId: asset.id })).rejects.toThrow("process interrupted");
+    expect(getLatestVideoAnalysisBundleForAsset(asset.id)?.technicalMetadata.eventPipelineComplete).toBe(false);
+
+    const resumedPipeline = vi.fn(async (input: any) => ({
+      partitions: input.resume.partitions,
+      eventCandidates: input.resume.eventCandidates,
+      localEventObservations: input.resume.localEventObservations,
+      globalUnderstanding: {
+        status: "completed" as const,
+        theme: "恢复成功",
+        contentStructure: [],
+        entities: [],
+        keyEventIds: ["local_resume"] as [string, ...string[]],
+        valueOpportunities: [],
+        missingContext: [],
+        risks: [],
+        evidenceIds: ["frame_resume"] as [string, ...string[]],
+        confidence: 0.8,
+      },
+      warnings: [],
+      provider: "openai",
+      providerVersion: "test",
+    }));
+    const resumed = createAnalysisCoordinator({
+      analyzeBase: async () => makeBundle(asset.id),
+      runEventPipeline: resumedPipeline,
+      runSemanticUnderstanding: null,
+    });
+
+    const result = await resumed.analyze({ assetId: asset.id });
+
+    expect(resumedPipeline.mock.calls[0]?.[0].resume.partitions).toEqual([partition]);
+    expect(result.bundle.globalUnderstanding?.theme).toBe("恢复成功");
+    expect(result.bundle.technicalMetadata.eventPipelineComplete).toBe(true);
+  });
+
   test("fails explicitly instead of producing a deterministic portrait path when LLM is required", async () => {
     const asset = createVideoAsset({
       source: "local",
@@ -216,6 +446,42 @@ describe("AnalysisCoordinator", () => {
     expect(runVisualAnalysis).not.toHaveBeenCalled();
     expect(result.bundle.stageCosts.asr).toMatchObject({ status: "skipped", reason: "sufficient_evidence" });
     expect(result.bundle.stageCosts.visual_llm).toMatchObject({ status: "skipped", reason: "sufficient_evidence" });
+  });
+
+  test("does not treat the local event pipeline as available for an asset without local media", async () => {
+    const asset = createVideoAsset({
+      source: "youtube",
+      inputType: "url",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Remote video",
+      durationMs: 60_000,
+    });
+    const runEventPipeline = vi.fn();
+    const coordinator = createAnalysisCoordinator({
+      analyzeBase: async () => makeBundle(asset.id, {
+        metadata: { durationMs: 60_000, source: "youtube" },
+        transcriptText: undefined,
+        transcriptSegments: [],
+        transcriptQuality: {
+          score: 0,
+          label: "poor",
+          subtitleCoverage: 0,
+          coverageRatio: 0,
+          timestampPrecision: "none",
+          issueFlags: ["missing_transcript"],
+        },
+        signals: [{ kind: "sceneChange", startMs: 10_000, endMs: 12_000, score: 0.8 }],
+        classification: { contentType: "unknown", confidence: 0.2, reasons: [] },
+      }),
+      acquireTranscript: async () => ({}),
+      runEventPipeline,
+      runSemanticUnderstanding: null,
+    });
+
+    await expect(coordinator.analyze({ assetId: asset.id, requireLlm: true })).rejects.toMatchObject({ status: 503 });
+
+    expect(runEventPipeline).not.toHaveBeenCalled();
   });
 
   test("passes only transcript gaps and budgeted candidate windows to expensive stages", async () => {

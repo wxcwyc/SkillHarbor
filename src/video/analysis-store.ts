@@ -632,9 +632,12 @@ function buildStageCosts(bundle: VideoAnalysisBundle): VideoAnalysisStageCosts {
   };
 }
 
-function normalizeBundle(input: VideoAnalysisBundle): StoredVideoAnalysisBundle {
-  const id = makeUniqueId(input.id);
-  const version = getNextVersion(input.assetId);
+function normalizeBundle(
+  input: VideoAnalysisBundle,
+  identity?: Pick<StoredVideoAnalysisBundle, "id" | "version" | "createdAt">,
+): StoredVideoAnalysisBundle {
+  const id = identity?.id ?? makeUniqueId(input.id);
+  const version = identity?.version ?? getNextVersion(input.assetId);
   const transcriptSegments = buildTranscriptSegments(input);
   const transcriptQuality = input.transcriptQuality
     ? structuredClone(input.transcriptQuality)
@@ -685,8 +688,33 @@ function normalizeBundle(input: VideoAnalysisBundle): StoredVideoAnalysisBundle 
     analysisPolicyVersion: input.analysisPolicyVersion ?? DEFAULT_POLICY_VERSION,
     stageCosts,
     totalCostUnits,
-    createdAt: input.createdAt || nowIso(),
+    createdAt: identity?.createdAt ?? (input.createdAt || nowIso()),
   };
+}
+
+export function saveVideoAnalysisCheckpoint(bundle: VideoAnalysisBundle, checkpointId?: string) {
+  ensureLoaded();
+  if (!hasValidEventAnalysisFields(bundle)) {
+    throw new Error("Invalid video analysis bundle");
+  }
+  const existing = checkpointId ? bundles.get(checkpointId) : undefined;
+  if (checkpointId && !existing) {
+    throw new Error("Missing video analysis checkpoint");
+  }
+  if (existing && existing.assetId !== bundle.assetId) {
+    throw new Error("Video analysis checkpoint asset mismatch");
+  }
+  const normalized = normalizeBundle(bundle, existing && {
+    id: existing.id,
+    version: existing.version,
+    createdAt: existing.createdAt,
+  });
+  if (!isStoredVideoAnalysisBundle(normalized)) {
+    throw new Error("Invalid video analysis bundle");
+  }
+  bundles.set(normalized.id, cloneBundle(normalized));
+  persist();
+  return cloneBundle(normalized);
 }
 
 export function saveVideoAnalysisBundle(bundle: VideoAnalysisBundle, options: { jobId?: string } = {}) {
