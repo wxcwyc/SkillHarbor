@@ -2,6 +2,7 @@
 
 **日期：** 2026-07-22  
 **状态：** 已确认  
+**实施状态：** 自动化链路已完成；真实媒体回归样本待纳入仓库
 **上位方案：** `docs/plans/2026-07-15-videoops-content-to-campaign-system-design.md`  
 **目标：** 用低成本技术信号召回视频事件，以有限的多帧 LLM 分析生成可验证的结构化事件和 VideoPortrait，不把完整视频交给模型。
 
@@ -235,4 +236,3 @@ type EventFrameGroup = {
 8. 分析失败不会退回只含 `sceneChange/silenceBreak` 名称的伪画像。
 9. VideoPortrait 能呈现具体发生内容、时间证据、价值点、可剪机会和不确定性。
 10. 不新增 CLIP、向量数据库或目标检测运行依赖。
-

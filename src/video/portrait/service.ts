@@ -82,6 +82,10 @@ function videoEvidenceIds(bundle: StoredVideoAnalysisBundle) {
     const hasVisualObservation = signal.kind === "metadata" && signal.evidence?.source === "visual_model" && Boolean(signal.text?.trim());
     if (hasFrameText || hasVisualObservation) ids.add(`signal_${signal.kind}_${index + 1}`);
   });
+  bundle.localEventObservations?.forEach((observation) => {
+    observation.evidenceIds.forEach((id) => ids.add(id));
+    observation.frameReferences.forEach((frame) => frame.evidenceIds.forEach((id) => ids.add(id)));
+  });
   return ids;
 }
 
