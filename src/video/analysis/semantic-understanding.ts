@@ -1,7 +1,7 @@
 import type { ResolvedLlmConnection } from "../../llm/auth/types";
 import { requestProviderStructuredJson } from "../../llm/provider";
 import type { HighlightSignal } from "../../youtube/highlights/signals/types";
-import type { VideoSemanticEvidenceKind, VideoSemanticSegment, VideoTranscriptSegment } from "../analysis-types";
+import type { VideoLocalEventObservation, VideoSemanticEvidenceKind, VideoSemanticSegment, VideoTranscriptSegment } from "../analysis-types";
 import type { VideoContentType } from "../types";
 import type { AnalysisTimeRange } from "./policy";
 import { resolveVideoOpsLlmConnection } from "../llm-connection";
@@ -80,6 +80,27 @@ type SemanticUnderstandingDependencies = {
 
 const ALLOWED_RECOMMENDED_USES = new Set(["hook", "context", "proof", "payoff", "transition"]);
 const ALLOWED_EVIDENCE_KINDS = new Set(["transcript", "asr", "frameOcr", "visual"]);
+
+export function localObservationsToSemanticSegments(
+  observations: VideoLocalEventObservation[],
+): VideoSemanticSegment[] {
+  return observations.map((observation) => ({
+    id: observation.id,
+    startMs: observation.startMs,
+    endMs: observation.endMs,
+    summary: [observation.subject, observation.action].join("") +
+      (observation.result ? `，${observation.result}` : ""),
+    evidenceIds: [...observation.evidenceIds],
+    label: observation.eventType,
+    eventType: observation.eventType,
+    outcome: observation.result || undefined,
+    valueDimensions: observation.valueDimensions,
+    recommendedUses: observation.recommendedUses,
+    avoidReasons: observation.avoidReasons,
+    confidence: observation.confidence,
+    evidenceKinds: ["visual"],
+  }));
+}
 
 function uniqueStrings(values: string[] | undefined, limit = 12) {
   return [...new Set((values ?? []).filter((value) => typeof value === "string" && value.trim().length > 0).map((value) => value.trim()))].slice(0, limit);

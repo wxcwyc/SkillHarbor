@@ -1,0 +1,129 @@
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+import {
+  __resetLocalEventUnderstandingCacheForTests,
+  createLocalEventUnderstandingService,
+} from "../../src/video/analysis/local-event-understanding";
+import type { VideoEventCandidate } from "../../src/video/analysis-types";
+import type { EventFrameGroup } from "../../src/video/analysis/event-frame-groups";
+
+const connection = {
+  provider: "openai" as const,
+  authType: "api-key" as const,
+  state: "connected" as const,
+  model: "gpt-5.4-mini",
+  baseUrl: "https://example.invalid/v1/responses",
+  headers: { Authorization: "Bearer test" },
+};
+
+function candidate(id: string, startMs = 10_000): VideoEventCandidate {
+  return {
+    id,
+    partitionId: "partition_1",
+    startMs,
+    peakMs: startMs + 2_000,
+    endMs: startMs + 5_000,
+    score: 0.82,
+    signalScores: { motion: 0.9, audio: 0.7 },
+    reasons: ["motion", "audio"],
+    evidenceIds: [`signal_${id}`],
+  };
+}
+
+function frameGroup(event: VideoEventCandidate): EventFrameGroup {
+  return {
+    candidateId: event.id,
+    partitionId: event.partitionId,
+    frames: [
+      { timestampMs: event.startMs + 500, role: "before", evidenceIds: event.evidenceIds, frameHash: `before_${event.id}`, image: new Blob(["before"]) },
+      { timestampMs: event.peakMs, role: "peak", evidenceIds: event.evidenceIds, frameHash: `peak_${event.id}`, image: new Blob(["peak"]) },
+      { timestampMs: event.endMs - 500, role: "after", evidenceIds: event.evidenceIds, frameHash: `after_${event.id}`, image: new Blob(["after"]) },
+    ],
+  };
+}
+
+beforeEach(() => __resetLocalEventUnderstandingCacheForTests());
+
+describe("local event understanding", () => {
+  test("sends one ordered frame group and only overlapping transcript evidence", async () => {
+    const event = candidate("event_1");
+    const requestStructuredJson = vi.fn(async (_payload: any, _options: any) => ({
+      ok: true,
+      data: {
+        subject: "玩家角色",
+        action: "快速转向并交战",
+        result: "画面出现结果反馈",
+        startMs: 10_500,
+        endMs: 14_500,
+        confidence: 0.86,
+        evidenceIds: ["signal_event_1", "transcript_inside"],
+      },
+      model: "gpt-5.4-mini",
+    }));
+    const understand = createLocalEventUnderstandingService({
+      resolveConnection: () => connection,
+      requestStructuredJson,
+    });
+
+    const result = await understand({
+      events: [{ candidate: event, frameGroup: frameGroup(event) }],
+      transcriptSegments: [
+        { id: "transcript_inside", startMs: 11_000, endMs: 13_000, text: "这里完成了关键操作" },
+        { id: "transcript_outside", startMs: 30_000, endMs: 31_000, text: "不应发送" },
+      ],
+    });
+
+    expect(requestStructuredJson).toHaveBeenCalledOnce();
+    const [payload, options] = requestStructuredJson.mock.calls[0]!;
+    expect(payload).not.toHaveProperty("videoPath");
+    expect(JSON.stringify(payload)).toContain("transcript_inside");
+    expect(JSON.stringify(payload)).not.toContain("transcript_outside");
+    expect(payload.frameReferences.map((frame: { role: string }) => frame.role)).toEqual(["before", "peak", "after"]);
+    expect(options.imageUrls).toHaveLength(3);
+    expect(result.observations[0]).toMatchObject({
+      eventCandidateId: "event_1",
+      evidenceIds: ["signal_event_1", "transcript_inside"],
+    });
+  });
+
+  test("rejects invalid event evidence while preserving successful siblings", async () => {
+    const first = candidate("first", 0);
+    const second = candidate("second", 20_000);
+    const requestStructuredJson = vi.fn(async (payload: { candidate: { id: string } }) => ({
+      ok: true,
+      data: payload.candidate.id === "first"
+        ? { subject: "", action: "", result: "", startMs: -1, endMs: 2_000, confidence: 2, evidenceIds: ["invented"] }
+        : { subject: "角色", action: "完成操作", result: "结果出现", startMs: 20_000, endMs: 25_000, confidence: 0.9, evidenceIds: ["signal_second"] },
+      model: "gpt-5.4-mini",
+    }));
+    const understand = createLocalEventUnderstandingService({ resolveConnection: () => connection, requestStructuredJson });
+
+    const result = await understand({
+      events: [
+        { candidate: first, frameGroup: frameGroup(first) },
+        { candidate: second, frameGroup: frameGroup(second) },
+      ],
+      transcriptSegments: [],
+    });
+
+    expect(result.observations).toHaveLength(1);
+    expect(result.observations[0]?.eventCandidateId).toBe("second");
+    expect(result.warnings).toEqual(expect.arrayContaining([expect.stringContaining("first")]));
+  });
+
+  test("caches by frame hashes, local evidence, model, and prompt version", async () => {
+    const event = candidate("cached");
+    const requestStructuredJson = vi.fn(async (_payload: any, _options: any) => ({
+      ok: true,
+      data: { subject: "角色", action: "移动", result: "到达", startMs: 10_000, endMs: 15_000, confidence: 0.8, evidenceIds: ["signal_cached"] },
+      model: "gpt-5.4-mini",
+    }));
+    const understand = createLocalEventUnderstandingService({ resolveConnection: () => connection, requestStructuredJson });
+    const input = { events: [{ candidate: event, frameGroup: frameGroup(event) }], transcriptSegments: [] };
+
+    await understand(input);
+    await understand(input);
+
+    expect(requestStructuredJson).toHaveBeenCalledOnce();
+  });
+});

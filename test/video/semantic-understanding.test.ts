@@ -5,6 +5,7 @@ import {
   createVideoSemanticUnderstandingService,
 } from "../../src/video/analysis/semantic-understanding";
 import type { VideoSemanticSegment } from "../../src/video/analysis-types";
+import { localObservationsToSemanticSegments } from "../../src/video/analysis/semantic-understanding";
 
 function fallbackSegments(): VideoSemanticSegment[] {
   return [
@@ -28,6 +29,33 @@ function fallbackSegments(): VideoSemanticSegment[] {
 }
 
 describe("video semantic understanding service", () => {
+  test("converts validated local observations into downstream semantic segments", () => {
+    const segments = localObservationsToSemanticSegments([{
+      id: "local_1",
+      eventCandidateId: "candidate_1",
+      partitionId: "partition_1",
+      startMs: 1_000,
+      peakMs: 2_000,
+      endMs: 3_000,
+      subject: "玩家",
+      action: "击败敌人",
+      result: "出现胜利提示",
+      evidenceIds: ["frame_1"],
+      frameReferences: [{ timestampMs: 2_000, role: "peak", evidenceIds: ["frame_1"] }],
+      confidence: 0.9,
+      uncertainty: [],
+      eventType: "combat_result",
+      recommendedUses: ["payoff"],
+    }]);
+
+    expect(segments).toEqual([expect.objectContaining({
+      id: "local_1",
+      summary: "玩家击败敌人，出现胜利提示",
+      evidenceIds: ["frame_1"],
+      evidenceKinds: ["visual"],
+    })]);
+  });
+
   test("validates LLM events against duration, allowed evidence ids, candidate windows, and content-only enums", async () => {
     const requestStructuredJson = vi.fn(async () => ({
       ok: true,
