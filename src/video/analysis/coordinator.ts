@@ -82,7 +82,7 @@ type CoordinatorDependencies = {
     windows: AnalysisTimeRange[];
     policy: AnalysisPolicy;
   }) => Promise<VisualStageResult>;
-  runSemanticUnderstanding?: (input: {
+  runSemanticUnderstanding?: ((input: {
     assetId: string;
     durationMs: number;
     contentType: VideoAnalysisBundle["classification"]["contentType"];
@@ -91,7 +91,7 @@ type CoordinatorDependencies = {
     candidateWindows: AnalysisTimeRange[];
     fallbackSegments: NonNullable<VideoAnalysisBundle["semanticSegments"]>;
     supportingContext?: { user?: string[]; official?: string[] };
-  }) => Promise<VideoSemanticUnderstandingResult>;
+  }) => Promise<VideoSemanticUnderstandingResult>) | null;
   researchEntity?: (subject: ResearchSubject) => Promise<{
     status: "completed" | "no_source" | "failed";
     documents: ResearchDocument[];
@@ -105,6 +105,7 @@ export type CoordinateAnalysisInput = {
   force?: boolean;
   depth?: AnalysisDepth;
   researchMode?: "auto" | "off";
+  requireLlm?: boolean;
 };
 
 export type CoordinateAnalysisResult = {
@@ -186,6 +187,12 @@ function providerVersion(result: TranscriptStageResult | VisualStageResult) {
   return [provider, metadata.providerVersion].filter(Boolean).join("@") || undefined;
 }
 
+function isDeterministicSemanticFallback(reason: unknown) {
+  return reason === "llm_not_configured_using_deterministic_semantics" ||
+    reason === "llm_failed_using_deterministic_semantics" ||
+    reason === "llm_output_rejected_using_deterministic_semantics";
+}
+
 function transcriptSignals(bundle: VideoAnalysisBundle): HighlightSignal[] {
   return (bundle.transcriptSegments ?? []).map((segment) => ({
     kind: "transcript",
@@ -209,11 +216,15 @@ function dedupeSignals(signals: HighlightSignal[]) {
   );
 }
 
-function finalizeUnderstanding(bundle: VideoAnalysisBundle, asset: NonNullable<ReturnType<typeof getVideoAsset>>) {
+function finalizeUnderstanding(
+  bundle: VideoAnalysisBundle,
+  asset: NonNullable<ReturnType<typeof getVideoAsset>>,
+  context: EvidenceRecord[] = [],
+) {
   const signals = dedupeSignals([...bundle.signals, ...transcriptSignals(bundle)]);
   const detected = classifyVideoContent({
     title: bundle.metadata.title,
-    description: bundle.metadata.description,
+    description: [bundle.metadata.description, ...context.map((record) => record.text)].filter(Boolean).join("\n"),
     transcriptText: bundle.transcriptText,
     ocrText: bundle.ocrText,
   });
@@ -332,8 +343,9 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
   const acquireTranscript = dependencies.acquireTranscript ?? acquireVideoTranscript;
   const runGapAsr = dependencies.runGapAsr ?? createConfiguredGapAsrService();
   const runVisualAnalysis = dependencies.runVisualAnalysis ?? createConfiguredVisualAnalysisService();
-  const runSemanticUnderstanding =
-    dependencies.runSemanticUnderstanding ?? createConfiguredVideoSemanticUnderstandingService();
+  const runSemanticUnderstanding = Object.prototype.hasOwnProperty.call(dependencies, "runSemanticUnderstanding")
+    ? dependencies.runSemanticUnderstanding ?? undefined
+    : createConfiguredVideoSemanticUnderstandingService();
   const researchEntity = dependencies.researchEntity ?? runEntityResearch;
 
   return {
@@ -341,6 +353,12 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
       const asset = getVideoAsset(input.assetId);
       if (!asset) {
         throw new AnalysisCoordinatorError(404, "Missing video asset");
+      }
+      if (input.requireLlm && !runSemanticUnderstanding) {
+        throw new AnalysisCoordinatorError(
+          503,
+          "视频内容分析需要 LLM。请在模型连接中保存 API Key，或配置 OPENAI_API_KEY。",
+        );
       }
 
       const policy = resolveAnalysisPolicy(input.depth ?? "standard", asset.durationMs ?? 0);
@@ -351,7 +369,11 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
         bundle.pipelineVersion === ANALYSIS_PIPELINE_VERSION &&
         bundle.analysisPolicyVersion === policy.version &&
         bundle.technicalMetadata.assetUpdatedAt === asset.updatedAt &&
-        bundle.technicalMetadata.analysisContextFingerprint === initialContextFingerprint
+        bundle.technicalMetadata.analysisContextFingerprint === initialContextFingerprint &&
+        (!input.requireLlm || (
+          Boolean(bundle.providerVersions?.semantic_understanding) &&
+          !isDeterministicSemanticFallback(bundle.technicalMetadata.semanticUnderstandingDegradedReason)
+        ))
       );
 
       if (!input.force && compatible) {
@@ -489,7 +511,7 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
           );
         }
 
-        bundle = finalizeUnderstanding(bundle, asset);
+        bundle = finalizeUnderstanding(bundle, asset, initialContext);
         const researchWarnings: string[] = [];
         let researchStatus: "skipped" | "completed" | "no_source" | "failed" = "skipped";
         let analysisContext = initialContext;
@@ -534,6 +556,16 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
             supportingContext: supportingContext(analysisContext),
           });
         })();
+        const usedDeterministicFallback = isDeterministicSemanticFallback(semantic.degradedReason);
+        if (input.requireLlm && (!semantic.provider || semantic.semanticSegments.length === 0 || usedDeterministicFallback)) {
+          const noEvidence = semantic.degradedReason === "no_semantic_video_evidence";
+          throw new AnalysisCoordinatorError(
+            noEvidence ? 422 : 502,
+            noEvidence
+              ? "没有足够的字幕、OCR 或画面语义证据，LLM 无法形成可确认的视频信息。请补充资料或检查媒体后重新分析。"
+              : "LLM 视频内容分析失败，未生成可确认的视频信息。请检查模型连接后重试。",
+          );
+        }
         bundle = {
           ...bundle,
           semanticSegments: semantic.semanticSegments,

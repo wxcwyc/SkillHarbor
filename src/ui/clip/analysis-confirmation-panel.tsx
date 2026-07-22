@@ -26,6 +26,15 @@ type Confirmation = {
 type Payload = {
   classification: Classification;
   candidates: Candidate[];
+  information?: {
+    summary: string;
+    transcriptSegments: number;
+    visualObservations: number;
+    supportingContext: number;
+    llmModel?: string;
+    needsReview?: boolean;
+    degradedReason?: string;
+  };
   confirmation?: Confirmation | null;
 };
 
@@ -110,13 +119,27 @@ export function AnalysisConfirmationPanel({
   return (
     <section style={s.root} aria-label="分析确认">
       <div style={s.heading}>
-        <strong>分类与对象</strong>
+        <strong>视频信息</strong>
         <span>{confirmation ? `已确认 ${confirmation.entity.label}` : analysisId ? "待确认" : "待分析"}</span>
       </div>
-      {!analysisId ? <p style={s.hint}>完成分析后确认内容分类和具体对象。</p> : null}
+      {!analysisId ? <p style={s.hint}>系统将结合视频证据、补充资料与可信来源生成内容信息，完成后请核对并修正。</p> : null}
       {payload ? (
         <>
-          <label style={s.field}>内容分类
+          {payload.information ? (
+            <div style={s.information}>
+              <p>{payload.information.summary}</p>
+              <small>
+                {payload.information.llmModel ? `LLM ${payload.information.llmModel}` : "LLM 未记录"}
+                {` · 字幕 ${payload.information.transcriptSegments} · 视觉 ${payload.information.visualObservations} · 补充资料 ${payload.information.supportingContext}`}
+              </small>
+              {payload.information.needsReview ? (
+                <span style={s.reviewWarning}>
+                  部分结果需要人工复核{payload.information.degradedReason ? `：${payload.information.degradedReason}` : ""}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+          <label style={s.field}>内容类型（可修正）
             <select aria-label="内容分类" style={s.control} value={contentType} onChange={(event) => setContentType(event.target.value)}>
               {CONTENT_TYPES.map((value) => <option key={value} value={value}>{value}</option>)}
             </select>
@@ -134,16 +157,16 @@ export function AnalysisConfirmationPanel({
               ))}
             </div>
           ) : null}
-          <label style={s.field}>对象名称
+          <label style={s.field}>识别对象（可修正）
             <input aria-label="对象名称" style={s.control} value={label} onChange={(event) => { setLabel(event.target.value); setCandidateId(""); }} placeholder="游戏、产品、人物、地点或主题" />
           </label>
-          <label style={s.field}>对象类型
+          <label style={s.field}>对象类型（可修正）
             <select aria-label="对象类型" style={s.control} value={entityType} onChange={(event) => { setEntityType(event.target.value); setCandidateId(""); }}>
               {ENTITY_TYPES.map((value) => <option key={value} value={value}>{value}</option>)}
             </select>
           </label>
           <button type="button" style={s.button} disabled={busy || !label.trim()} onClick={() => void confirm()}>
-            {busy ? "确认中..." : "确认分类与对象"}
+            {busy ? "确认中..." : "确认视频信息"}
           </button>
         </>
       ) : null}
@@ -156,6 +179,8 @@ const s: Record<string, React.CSSProperties> = {
   root: { display: "flex", flexDirection: "column", gap: 8, padding: 12, borderTop: "1px solid rgba(255,255,255,0.08)" },
   heading: { display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, color: "rgba(255,255,255,0.7)" },
   hint: { margin: 0, fontSize: 11, color: "rgba(255,255,255,0.42)", lineHeight: 1.45 },
+  information: { display: "grid", gap: 5, padding: 9, border: "1px solid rgba(255,255,255,0.1)", borderRadius: 4, background: "rgba(255,255,255,0.035)", color: "rgba(255,255,255,0.78)", fontSize: 12, lineHeight: 1.55 },
+  reviewWarning: { color: "#e8aa72", fontSize: 11 },
   field: { display: "grid", gap: 4, fontSize: 11, color: "rgba(255,255,255,0.48)" },
   control: { width: "100%", minWidth: 0, height: 30, borderRadius: 4, border: "1px solid rgba(255,255,255,0.12)", background: "#201814", color: "inherit", padding: "0 8px", fontSize: 12 },
   reasons: { display: "grid", gap: 3, fontSize: 11, color: "rgba(255,255,255,0.5)" },

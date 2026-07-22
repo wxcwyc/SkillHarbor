@@ -1,5 +1,4 @@
 import { getStoredVideoAnalysisBundle } from "../analysis-store";
-import { resolveApiKeyConnection } from "../../llm/auth/api-key";
 import { requestProviderStructuredJson } from "../../llm/provider";
 import { resolveContentProfile } from "../content-profiles";
 import { getEntityProfile, getVideoAnalysisConfirmation } from "../entities/store";
@@ -7,6 +6,7 @@ import { listEvidenceRecords } from "../evidence/store";
 import type { EvidenceRecord } from "../evidence/types";
 import { getVideoOpsJob, updateVideoOpsJob } from "../job-store";
 import type { StoredVideoAnalysisBundle } from "../types";
+import { resolveVideoOpsLlmConnection } from "../llm-connection";
 import { createVideoPortrait } from "./store";
 import type { CreateVideoPortraitInput, VideoPortraitTimelineUnit } from "./types";
 
@@ -28,13 +28,9 @@ type PortraitServiceDependencies = {
 };
 
 function configuredAggregator(): PortraitServiceDependencies["aggregate"] {
-  const apiKey = (process.env.OPENAI_API_KEY ?? process.env.SKILLHARBOR_LLM_API_KEY)?.trim();
-  if (!apiKey) return undefined;
-  const model = process.env.SKILLHARBOR_LLM_MODEL ?? "gpt-5.4";
-  const connection = resolveApiKeyConnection({
-    apiKey,
-    baseUrl: process.env.SKILLHARBOR_OPENAI_BASE_URL ?? process.env.SKILLHARBOR_LLM_BASE_URL,
-  }, { enabled: true, model });
+  const connection = resolveVideoOpsLlmConnection();
+  if (!connection) return undefined;
+  const model = connection.model;
   return async (input) => {
     const result = await requestProviderStructuredJson<PortraitAggregation>(input, {
       connection,

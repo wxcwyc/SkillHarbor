@@ -93,6 +93,7 @@ export function VideoOpsJobWorkspace({ initialJob: job, initialSourceAssets: sou
                 initialAnalysisId={analysisIdsByAsset[selectedAsset.id]}
                 workflowStage={stage}
                 onWorkflowStateChange={handleWorkflowStateChange}
+                onWorkflowStageRequest={setStage}
                 onAnalysisComplete={(assetId, analysisId) => {
                   setAnalysisIdsByAsset((current) => ({ ...current, [assetId]: analysisId }));
                   setStage("analysis");

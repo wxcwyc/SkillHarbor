@@ -6,7 +6,7 @@ import { buildEntityCandidatesFromAnalysis } from "../../../../../../src/video/e
 import { confirmAnalysisEntity, getVideoAnalysisConfirmation } from "../../../../../../src/video/entities/store";
 import type { EntityProfileType } from "../../../../../../src/video/entities/types";
 import { getVideoAsset } from "../../../../../../src/video/asset-store";
-import type { VideoClassification, VideoContentType, VideoObjective } from "../../../../../../src/video/types";
+import type { StoredVideoAnalysisBundle, VideoClassification, VideoContentType, VideoObjective } from "../../../../../../src/video/types";
 import { isSafePublicHttpsUrl } from "../../../../../../src/video/research/registry";
 import { markVideoPortraitsStaleForAssociation } from "../../../../../../src/video/portrait/staleness";
 import { recordVideoAuditEventSafe } from "../../../../../../src/video/audit/store";
@@ -109,6 +109,32 @@ function resolveAnalysis(analysisId: string) {
   return { bundle, candidates };
 }
 
+function analysisInformation(bundle: StoredVideoAnalysisBundle) {
+  const semanticSummary = bundle.semanticSegments
+    .map((segment) => segment.summary?.trim())
+    .filter((value): value is string => Boolean(value))
+    .slice(0, 3)
+    .join("；");
+  const contextSnapshot = bundle.technicalMetadata.analysisContextSnapshot;
+  const needsReview = bundle.technicalMetadata.semanticUnderstandingNeedsReview === true;
+  const degradedReason = typeof bundle.technicalMetadata.semanticUnderstandingDegradedReason === "string"
+    ? bundle.technicalMetadata.semanticUnderstandingDegradedReason
+    : undefined;
+  const visualObservations = bundle.signals.filter((signal) =>
+    signal.kind === "frameOcr" || signal.evidence?.source === "visual_model"
+  ).length;
+
+  return {
+    summary: semanticSummary || bundle.visualSummary?.trim() || bundle.transcriptText?.trim().slice(0, 500) || bundle.metadata.title || "暂无可确认的视频摘要",
+    transcriptSegments: bundle.transcriptSegments.length,
+    visualObservations,
+    supportingContext: Array.isArray(contextSnapshot) ? contextSnapshot.length : 0,
+    llmModel: bundle.providerVersions.semantic_understanding,
+    needsReview,
+    degradedReason,
+  };
+}
+
 export async function GET(
   _request: Request,
   context: { params: Promise<{ analysisId: string }> },
@@ -122,6 +148,7 @@ export async function GET(
     analysisId: resolved.bundle.id,
     classification: resolved.bundle.classification,
     candidates: resolved.candidates,
+    information: analysisInformation(resolved.bundle),
     confirmation: getVideoAnalysisConfirmation(resolved.bundle.id),
   });
 }

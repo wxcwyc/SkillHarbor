@@ -33,6 +33,15 @@ describe("AnalysisConfirmationPanel", () => {
         sourceKinds: ["title", "ocr"],
         evidence: [{ kind: "title", text: "Valorant ranked match", weight: 4 }],
       }],
+      information: {
+        summary: "Valorant 排位赛中展示残局处理与关键击杀。",
+        transcriptSegments: 4,
+        visualObservations: 6,
+        supportingContext: 1,
+        llmModel: "gpt-5.4",
+        needsReview: true,
+        degradedReason: "llm_output_partially_validated",
+      },
       confirmation: null,
     }), { status: 200, headers: { "content-type": "application/json" } }));
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
@@ -43,8 +52,12 @@ describe("AnalysisConfirmationPanel", () => {
     render(<AnalysisConfirmationPanel analysisId="analysis_1" />);
 
     expect(await screen.findByText("标题和画面出现 Valorant")).toBeInTheDocument();
+    expect(screen.getByText("Valorant 排位赛中展示残局处理与关键击杀。")).toBeInTheDocument();
+    expect(screen.getByText(/LLM gpt-5.4/)).toBeInTheDocument();
+    expect(screen.getByText(/补充资料 1/)).toBeInTheDocument();
+    expect(screen.getByText(/部分结果需要人工复核/)).toBeInTheDocument();
     expect(screen.getByText(/title.*ocr/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "确认分类与对象" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认视频信息" }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
@@ -85,7 +98,7 @@ describe("AnalysisConfirmationPanel", () => {
     fireEvent.change(screen.getByLabelText("内容分类"), { target: { value: "game" } });
     fireEvent.change(screen.getByLabelText("对象类型"), { target: { value: "game" } });
     fireEvent.change(name, { target: { value: "王者荣耀" } });
-    fireEvent.click(screen.getByRole("button", { name: "确认分类与对象" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认视频信息" }));
 
     expect(await screen.findByText("已确认 王者荣耀")).toBeInTheDocument();
   });

@@ -5,16 +5,19 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { VideoOpsJobWorkspace } from "../../src/ui/clip/video-ops-job-workspace";
 
 vi.mock("../../src/ui/clip/video-editor", () => ({
-  VideoEditor: ({ videoId, initialJobId, initialAnalysisId, workflowStage, onWorkflowStateChange }: {
+  VideoEditor: ({ videoId, initialJobId, initialAnalysisId, workflowStage, onWorkflowStateChange, onWorkflowStageRequest }: {
     videoId: string;
     initialJobId?: string;
     initialAnalysisId?: string;
     workflowStage?: string;
     onWorkflowStateChange?: (assetId: string, state: unknown) => void;
+    onWorkflowStageRequest?: (stage: string) => void;
   }) => (
     <div>
       <span>editor:{videoId}:{initialJobId}:{initialAnalysisId ?? "none"}</span>
       <span>stage:{workflowStage ?? "unset"}</span>
+      <button type="button" onClick={() => onWorkflowStageRequest?.("analysis")}>start-analysis</button>
+      <button type="button" onClick={() => onWorkflowStageRequest?.("portrait")}>confirm-info</button>
       <button type="button" onClick={() => onWorkflowStateChange?.(videoId, {
         analysisReady: true,
         entityConfirmed: true,
@@ -135,5 +138,21 @@ describe("VideoOpsJobWorkspace", () => {
 
     expect(screen.getByText("editor:video_asset_2:videoops_job_123:analysis_2")).toBeInTheDocument();
     expect(screen.getByText("stage:source_context")).toBeInTheDocument();
+  });
+
+  test("moves to analysis immediately and to portrait after video information confirmation", () => {
+    render(
+      <VideoOpsJobWorkspace
+        initialJob={makeJob()}
+        initialSourceAssets={makeAssets()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "start-analysis" }));
+    expect(screen.getByText("stage:analysis")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "report-ready" }));
+    fireEvent.click(screen.getByRole("button", { name: "confirm-info" }));
+    expect(screen.getByText("stage:portrait")).toBeInTheDocument();
   });
 });

@@ -6,10 +6,12 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { resolveApiKeyConnection } from "../../llm/auth/api-key";
+import type { ResolvedLlmConnection } from "../../llm/auth/types";
 import { requestProviderStructuredJson } from "../../llm/provider";
 import { resolveFfmpegBinaries, type FfmpegExecFile } from "../../youtube/highlights/signals/ffmpeg";
 import type { HighlightSignal } from "../../youtube/highlights/signals/types";
 import { getVideoAsset } from "../asset-store";
+import { resolveVideoOpsLlmConnection } from "../llm-connection";
 import {
   readJsonRecordFile,
   removeJsonRecordFile,
@@ -317,12 +319,13 @@ async function imageDataUrl(image: Blob) {
 }
 
 export function createOpenAiVisualAnalyzer(options: {
-  apiKey: string;
+  apiKey?: string;
   model?: string;
   baseUrl?: string;
+  connection?: ResolvedLlmConnection;
 }): AnalyzeFrames {
   const model = options.model ?? process.env.SKILLHARBOR_VISION_MODEL ?? process.env.SKILLHARBOR_LLM_MODEL ?? "gpt-5.4";
-  const connection = resolveApiKeyConnection({
+  const connection = options.connection ?? resolveApiKeyConnection({
     apiKey: options.apiKey,
     baseUrl: options.baseUrl ?? "https://api.openai.com/v1/responses",
   }, { enabled: true, model });
@@ -359,15 +362,14 @@ export function createOpenAiVisualAnalyzer(options: {
 }
 
 export function createConfiguredVisualAnalysisService() {
-  const apiKey = (process.env.OPENAI_API_KEY ?? process.env.SKILLHARBOR_LLM_API_KEY)?.trim();
-  if (!apiKey) return undefined;
   const model = process.env.SKILLHARBOR_VISION_MODEL ?? process.env.SKILLHARBOR_LLM_MODEL ?? "gpt-5.4";
+  const connection = resolveVideoOpsLlmConnection({ model });
+  if (!connection) return undefined;
   return createVisualAnalysisService({
     extractFrames: createFfmpegVisualFrameExtractor(),
     analyzeFrames: createOpenAiVisualAnalyzer({
-      apiKey,
       model,
-      baseUrl: process.env.SKILLHARBOR_OPENAI_BASE_URL,
+      connection,
     }),
     model,
   });

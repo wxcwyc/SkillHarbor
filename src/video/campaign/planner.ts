@@ -1,4 +1,3 @@
-import { resolveApiKeyConnection } from "../../llm/auth/api-key";
 import { requestProviderStructuredJson } from "../../llm/provider";
 import { refreshCreativeBriefStaleness } from "../brief/service";
 import type { CreativeBrief } from "../brief/types";
@@ -12,6 +11,7 @@ import type { VideoSource } from "../types";
 import { createCampaignPlan } from "./store";
 import type { CampaignOutputPlan, CampaignTimelineClip, CreateCampaignPlanInput } from "./types";
 import { createOutputPlansForCampaign } from "../output-plan/store";
+import { resolveVideoOpsLlmConnection } from "../llm-connection";
 
 export type CampaignStrategyOutput = {
   angle: string;
@@ -42,13 +42,9 @@ type CampaignPlannerDependencies = {
 };
 
 function configuredStrategist(): CampaignPlannerDependencies["strategize"] {
-  const apiKey = (process.env.OPENAI_API_KEY ?? process.env.SKILLHARBOR_LLM_API_KEY)?.trim();
-  if (!apiKey) return undefined;
-  const model = process.env.SKILLHARBOR_LLM_MODEL ?? "gpt-5.4";
-  const connection = resolveApiKeyConnection({
-    apiKey,
-    baseUrl: process.env.SKILLHARBOR_OPENAI_BASE_URL ?? process.env.SKILLHARBOR_LLM_BASE_URL,
-  }, { enabled: true, model });
+  const connection = resolveVideoOpsLlmConnection();
+  if (!connection) return undefined;
+  const model = connection.model;
   return async (input) => {
     const result = await requestProviderStructuredJson<{ outputs?: CampaignStrategyOutput[] }>({
       portrait: {

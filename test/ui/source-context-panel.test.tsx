@@ -30,8 +30,8 @@ describe("SourceContextPanel", () => {
     expect(JSON.parse(post?.[1]?.body as string)).not.toHaveProperty("analysisBundleId");
 
     fireEvent.click(screen.getByRole("button", { name: "开始深度分析" }));
-    fireEvent.click(screen.getByRole("button", { name: "无补充资料，直接分析" }));
-    expect(onStartAnalysis).toHaveBeenNthCalledWith(1, { researchMode: "auto", depth: "deep" });
-    expect(onStartAnalysis).toHaveBeenNthCalledWith(2, { researchMode: "auto", depth: "standard" });
+    fireEvent.click(screen.getByRole("button", { name: "标准分析" }));
+    expect(onStartAnalysis).toHaveBeenNthCalledWith(1, { researchMode: "auto", depth: "deep", requireLlm: true });
+    expect(onStartAnalysis).toHaveBeenNthCalledWith(2, { researchMode: "auto", depth: "standard", requireLlm: true });
   });
 });

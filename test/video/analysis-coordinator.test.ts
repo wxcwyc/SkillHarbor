@@ -44,6 +44,89 @@ beforeEach(() => {
 });
 
 describe("AnalysisCoordinator", () => {
+  test("fails explicitly instead of producing a deterministic portrait path when LLM is required", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "LLM required",
+      durationMs: 10_000,
+    });
+    const analyzeBase = vi.fn(async () => makeBundle(asset.id));
+    const coordinator = createAnalysisCoordinator({ analyzeBase, runSemanticUnderstanding: null });
+
+    await expect(coordinator.analyze({ assetId: asset.id, requireLlm: true })).rejects.toMatchObject({
+      status: 503,
+      message: expect.stringContaining("LLM"),
+    });
+    expect(analyzeBase).not.toHaveBeenCalled();
+  });
+
+  test("rejects deterministic fallback when configured LLM output is unusable", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Invalid LLM result",
+      durationMs: 10_000,
+    });
+    const coordinator = createAnalysisCoordinator({
+      analyzeBase: async () => makeBundle(asset.id),
+      runSemanticUnderstanding: async (input) => ({
+        semanticSegments: input.fallbackSegments,
+        warnings: ["invalid structured output"],
+        degradedReason: "llm_output_rejected_using_deterministic_semantics",
+        provider: "openai",
+        providerVersion: "gpt-test",
+        needsReview: true,
+      }),
+    });
+
+    await expect(coordinator.analyze({ assetId: asset.id, requireLlm: true })).rejects.toMatchObject({
+      status: 502,
+      message: expect.stringContaining("LLM"),
+    });
+  });
+
+  test("does not reuse a cached deterministic fallback when LLM is required", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Cached fallback",
+      durationMs: 60_000,
+    });
+    saveVideoAnalysisBundle(makeBundle(asset.id, {
+      pipelineVersion: "videoops.analysis.v1",
+      analysisPolicyVersion: "videoops.analysis.standard.v1",
+      providerVersions: { semantic_understanding: "openai@gpt-old" },
+      technicalMetadata: {
+        assetUpdatedAt: asset.updatedAt,
+        semanticUnderstandingDegradedReason: "llm_output_rejected_using_deterministic_semantics",
+      },
+    }));
+    const analyzeBase = vi.fn(async () => makeBundle(asset.id));
+    const coordinator = createAnalysisCoordinator({
+      analyzeBase,
+      runSemanticUnderstanding: async (input) => ({
+        semanticSegments: input.fallbackSegments,
+        warnings: [],
+        provider: "openai",
+        providerVersion: "gpt-new",
+        needsReview: false,
+      }),
+    });
+
+    const result = await coordinator.analyze({ assetId: asset.id, requireLlm: true });
+
+    expect(result.cacheHit).toBe(false);
+    expect(analyzeBase).toHaveBeenCalledOnce();
+    expect(result.bundle.providerVersions.semantic_understanding).toBe("openai@gpt-new");
+  });
+
   test("reuses a compatible latest analysis unless force is true", async () => {
     const asset = createVideoAsset({
       source: "local",
@@ -478,6 +561,7 @@ describe("AnalysisCoordinator", () => {
     expect(refreshed.cacheHit).toBe(false);
     expect(analyzeBase).toHaveBeenCalledTimes(2);
     expect(runSemanticUnderstanding.mock.calls[0]?.[0]).toMatchObject({ supportingContext: { user: [valid.text], official: [] } });
+    expect(first.bundle.classification.contentType).toBe("seeding");
     expect(first.bundle.technicalMetadata.analysisContextSnapshot).toEqual([
       expect.objectContaining({ id: valid.id, updatedAt: valid.updatedAt }),
     ]);

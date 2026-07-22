@@ -1,9 +1,10 @@
-import { resolveApiKeyConnection } from "../../llm/auth/api-key";
+import type { ResolvedLlmConnection } from "../../llm/auth/types";
 import { requestProviderStructuredJson } from "../../llm/provider";
 import type { HighlightSignal } from "../../youtube/highlights/signals/types";
 import type { VideoSemanticEvidenceKind, VideoSemanticSegment, VideoTranscriptSegment } from "../analysis-types";
 import type { VideoContentType } from "../types";
 import type { AnalysisTimeRange } from "./policy";
+import { resolveVideoOpsLlmConnection } from "../llm-connection";
 
 export type VideoSemanticSupportingContext = {
   user?: string[];
@@ -67,13 +68,13 @@ type StructuredJsonResult = {
 };
 
 type StructuredJsonRequester = (input: unknown, options: {
-  connection: ReturnType<typeof resolveApiKeyConnection>;
+  connection: ResolvedLlmConnection;
   systemPrompt: string;
   usageSource: string;
 }) => Promise<StructuredJsonResult>;
 
 type SemanticUnderstandingDependencies = {
-  resolveConnection?: () => ReturnType<typeof resolveApiKeyConnection>;
+  resolveConnection?: () => ResolvedLlmConnection | null;
   requestStructuredJson?: StructuredJsonRequester;
 };
 
@@ -346,13 +347,9 @@ export function createVideoSemanticUnderstandingService(
 }
 
 export function createConfiguredVideoSemanticUnderstandingService() {
-  const apiKey = (process.env.OPENAI_API_KEY ?? process.env.SKILLHARBOR_LLM_API_KEY)?.trim();
-  if (!apiKey) return undefined;
-  const model = process.env.SKILLHARBOR_LLM_MODEL ?? "gpt-5.4";
+  const connection = resolveVideoOpsLlmConnection();
+  if (!connection) return undefined;
   return createVideoSemanticUnderstandingService({
-    resolveConnection: () => resolveApiKeyConnection({
-      apiKey,
-      baseUrl: process.env.SKILLHARBOR_OPENAI_BASE_URL ?? process.env.SKILLHARBOR_LLM_BASE_URL,
-    }, { enabled: true, model }),
+    resolveConnection: () => connection,
   });
 }

@@ -137,6 +137,7 @@ type Props = {
   workflowStage?: VideoOpsStage;
   onAnalysisComplete?: (assetId: string, analysisId: string) => void;
   onWorkflowStateChange?: (assetId: string, state: VideoEditorWorkflowState) => void;
+  onWorkflowStageRequest?: (stage: VideoOpsStage) => void;
 };
 
 export type VideoEditorWorkflowState = {
@@ -174,6 +175,7 @@ export function VideoEditor({
   workflowStage,
   onAnalysisComplete,
   onWorkflowStateChange,
+  onWorkflowStageRequest,
 }: Props) {
   const sourceMode = getEditorSourceMode(videoId);
   const isYoutubeSource = sourceMode === "youtube";
@@ -519,7 +521,7 @@ export function VideoEditor({
       const analyzeRes = await fetch("/api/video/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ assetId: videoId, jobId: activeJobId, researchMode, ...(depth ? { depth } : {}), ...(force ? { force: true } : {}) })
+        body: JSON.stringify({ assetId: videoId, jobId: activeJobId, researchMode, requireLlm: true, ...(depth ? { depth } : {}), ...(force ? { force: true } : {}) })
       });
       const analyzed = await analyzeRes.json() as {
         bundle?: VideoAnalysisBundle;
@@ -995,7 +997,8 @@ export function VideoEditor({
     setEntityConfirmed(Boolean(confirmation));
     const value = confirmation as { entity?: { label?: string } } | null;
     setConfirmedEntityLabel(value?.entity?.label ?? "");
-  }, []);
+    if (confirmation) onWorkflowStageRequest?.("portrait");
+  }, [onWorkflowStageRequest]);
 
   const handlePortraitStatusChange = useCallback((portrait: VideoPortraitPanelValue | null) => {
     setActivePortrait(portrait);
@@ -1431,6 +1434,7 @@ export function VideoEditor({
               assetId={videoId}
               busy={generating || analysisState === "running"}
               onStartAnalysis={({ researchMode, depth }) => {
+                onWorkflowStageRequest?.("analysis");
                 setGenerating(true);
                 setGenerateError(null);
                 void analyzeVideoAsset(Boolean(activeAnalysisId), researchMode, depth)
