@@ -67,7 +67,7 @@ type VisualCacheRecord = {
   createdAt: string;
 };
 
-type ExtractFrames = (input: {
+export type ExtractFrames = (input: {
   videoPath: string;
   timestampsMs: number[];
 }) => Promise<ExtractedVisualFrame[]>;

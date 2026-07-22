@@ -8,6 +8,11 @@ import {
   type ExtractedVisualFrame,
 } from "../../src/video/analysis/visual";
 
+type ExtractFramesContract = import("../../src/video/analysis/visual").ExtractFrames;
+
+const _extractFramesContract: ExtractFramesContract = async () => [];
+void _extractFramesContract;
+
 beforeEach(() => {
   __resetVideoAssetStoreForTests();
   __resetVisualAnalysisCacheForTests();
