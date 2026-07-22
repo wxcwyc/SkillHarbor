@@ -467,7 +467,9 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
           durationMs: bundle.metadata.durationMs ?? 0,
           budget: policy.visualWindowBudget,
           gapRanges: gaps,
-          signalRanges: bundle.signals.map((signal) => ({ startMs: signal.startMs, endMs: signal.endMs })),
+          signalRanges: [...bundle.signals]
+            .sort((left, right) => right.score - left.score)
+            .map((signal) => ({ startMs: signal.startMs, endMs: signal.endMs, reason: signal.kind })),
         });
         if (
           (!sufficient || policy.forceVisualAnalysis) &&
@@ -559,11 +561,12 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
         const usedDeterministicFallback = isDeterministicSemanticFallback(semantic.degradedReason);
         if (input.requireLlm && (!semantic.provider || semantic.semanticSegments.length === 0 || usedDeterministicFallback)) {
           const noEvidence = semantic.degradedReason === "no_semantic_video_evidence";
+          const failureDetail = semantic.warnings.find((warning) => warning && !warning.startsWith("semantic_understanding degraded:"));
           throw new AnalysisCoordinatorError(
             noEvidence ? 422 : 502,
             noEvidence
               ? "没有足够的字幕、OCR 或画面语义证据，LLM 无法形成可确认的视频信息。请补充资料或检查媒体后重新分析。"
-              : "LLM 视频内容分析失败，未生成可确认的视频信息。请检查模型连接后重试。",
+              : `LLM 视频内容分析失败，未生成可确认的视频信息${failureDetail ? `：${failureDetail.slice(0, 240)}` : "。请检查模型连接后重试。"}`,
           );
         }
         bundle = {

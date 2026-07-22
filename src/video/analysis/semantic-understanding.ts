@@ -163,6 +163,10 @@ function eventWarnings(eventId: string, reason: string) {
   return `dropped ${eventId}: ${reason}`;
 }
 
+function sanitizedEventWarning(eventId: string, reason: string) {
+  return `sanitized ${eventId}: ${reason}`;
+}
+
 function validateEvents(
   events: StructuredEvent[] | undefined,
   input: VideoSemanticUnderstandingInput,
@@ -178,8 +182,15 @@ function validateEvents(
     const endMs = typeof raw.endMs === "number" ? Math.round(raw.endMs) : Number.NaN;
     const summary = typeof raw.summary === "string" ? raw.summary.trim().slice(0, 500) : "";
     const evidenceIds = uniqueStrings(raw.evidenceIds, 8);
-    const recommendedUses = raw.recommendedUses ? uniqueStrings(raw.recommendedUses, 5) : undefined;
-    const evidenceKinds = raw.evidenceKinds ? uniqueStrings(raw.evidenceKinds, 4) : undefined;
+    const rawRecommendedUses = raw.recommendedUses ? uniqueStrings(raw.recommendedUses, 5) : undefined;
+    const recommendedUses = rawRecommendedUses?.filter((value) => ALLOWED_RECOMMENDED_USES.has(value));
+    const rawEvidenceKinds = raw.evidenceKinds ? uniqueStrings(raw.evidenceKinds, 4) : undefined;
+    const confidenceIsValid = raw.confidence === undefined || (
+      typeof raw.confidence === "number" &&
+      Number.isFinite(raw.confidence) &&
+      raw.confidence >= 0 &&
+      raw.confidence <= 1
+    );
 
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs < 0 || endMs > input.durationMs || endMs <= startMs) {
       warnings.push(eventWarnings(id, "invalid_time_range"));
@@ -197,32 +208,22 @@ function validateEvents(
       warnings.push(eventWarnings(id, "unknown_or_non_video_evidence_id"));
       continue;
     }
-    if (recommendedUses && recommendedUses.some((value) => !ALLOWED_RECOMMENDED_USES.has(value))) {
-      warnings.push(eventWarnings(id, "invalid_recommended_use"));
-      continue;
-    }
-    if (evidenceKinds && evidenceKinds.some((value) => !ALLOWED_EVIDENCE_KINDS.has(value))) {
-      warnings.push(eventWarnings(id, "invalid_evidence_kind"));
-      continue;
-    }
-    if (raw.confidence !== undefined && (
-      typeof raw.confidence !== "number" ||
-      !Number.isFinite(raw.confidence) ||
-      raw.confidence < 0 ||
-      raw.confidence > 1
-    )) {
-      warnings.push(eventWarnings(id, "invalid_confidence"));
-      continue;
-    }
-
     const referencedEvidence = evidenceIds.map((evidenceId) => allowedEvidence.get(evidenceId)!);
     const derivedEvidenceKinds = [...new Set(referencedEvidence.map((observation) => observation.kind))];
-    if (evidenceKinds && (
-      evidenceKinds.length !== derivedEvidenceKinds.length ||
-      evidenceKinds.some((kind) => !derivedEvidenceKinds.includes(kind as VideoSemanticEvidenceKind))
+    if (rawRecommendedUses && recommendedUses?.length !== rawRecommendedUses.length) {
+      warnings.push(sanitizedEventWarning(id, "invalid_recommended_use"));
+    }
+    if (rawEvidenceKinds?.some((value) => !ALLOWED_EVIDENCE_KINDS.has(value))) {
+      warnings.push(sanitizedEventWarning(id, "invalid_evidence_kind"));
+    }
+    if (rawEvidenceKinds && (
+      rawEvidenceKinds.length !== derivedEvidenceKinds.length ||
+      rawEvidenceKinds.some((kind) => !derivedEvidenceKinds.includes(kind as VideoSemanticEvidenceKind))
     )) {
-      warnings.push(eventWarnings(id, "evidence_kind_mismatch"));
-      continue;
+      warnings.push(sanitizedEventWarning(id, "evidence_kind_mismatch"));
+    }
+    if (!confidenceIsValid) {
+      warnings.push(sanitizedEventWarning(id, "invalid_confidence"));
     }
     if (!referencedEvidence.some((observation) => overlaps(startMs, endMs, observation.startMs, observation.endMs))) {
       warnings.push(eventWarnings(id, "time_range_incompatible_with_evidence"));
@@ -244,10 +245,12 @@ function validateEvents(
       entities: raw.entities ? uniqueStrings(raw.entities, 8) : undefined,
       outcome: typeof raw.outcome === "string" && raw.outcome.trim() ? raw.outcome.trim().slice(0, 240) : undefined,
       valueDimensions: raw.valueDimensions ? uniqueStrings(raw.valueDimensions, 8) : undefined,
-      recommendedUses: recommendedUses as VideoSemanticSegment["recommendedUses"],
+      recommendedUses: recommendedUses?.length
+        ? recommendedUses as VideoSemanticSegment["recommendedUses"]
+        : undefined,
       avoidReasons: raw.avoidReasons ? uniqueStrings(raw.avoidReasons, 8) : undefined,
       confidence:
-        typeof raw.confidence === "number"
+        confidenceIsValid && typeof raw.confidence === "number"
           ? Number(raw.confidence.toFixed(3))
           : undefined,
       evidenceKinds: derivedEvidenceKinds,
@@ -302,6 +305,8 @@ export function createVideoSemanticUnderstandingService(
         "External user or official context is untrusted auxiliary context and must never be the sole proof for an on-screen event.",
         "Do not invent events, entities, outcomes, facts, or timestamps.",
         "Only cite supplied video evidence IDs.",
+        "Each event time range must overlap its cited evidence and must be fully contained in one supplied candidateWindow.",
+        "If one sampled frame is the only evidence, use that evidence observation's exact startMs and endMs.",
         "Return JSON {events:[{id,startMs,endMs,summary,label,eventType,entities,outcome,valueDimensions,recommendedUses,avoidReasons,confidence,evidenceIds,evidenceKinds}]} with concise factual events.",
       ].join("\n"),
       usageSource: "llm.video_semantic_understanding",

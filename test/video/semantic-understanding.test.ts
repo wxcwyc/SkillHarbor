@@ -170,6 +170,21 @@ describe("video semantic understanding service", () => {
         evidenceKinds: ["transcript", "frameOcr"],
         recommendedUses: ["context", "proof"],
       }),
+      expect.objectContaining({
+        id: "event_mismatched_evidence_kind",
+        evidenceKinds: ["transcript"],
+        recommendedUses: ["proof"],
+      }),
+      expect.objectContaining({
+        id: "event_bad_confidence",
+        confidence: undefined,
+        evidenceKinds: ["transcript"],
+      }),
+      expect.objectContaining({
+        id: "event_bad_enum",
+        evidenceKinds: ["transcript"],
+        recommendedUses: undefined,
+      }),
     ]);
     expect(result.warnings).toEqual(expect.arrayContaining([
       expect.stringContaining("event_bad_time"),

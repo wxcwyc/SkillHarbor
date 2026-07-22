@@ -43,6 +43,38 @@ describe("video analysis policy", () => {
 
     expect(windows).toHaveLength(2);
     expect(windows[0]).toMatchObject({ startMs: 10_000, endMs: 20_000 });
-    expect(windows[1]).toMatchObject({ startMs: 70_000, endMs: 74_000 });
+    expect(windows[1]!.startMs).toBeLessThanOrEqual(70_000);
+    expect(windows[1]!.endMs).toBeGreaterThanOrEqual(74_000);
+  });
+
+  test("uses technical signals and distributed coverage for a long transcript gap", () => {
+    const windows = buildAnalysisCandidateWindows({
+      durationMs: 300_000,
+      budget: 6,
+      gapRanges: [{ startMs: 0, endMs: 300_000, reason: "missing_or_untimed_transcript" }],
+      signalRanges: [
+        { startMs: 118_000, endMs: 124_000, reason: "sceneChange" },
+        { startMs: 238_000, endMs: 244_000, reason: "audioPeak" },
+      ],
+    });
+
+    expect(windows).toHaveLength(6);
+    expect(windows.some((window) => window.startMs <= 118_000 && window.endMs >= 124_000)).toBe(true);
+    expect(windows.some((window) => window.startMs <= 238_000 && window.endMs >= 244_000)).toBe(true);
+    expect(windows.every((window) => window.endMs - window.startMs <= 16_000)).toBe(true);
+    expect(windows.some((window) => window.startMs < 75_000)).toBe(true);
+    expect(windows.some((window) => window.endMs > 225_000)).toBe(true);
+  });
+
+  test("expands point-in-time technical signals into usable visual windows", () => {
+    const windows = buildAnalysisCandidateWindows({
+      durationMs: 60_000,
+      budget: 1,
+      signalRanges: [{ startMs: 30_000, endMs: 30_000, reason: "sceneChange" }],
+    });
+
+    expect(windows).toHaveLength(1);
+    expect(windows[0]!.startMs).toBeLessThan(30_000);
+    expect(windows[0]!.endMs).toBeGreaterThan(30_000);
   });
 });

@@ -337,9 +337,13 @@ export function createOpenAiVisualAnalyzer(options: {
       frameObservations?: Array<{ timestampMs?: number; text?: string }>;
     }>({
       timestampsMs: input.frames.map((frame) => frame.timestampMs),
-      instruction: "Describe only visible content. Extract readable on-screen text. Do not infer events not shown.",
+      instruction: [
+        "Images are ordered exactly like timestampsMs; bind every observation to one supplied timestampMs value.",
+        "Describe distinct visible scenes, actions, UI states, outcomes, and readable on-screen text.",
+        "Do not infer events between sampled frames and do not return timestamps that were not supplied.",
+      ].join(" "),
     }, {
-      systemPrompt: "Return JSON with summary, ocrText, and frameObservations. Keep observations factual and timestamped.",
+      systemPrompt: "Return JSON with summary, ocrText, and frameObservations. Every frameObservation must use an exact supplied millisecond timestamp and factual visible content.",
       usageSource: "llm.video_visual_analysis",
       imageUrls: await Promise.all(input.frames.map((frame) => imageDataUrl(frame.image))),
       connection,

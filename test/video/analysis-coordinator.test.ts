@@ -86,7 +86,7 @@ describe("AnalysisCoordinator", () => {
 
     await expect(coordinator.analyze({ assetId: asset.id, requireLlm: true })).rejects.toMatchObject({
       status: 502,
-      message: expect.stringContaining("LLM"),
+      message: expect.stringContaining("invalid structured output"),
     });
   });
 
@@ -265,7 +265,7 @@ describe("AnalysisCoordinator", () => {
     expect(runGapAsr).toHaveBeenCalledWith(expect.objectContaining({ gapRanges }));
     const visualInput = runVisualAnalysis.mock.calls[0]?.[0];
     expect(visualInput.windows.length).toBeLessThanOrEqual(12);
-    expect(visualInput.windows).toEqual(expect.arrayContaining([expect.objectContaining({ startMs: 20_000 })]));
+    expect(visualInput.windows.some((window) => window.startMs < 24_000 && window.endMs > 20_000)).toBe(true);
     expect(result.bundle.stageCosts.asr).toMatchObject({
       status: "degraded",
       reason: "asr_returned_no_timed_segments",

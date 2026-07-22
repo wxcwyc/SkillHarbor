@@ -90,6 +90,33 @@ function overlaps(left: AnalysisTimeRange, right: AnalysisTimeRange) {
   return left.startMs < right.endMs && right.startMs < left.endMs;
 }
 
+const VISUAL_WINDOW_MS = 8_000;
+const SHORT_GAP_MAX_MS = 16_000;
+
+function clampRange(range: AnalysisTimeRange, durationMs: number, minimumDurationMs = 0) {
+  let startMs = Math.max(0, Math.min(durationMs, range.startMs));
+  let endMs = Math.max(0, Math.min(durationMs, range.endMs));
+  if (endMs - startMs < minimumDurationMs && durationMs > 0) {
+    const centerMs = Math.max(0, Math.min(durationMs, (range.startMs + range.endMs) / 2));
+    startMs = Math.max(0, Math.round(centerMs - minimumDurationMs / 2));
+    endMs = Math.min(durationMs, startMs + minimumDurationMs);
+    startMs = Math.max(0, endMs - minimumDurationMs);
+  }
+  return { ...range, startMs, endMs };
+}
+
+function pointInRanges(ranges: AnalysisTimeRange[], offsetMs: number) {
+  let cursor = 0;
+  for (const range of ranges) {
+    const length = range.endMs - range.startMs;
+    if (offsetMs <= cursor + length) {
+      return range.startMs + Math.max(0, offsetMs - cursor);
+    }
+    cursor += length;
+  }
+  return ranges.at(-1)?.endMs ?? 0;
+}
+
 export function buildAnalysisCandidateWindows(input: {
   durationMs: number;
   budget: number;
@@ -97,24 +124,44 @@ export function buildAnalysisCandidateWindows(input: {
   signalRanges?: AnalysisTimeRange[];
 }) {
   const durationMs = Math.max(0, input.durationMs);
-  const candidates = [...(input.gapRanges ?? []), ...(input.signalRanges ?? [])]
-    .map((range) => ({
-      ...range,
-      startMs: Math.max(0, Math.min(durationMs, range.startMs)),
-      endMs: Math.max(0, Math.min(durationMs, range.endMs)),
-    }))
+  const budget = Math.max(0, input.budget);
+  if (durationMs === 0 || budget === 0) return [];
+  const gaps = (input.gapRanges ?? [])
+    .map((range) => clampRange(range, durationMs))
+    .filter((range) => range.endMs > range.startMs);
+  const shortGaps = gaps.filter((range) => range.endMs - range.startMs <= SHORT_GAP_MAX_MS);
+  const longGaps = gaps.filter((range) => range.endMs - range.startMs > SHORT_GAP_MAX_MS);
+  const signalWindows = (input.signalRanges ?? [])
+    .map((range) => clampRange(range, durationMs, VISUAL_WINDOW_MS))
     .filter((range) => range.endMs > range.startMs);
   const selected: AnalysisTimeRange[] = [];
 
-  for (const candidate of candidates) {
+  function add(candidate: AnalysisTimeRange) {
     if (selected.some((range) => overlaps(range, candidate))) {
-      continue;
+      return;
     }
     selected.push(candidate);
-    if (selected.length >= Math.max(0, input.budget)) {
-      break;
+  }
+
+  for (const candidate of [...shortGaps, ...signalWindows]) {
+    add(candidate);
+    if (selected.length >= budget) return selected;
+  }
+
+  const totalGapMs = longGaps.reduce((total, range) => total + range.endMs - range.startMs, 0);
+  const remaining = budget - selected.length;
+  if (totalGapMs > 0 && remaining > 0) {
+    for (let index = 0; index < remaining; index += 1) {
+      const centerMs = pointInRanges(longGaps, totalGapMs * ((index + 0.5) / remaining));
+      add(clampRange({ startMs: centerMs, endMs: centerMs, reason: "distributed_visual_coverage" }, durationMs, VISUAL_WINDOW_MS));
+    }
+
+    for (let index = 0; selected.length < budget && index < remaining * 3; index += 1) {
+      const fraction = ((index + 1) * 0.61803398875) % 1;
+      const centerMs = pointInRanges(longGaps, totalGapMs * fraction);
+      add(clampRange({ startMs: centerMs, endMs: centerMs, reason: "distributed_visual_coverage" }, durationMs, VISUAL_WINDOW_MS));
     }
   }
 
-  return selected;
+  return selected.slice(0, budget);
 }
