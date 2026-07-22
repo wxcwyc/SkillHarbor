@@ -11,8 +11,13 @@ import {
   writeJsonRecordFile,
 } from "./persistence";
 import type {
+  VideoAnalysisPartition,
   VideoAnalysisQuality,
   VideoAnalysisStageCosts,
+  VideoEventCandidate,
+  VideoEventFrameReference,
+  VideoGlobalUnderstanding,
+  VideoLocalEventObservation,
   VideoSemanticSegment,
   VideoTranscriptQuality,
   VideoTranscriptSegment,
@@ -47,6 +52,158 @@ function isFiniteNumber(value: unknown): value is number {
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isNonEmptyStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(isNonEmptyString);
+}
+
+function isBoundedScore(value: unknown): value is number {
+  return isFiniteNumber(value) && value >= 0 && value <= 1;
+}
+
+function hasValidEventRange(value: Record<string, unknown>) {
+  return (
+    isFiniteNumber(value.startMs) &&
+    isFiniteNumber(value.peakMs) &&
+    isFiniteNumber(value.endMs) &&
+    value.startMs < value.endMs &&
+    value.startMs <= value.peakMs &&
+    value.peakMs <= value.endMs
+  );
+}
+
+function isVideoAnalysisPartition(value: unknown): value is VideoAnalysisPartition {
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value.id) &&
+    isFiniteNumber(value.startMs) &&
+    isFiniteNumber(value.endMs) &&
+    value.startMs < value.endMs &&
+    isFiniteNumber(value.overlapBeforeMs) &&
+    value.overlapBeforeMs >= 0 &&
+    isFiniteNumber(value.overlapAfterMs) &&
+    value.overlapAfterMs >= 0 &&
+    (value.status === "pending" ||
+      value.status === "running" ||
+      value.status === "completed" ||
+      value.status === "failed")
+  );
+}
+
+function isVideoFrameCandidateReason(value: unknown) {
+  return (
+    value === "uniform" ||
+    value === "scene" ||
+    value === "motion" ||
+    value === "ocr" ||
+    value === "audio" ||
+    value === "asr_keyword"
+  );
+}
+
+function isVideoFrameCandidateScores(value: unknown) {
+  return (
+    isRecord(value) &&
+    Object.values(value).every(isBoundedScore) &&
+    Object.keys(value).every(
+      (key) =>
+        key === "scene" ||
+        key === "perceptualChange" ||
+        key === "motion" ||
+        key === "ocrChange" ||
+        key === "audio" ||
+        key === "quality",
+    )
+  );
+}
+
+function isVideoEventCandidate(value: unknown): value is VideoEventCandidate {
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value.id) &&
+    isNonEmptyString(value.partitionId) &&
+    hasValidEventRange(value) &&
+    isBoundedScore(value.score) &&
+    isVideoFrameCandidateScores(value.signalScores) &&
+    Array.isArray(value.reasons) &&
+    value.reasons.every(isVideoFrameCandidateReason) &&
+    isNonEmptyStringArray(value.evidenceIds) &&
+    value.evidenceIds.length > 0
+  );
+}
+
+function isVideoEventFrameReference(value: unknown): value is VideoEventFrameReference {
+  return (
+    isRecord(value) &&
+    isFiniteNumber(value.timestampMs) &&
+    (value.role === "before" ||
+      value.role === "start" ||
+      value.role === "peak" ||
+      value.role === "after" ||
+      value.role === "confirmation") &&
+    isNonEmptyStringArray(value.evidenceIds) &&
+    value.evidenceIds.length > 0 &&
+    (value.frameHash === undefined || isNonEmptyString(value.frameHash)) &&
+    (value.cacheKey === undefined || isNonEmptyString(value.cacheKey))
+  );
+}
+
+function isVideoLocalEventObservation(value: unknown): value is VideoLocalEventObservation {
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value.id) &&
+    isNonEmptyString(value.eventCandidateId) &&
+    isNonEmptyString(value.partitionId) &&
+    hasValidEventRange(value) &&
+    typeof value.subject === "string" &&
+    typeof value.action === "string" &&
+    typeof value.result === "string" &&
+    isNonEmptyStringArray(value.evidenceIds) &&
+    value.evidenceIds.length > 0 &&
+    Array.isArray(value.frameReferences) &&
+    value.frameReferences.every(isVideoEventFrameReference) &&
+    isBoundedScore(value.confidence) &&
+    isStringArray(value.uncertainty) &&
+    (value.eventType === undefined || typeof value.eventType === "string") &&
+    (value.valueDimensions === undefined || isStringArray(value.valueDimensions)) &&
+    (value.recommendedUses === undefined || isSemanticRecommendedUses(value.recommendedUses)) &&
+    (value.avoidReasons === undefined || isStringArray(value.avoidReasons))
+  );
+}
+
+function isVideoGlobalUnderstanding(value: unknown): value is VideoGlobalUnderstanding {
+  return (
+    isRecord(value) &&
+    (value.status === "completed" || value.status === "needs_review") &&
+    typeof value.theme === "string" &&
+    isStringArray(value.contentStructure) &&
+    isStringArray(value.entities) &&
+    isNonEmptyStringArray(value.keyEventIds) &&
+    value.keyEventIds.length > 0 &&
+    (value.climaxEventId === undefined || isNonEmptyString(value.climaxEventId)) &&
+    (value.ending === undefined || typeof value.ending === "string") &&
+    isStringArray(value.valueOpportunities) &&
+    isStringArray(value.missingContext) &&
+    isStringArray(value.risks) &&
+    isNonEmptyStringArray(value.evidenceIds) &&
+    value.evidenceIds.length > 0 &&
+    isBoundedScore(value.confidence)
+  );
+}
+
+function hasValidEventAnalysisFields(value: VideoAnalysisBundle) {
+  return (
+    (value.analysisPartitions === undefined || value.analysisPartitions.every(isVideoAnalysisPartition)) &&
+    (value.eventCandidates === undefined || value.eventCandidates.every(isVideoEventCandidate)) &&
+    (value.localEventObservations === undefined ||
+      value.localEventObservations.every(isVideoLocalEventObservation)) &&
+    (value.globalUnderstanding === undefined || isVideoGlobalUnderstanding(value.globalUnderstanding))
+  );
 }
 
 function isSemanticRecommendedUses(value: unknown) {
@@ -209,6 +366,14 @@ function isStoredVideoAnalysisBundle(value: unknown): value is StoredVideoAnalys
         isStringArray(candidate.mentions),
     ) &&
     isStringArray(value.evidenceIds) &&
+    (value.analysisPartitions === undefined ||
+      (Array.isArray(value.analysisPartitions) && value.analysisPartitions.every(isVideoAnalysisPartition))) &&
+    (value.eventCandidates === undefined ||
+      (Array.isArray(value.eventCandidates) && value.eventCandidates.every(isVideoEventCandidate))) &&
+    (value.localEventObservations === undefined ||
+      (Array.isArray(value.localEventObservations) &&
+        value.localEventObservations.every(isVideoLocalEventObservation))) &&
+    (value.globalUnderstanding === undefined || isVideoGlobalUnderstanding(value.globalUnderstanding)) &&
     isVideoAnalysisQuality(value.quality) &&
     isStringArray(value.degradedReasons) &&
     isRecord(value.stageCosts) &&
@@ -343,6 +508,63 @@ function buildSemanticSegments(bundle: VideoAnalysisBundle): VideoSemanticSegmen
   return [];
 }
 
+function cloneNonEmptyStrings(values: [string, ...string[]]): [string, ...string[]] {
+  return [values[0], ...values.slice(1)];
+}
+
+function normalizeFrameReference(frame: VideoEventFrameReference): VideoEventFrameReference {
+  return {
+    timestampMs: frame.timestampMs,
+    role: frame.role,
+    evidenceIds: cloneNonEmptyStrings(frame.evidenceIds),
+    ...(frame.frameHash === undefined ? {} : { frameHash: frame.frameHash }),
+    ...(frame.cacheKey === undefined ? {} : { cacheKey: frame.cacheKey }),
+  };
+}
+
+function normalizeEventObservation(observation: VideoLocalEventObservation): VideoLocalEventObservation {
+  return {
+    id: observation.id,
+    eventCandidateId: observation.eventCandidateId,
+    partitionId: observation.partitionId,
+    startMs: observation.startMs,
+    peakMs: observation.peakMs,
+    endMs: observation.endMs,
+    subject: observation.subject,
+    action: observation.action,
+    result: observation.result,
+    evidenceIds: cloneNonEmptyStrings(observation.evidenceIds),
+    frameReferences: observation.frameReferences.map(normalizeFrameReference),
+    confidence: observation.confidence,
+    uncertainty: [...observation.uncertainty],
+    ...(observation.eventType === undefined ? {} : { eventType: observation.eventType }),
+    ...(observation.valueDimensions === undefined
+      ? {}
+      : { valueDimensions: [...observation.valueDimensions] }),
+    ...(observation.recommendedUses === undefined
+      ? {}
+      : { recommendedUses: [...observation.recommendedUses] }),
+    ...(observation.avoidReasons === undefined ? {} : { avoidReasons: [...observation.avoidReasons] }),
+  };
+}
+
+function normalizeGlobalUnderstanding(understanding: VideoGlobalUnderstanding): VideoGlobalUnderstanding {
+  return {
+    status: understanding.status,
+    theme: understanding.theme,
+    contentStructure: [...understanding.contentStructure],
+    entities: [...understanding.entities],
+    keyEventIds: cloneNonEmptyStrings(understanding.keyEventIds),
+    ...(understanding.climaxEventId === undefined ? {} : { climaxEventId: understanding.climaxEventId }),
+    ...(understanding.ending === undefined ? {} : { ending: understanding.ending }),
+    valueOpportunities: [...understanding.valueOpportunities],
+    missingContext: [...understanding.missingContext],
+    risks: [...understanding.risks],
+    evidenceIds: cloneNonEmptyStrings(understanding.evidenceIds),
+    confidence: understanding.confidence,
+  };
+}
+
 function buildStageCosts(bundle: VideoAnalysisBundle): VideoAnalysisStageCosts {
   const existing = structuredClone(bundle.stageCosts ?? {});
 
@@ -443,6 +665,17 @@ function normalizeBundle(input: VideoAnalysisBundle): StoredVideoAnalysisBundle 
     transcriptSegments,
     transcriptQuality,
     semanticSegments,
+    analysisPartitions: input.analysisPartitions?.map((partition) => ({ ...partition })),
+    eventCandidates: input.eventCandidates?.map((candidate) => ({
+      ...candidate,
+      signalScores: { ...candidate.signalScores },
+      reasons: [...candidate.reasons],
+      evidenceIds: cloneNonEmptyStrings(candidate.evidenceIds),
+    })),
+    localEventObservations: input.localEventObservations?.map(normalizeEventObservation),
+    globalUnderstanding: input.globalUnderstanding
+      ? normalizeGlobalUnderstanding(input.globalUnderstanding)
+      : undefined,
     classificationCandidates:
       input.classificationCandidates?.map((candidate) => structuredClone(candidate)) ?? [structuredClone(input.classification)],
     entityCandidates: input.entityCandidates?.map((candidate) => structuredClone(candidate)) ?? [],
@@ -458,7 +691,13 @@ function normalizeBundle(input: VideoAnalysisBundle): StoredVideoAnalysisBundle 
 
 export function saveVideoAnalysisBundle(bundle: VideoAnalysisBundle, options: { jobId?: string } = {}) {
   ensureLoaded();
+  if (!hasValidEventAnalysisFields(bundle)) {
+    throw new Error("Invalid video analysis bundle");
+  }
   const normalized = normalizeBundle(bundle);
+  if (!isStoredVideoAnalysisBundle(normalized)) {
+    throw new Error("Invalid video analysis bundle");
+  }
   bundles.set(normalized.id, cloneBundle(normalized));
   persist();
 

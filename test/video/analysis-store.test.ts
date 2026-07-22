@@ -13,7 +13,7 @@ import {
   createVideoOpsJob,
   getVideoOpsJob,
 } from "../../src/video/job-store";
-import { videoOpsStorePath, writeJsonRecordFile } from "../../src/video/persistence";
+import { readJsonRecordFile, videoOpsStorePath, writeJsonRecordFile } from "../../src/video/persistence";
 import type { VideoAnalysisBundle } from "../../src/video/types";
 
 beforeEach(() => {
@@ -208,6 +208,216 @@ describe("video analysis store", () => {
     __clearVideoAnalysisMemoryForTests();
 
     expect(getStoredVideoAnalysisBundle(saved.id)).toEqual(saved);
+  });
+
+  test("round-trips partitioned event understanding and strips binary frame payloads", () => {
+    const saved = saveVideoAnalysisBundle(
+      makeBundle("video_asset_events", {
+        analysisPartitions: [
+          {
+            id: "partition_1",
+            startMs: 0,
+            endMs: 60_000,
+            overlapBeforeMs: 0,
+            overlapAfterMs: 2_000,
+            status: "completed",
+          },
+        ],
+        eventCandidates: [
+          {
+            id: "event_candidate_1",
+            partitionId: "partition_1",
+            startMs: 8_500,
+            peakMs: 10_000,
+            endMs: 12_000,
+            score: 0.82,
+            signalScores: { motion: 0.9, audio: 0.74 },
+            reasons: ["motion", "audio"],
+            evidenceIds: ["signal_motion_1", "signal_audio_1"],
+          },
+        ],
+        localEventObservations: [
+          {
+            id: "local_event_1",
+            eventCandidateId: "event_candidate_1",
+            partitionId: "partition_1",
+            startMs: 8_500,
+            peakMs: 10_000,
+            endMs: 12_000,
+            subject: "玩家角色",
+            action: "连续反击",
+            result: "击败对手",
+            evidenceIds: ["frame_1", "signal_audio_1"],
+            frameReferences: [
+              {
+                timestampMs: 10_000,
+                role: "peak",
+                evidenceIds: ["frame_1"],
+                frameHash: "sha256:frame-1",
+                imageData: Buffer.from("not-persisted"),
+                dataUrl: "data:image/jpeg;base64,bm90LXBlcnNpc3RlZA==",
+              } as never,
+            ],
+            confidence: 0.9,
+            uncertainty: [],
+          },
+        ],
+        globalUnderstanding: {
+          status: "completed",
+          theme: "低血量反击",
+          contentStructure: ["铺垫", "冲突", "结果"],
+          entities: ["玩家角色", "对手"],
+          keyEventIds: ["local_event_1"],
+          climaxEventId: "local_event_1",
+          ending: "反击成功",
+          valueOpportunities: ["高能混剪"],
+          missingContext: [],
+          risks: [],
+          evidenceIds: ["frame_1", "signal_audio_1"],
+          confidence: 0.88,
+        },
+      }),
+    );
+
+    expect(saved.localEventObservations?.[0]?.frameReferences[0]).toEqual({
+      timestampMs: 10_000,
+      role: "peak",
+      evidenceIds: ["frame_1"],
+      frameHash: "sha256:frame-1",
+    });
+    expect(JSON.stringify(readJsonRecordFile(videoOpsStorePath("analysis-bundles.json")))).not.toMatch(
+      /imageData|data:image|not-persisted/,
+    );
+
+    __clearVideoAnalysisMemoryForTests();
+
+    expect(getStoredVideoAnalysisBundle(saved.id)).toEqual(saved);
+  });
+
+  test.each([
+    ["candidate evidence", (bundle: Record<string, any>) => (bundle.eventCandidates[0].evidenceIds = [])],
+    [
+      "frame evidence",
+      (bundle: Record<string, any>) => (bundle.localEventObservations[0].frameReferences[0].evidenceIds = []),
+    ],
+    ["local observation evidence", (bundle: Record<string, any>) => (bundle.localEventObservations[0].evidenceIds = [])],
+    ["global key events", (bundle: Record<string, any>) => (bundle.globalUnderstanding.keyEventIds = [])],
+    ["global evidence", (bundle: Record<string, any>) => (bundle.globalUnderstanding.evidenceIds = [])],
+  ])("rejects empty %s before writing the bundle", (_name, mutate) => {
+    const bundle = makeBundle("video_asset_rejected_event", {
+      analysisPartitions: [
+        { id: "partition_1", startMs: 0, endMs: 60_000, overlapBeforeMs: 0, overlapAfterMs: 0, status: "completed" },
+      ],
+      eventCandidates: [
+        {
+          id: "candidate_1",
+          partitionId: "partition_1",
+          startMs: 8_500,
+          peakMs: 10_000,
+          endMs: 12_000,
+          score: 0.8,
+          signalScores: { motion: 0.9 },
+          reasons: ["motion"],
+          evidenceIds: ["signal_1"],
+        },
+      ],
+      localEventObservations: [
+        {
+          id: "observation_1",
+          eventCandidateId: "candidate_1",
+          partitionId: "partition_1",
+          startMs: 8_500,
+          peakMs: 10_000,
+          endMs: 12_000,
+          subject: "player",
+          action: "attacks",
+          result: "wins",
+          evidenceIds: ["signal_1"],
+          frameReferences: [{ timestampMs: 10_000, role: "peak", evidenceIds: ["frame_1"] }],
+          confidence: 0.8,
+          uncertainty: [],
+        },
+      ],
+      globalUnderstanding: {
+        status: "completed",
+        theme: "combat",
+        contentStructure: ["conflict", "result"],
+        entities: ["player"],
+        keyEventIds: ["observation_1"],
+        climaxEventId: "observation_1",
+        ending: "player wins",
+        valueOpportunities: ["highlight"],
+        missingContext: [],
+        risks: [],
+        evidenceIds: ["signal_1"],
+        confidence: 0.8,
+      },
+    }) as unknown as Record<string, any>;
+    mutate(bundle);
+
+    expect(() => saveVideoAnalysisBundle(bundle as unknown as VideoAnalysisBundle)).toThrow(
+      "Invalid video analysis bundle",
+    );
+    expect(listStoredVideoAnalysisBundles()).toEqual([]);
+    expect(readJsonRecordFile(videoOpsStorePath("analysis-bundles.json"))).toEqual({});
+  });
+
+  test.each([
+    ["partition with empty id", (bundle: Record<string, any>) => (bundle.analysisPartitions[0].id = "")],
+    ["partition with non-finite time", (bundle: Record<string, any>) => (bundle.analysisPartitions[0].startMs = null)],
+    ["partition with empty range", (bundle: Record<string, any>) => (bundle.analysisPartitions[0].endMs = 0)],
+    ["candidate with empty id", (bundle: Record<string, any>) => (bundle.eventCandidates[0].id = " ")],
+    ["candidate peak before start", (bundle: Record<string, any>) => (bundle.eventCandidates[0].peakMs = -1)],
+    ["candidate peak after end", (bundle: Record<string, any>) => (bundle.eventCandidates[0].peakMs = 13_000)],
+    ["candidate score below zero", (bundle: Record<string, any>) => (bundle.eventCandidates[0].score = -0.1)],
+    ["candidate signal score above one", (bundle: Record<string, any>) => (bundle.eventCandidates[0].signalScores.motion = 1.1)],
+    ["observation with empty evidence", (bundle: Record<string, any>) => (bundle.localEventObservations[0].evidenceIds = [])],
+    ["observation with invalid confidence", (bundle: Record<string, any>) => (bundle.localEventObservations[0].confidence = Number.NaN)],
+  ])("rejects persisted event analysis with %s", (_name, mutate) => {
+    const saved = saveVideoAnalysisBundle(
+      makeBundle("video_asset_invalid_event", {
+        analysisPartitions: [
+          { id: "partition_1", startMs: 0, endMs: 60_000, overlapBeforeMs: 0, overlapAfterMs: 0, status: "completed" },
+        ],
+        eventCandidates: [
+          {
+            id: "candidate_1",
+            partitionId: "partition_1",
+            startMs: 8_500,
+            peakMs: 10_000,
+            endMs: 12_000,
+            score: 0.8,
+            signalScores: { motion: 0.9 },
+            reasons: ["motion"],
+            evidenceIds: ["signal_1"],
+          },
+        ],
+        localEventObservations: [
+          {
+            id: "observation_1",
+            eventCandidateId: "candidate_1",
+            partitionId: "partition_1",
+            startMs: 8_500,
+            peakMs: 10_000,
+            endMs: 12_000,
+            subject: "player",
+            action: "attacks",
+            result: "wins",
+            evidenceIds: ["signal_1"],
+            frameReferences: [],
+            confidence: 0.8,
+            uncertainty: [],
+          },
+        ],
+      }),
+    );
+    const malformed = structuredClone(saved) as unknown as Record<string, any>;
+    mutate(malformed);
+
+    writeJsonRecordFile(videoOpsStorePath("analysis-bundles.json"), { [saved.id]: malformed });
+    __clearVideoAnalysisMemoryForTests();
+
+    expect(getStoredVideoAnalysisBundle(saved.id)).toBeNull();
   });
 
   test.each([

@@ -2,10 +2,14 @@ import type { HighlightSignal } from "../youtube/highlights/signals/types";
 import type {
   VideoAnalysisClassificationCandidate,
   VideoAnalysisEntityCandidate,
+  VideoAnalysisPartition,
   VideoAnalysisProviderVersions,
   VideoAnalysisQuality,
   VideoAnalysisStageCosts,
   VideoAnalysisTechnicalMetadata,
+  VideoEventCandidate,
+  VideoGlobalUnderstanding,
+  VideoLocalEventObservation,
   VideoSemanticSegment,
   VideoTranscriptQuality,
   VideoTranscriptSegment,
@@ -239,6 +243,10 @@ export type VideoAnalysisBundle = {
   visualSummary?: string;
   signals: HighlightSignal[];
   semanticSegments?: VideoSemanticSegment[];
+  analysisPartitions?: VideoAnalysisPartition[];
+  eventCandidates?: VideoEventCandidate[];
+  localEventObservations?: VideoLocalEventObservation[];
+  globalUnderstanding?: VideoGlobalUnderstanding;
   classification: VideoClassification;
   classificationCandidates?: VideoAnalysisClassificationCandidate<VideoContentType, VideoObjective>[];
   entityCandidates?: VideoAnalysisEntityCandidate[];

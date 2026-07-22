@@ -87,3 +87,86 @@ export type VideoAnalysisQuality = {
   confidence: number;
   label: VideoAnalysisQualityLabel;
 };
+
+export type VideoAnalysisPartition = {
+  id: string;
+  startMs: number;
+  endMs: number;
+  overlapBeforeMs: number;
+  overlapAfterMs: number;
+  status: "pending" | "running" | "completed" | "failed";
+};
+
+export type VideoFrameCandidateReason =
+  | "uniform"
+  | "scene"
+  | "motion"
+  | "ocr"
+  | "audio"
+  | "asr_keyword";
+
+export type VideoFrameCandidateScores = {
+  scene?: number;
+  perceptualChange?: number;
+  motion?: number;
+  ocrChange?: number;
+  audio?: number;
+  quality?: number;
+};
+
+export type VideoEventCandidate = {
+  id: string;
+  partitionId: string;
+  startMs: number;
+  peakMs: number;
+  endMs: number;
+  score: number;
+  signalScores: VideoFrameCandidateScores;
+  reasons: VideoFrameCandidateReason[];
+  evidenceIds: [string, ...string[]];
+};
+
+export type VideoEventFrameRole = "before" | "start" | "peak" | "after" | "confirmation";
+
+export type VideoEventFrameReference = {
+  timestampMs: number;
+  role: VideoEventFrameRole;
+  evidenceIds: [string, ...string[]];
+  frameHash?: string;
+  cacheKey?: string;
+};
+
+export type VideoLocalEventObservation = {
+  id: string;
+  eventCandidateId: string;
+  partitionId: string;
+  startMs: number;
+  peakMs: number;
+  endMs: number;
+  subject: string;
+  action: string;
+  result: string;
+  evidenceIds: [string, ...string[]];
+  frameReferences: VideoEventFrameReference[];
+  confidence: number;
+  uncertainty: string[];
+  eventType?: string;
+  valueDimensions?: string[];
+  recommendedUses?: Array<"hook" | "context" | "proof" | "payoff" | "transition">;
+  avoidReasons?: string[];
+};
+
+export type VideoGlobalUnderstanding = {
+  status: "completed" | "needs_review";
+  theme: string;
+  contentStructure: string[];
+  entities: string[];
+  keyEventIds: [string, ...string[]];
+  climaxEventId?: string;
+  ending?: string;
+  valueOpportunities: string[];
+  missingContext: string[];
+  risks: string[];
+  evidenceIds: [string, ...string[]];
+  confidence: number;
+};
