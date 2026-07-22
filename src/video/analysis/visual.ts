@@ -19,17 +19,22 @@ import {
   writeJsonRecordFile,
 } from "../persistence";
 import type { AnalysisPolicy, AnalysisTimeRange } from "./policy";
+import { computeFrameTechnicalMetrics, type FrameTechnicalMetrics } from "./frame-metrics";
+import type { OcrRegion } from "./ocr-change";
+import { createTesseractFrameOcr } from "./tesseract-ocr";
 
 export type ExtractedVisualFrame = {
   timestampMs: number;
   image: Blob;
   perceptualHash: string;
+  technicalMetrics?: FrameTechnicalMetrics;
 };
 
 export type FrameOcrResult = {
   timestampMs: number;
   text: string;
   confidence: number;
+  regions?: OcrRegion[];
 };
 
 export type VisualModelResult = {
@@ -270,17 +275,6 @@ export function createVisualAnalysisService(options: {
   };
 }
 
-function averageHash(bytes: Uint8Array) {
-  const pixels = bytes.slice(-64);
-  if (pixels.length < 64) return createHash("sha1").update(bytes).digest("hex").slice(0, 16);
-  const average = pixels.reduce((total, value) => total + value, 0) / pixels.length;
-  let bits = "";
-  for (const pixel of pixels) bits += pixel >= average ? "1" : "0";
-  return Array.from({ length: 16 }, (_, index) =>
-    Number.parseInt(bits.slice(index * 4, index * 4 + 4), 2).toString(16)
-  ).join("");
-}
-
 export function createFfmpegVisualFrameExtractor(options: {
   ffmpegPath?: string;
   execFile?: FfmpegExecFile;
@@ -291,21 +285,29 @@ export function createFfmpegVisualFrameExtractor(options: {
     const workDir = await mkdtemp(join(tmpdir(), "skillharbor-visual-"));
     try {
       const frames: ExtractedVisualFrame[] = [];
+      let previousMetricPixels: Uint8Array | undefined;
       for (const [index, timestampMs] of input.timestampsMs.entries()) {
         const imagePath = join(workDir, `frame-${index}.jpg`);
-        const hashPath = join(workDir, `frame-${index}.gray`);
+        const metricPath = join(workDir, `frame-${index}.metric.gray`);
         await (options.execFile ?? execFileAsync)(ffmpeg, [
           "-v", "error", "-ss", (timestampMs / 1000).toFixed(3), "-i", input.videoPath,
-          "-filter_complex", "[0:v]split=2[preview][hash];[preview]scale=640:-2[p];[hash]scale=8:8:flags=area,format=gray[h]",
+          "-filter_complex", "[0:v]split=2[preview][metric];[preview]scale=640:-2[p];[metric]scale=64:36:flags=area,format=gray[m]",
           "-map", "[p]", "-frames:v", "1", "-q:v", "4", "-y", imagePath,
-          "-map", "[h]", "-frames:v", "1", "-f", "rawvideo", "-y", hashPath,
+          "-map", "[m]", "-frames:v", "1", "-f", "rawvideo", "-y", metricPath,
         ]);
-        const [imageBytes, hashBytes] = await Promise.all([readFile(imagePath), readFile(hashPath)]);
+        const [imageBytes, metricBytes] = await Promise.all([
+          readFile(imagePath),
+          readFile(metricPath),
+        ]);
+        const metricPixels = new Uint8Array(metricBytes);
+        const technicalMetrics = computeFrameTechnicalMetrics(metricPixels, 64, 36, previousMetricPixels);
         frames.push({
           timestampMs,
           image: new Blob([imageBytes], { type: "image/jpeg" }),
-          perceptualHash: averageHash(hashBytes),
+          perceptualHash: technicalMetrics.perceptualHash,
+          technicalMetrics,
         });
+        previousMetricPixels = metricPixels;
       }
       return frames;
     } finally {
@@ -367,10 +369,12 @@ export function createOpenAiVisualAnalyzer(options: {
 
 export function createConfiguredVisualAnalysisService() {
   const model = process.env.SKILLHARBOR_VISION_MODEL ?? process.env.SKILLHARBOR_LLM_MODEL ?? "gpt-5.4";
+  const tesseractPath = process.env.SKILLHARBOR_TESSERACT_PATH?.trim();
   const connection = resolveVideoOpsLlmConnection({ model });
   if (!connection) return undefined;
   return createVisualAnalysisService({
     extractFrames: createFfmpegVisualFrameExtractor(),
+    runOcr: tesseractPath ? createTesseractFrameOcr({ executablePath: tesseractPath }) : undefined,
     analyzeFrames: createOpenAiVisualAnalyzer({
       model,
       connection,
