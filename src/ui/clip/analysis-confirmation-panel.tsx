@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import type { VideoAnalysisBundle } from "../../video/types";
 
 type Classification = {
   contentType: string;
@@ -43,9 +44,11 @@ const ENTITY_TYPES = ["game", "product", "person", "place", "series", "topic", "
 
 export function AnalysisConfirmationPanel({
   analysisId,
+  analysisBundle,
   onConfirmationChange,
 }: {
   analysisId?: string;
+  analysisBundle?: VideoAnalysisBundle | null;
   onConfirmationChange?: (confirmation: Confirmation | null) => void;
 }) {
   const [payload, setPayload] = useState<Payload | null>(null);
@@ -116,6 +119,15 @@ export function AnalysisConfirmationPanel({
     }
   }
 
+  const globalUnderstanding = analysisBundle?.globalUnderstanding;
+  const localEvents = analysisBundle?.localEventObservations ?? [];
+  const orderedEvents = globalUnderstanding
+    ? globalUnderstanding.keyEventIds
+      .map((id) => localEvents.find((event) => event.id === id))
+      .filter((event): event is NonNullable<typeof event> => Boolean(event))
+    : localEvents;
+  const missingRanges = analysisBundle?.analysisPartitions?.filter((partition) => partition.status === "failed") ?? [];
+
   return (
     <section style={s.root} aria-label="分析确认">
       <div style={s.heading}>
@@ -138,6 +150,27 @@ export function AnalysisConfirmationPanel({
                 </span>
               ) : null}
             </div>
+          ) : null}
+          {globalUnderstanding ? (
+            <section style={s.understanding} aria-label="事件理解结果">
+              <div style={s.understandingHeading}>
+                <div><small>视频主题</small><strong>{globalUnderstanding.theme}</strong></div>
+                <span>{Math.round(globalUnderstanding.confidence * 100)}%</span>
+              </div>
+              <div style={s.structure}>{globalUnderstanding.contentStructure.map((item) => <span key={item}>{item}</span>)}</div>
+              <div style={s.events}>
+                {orderedEvents.slice(0, 8).map((event) => (
+                  <article key={event.id} style={s.event}>
+                    <div style={s.eventHeading}><strong>{event.subject} · {event.action}</strong><time>{formatTime(event.startMs)}-{formatTime(event.endMs)}</time></div>
+                    <p>结果：{event.result}</p>
+                    <small>画面帧 {event.frameReferences.length} · 证据 {event.evidenceIds.length} 条 · 置信度 {Math.round(event.confidence * 100)}%</small>
+                    {event.uncertainty.length > 0 ? <p style={s.uncertainty}>待核对：{event.uncertainty.join("；")}</p> : null}
+                  </article>
+                ))}
+              </div>
+              {globalUnderstanding.missingContext.length > 0 ? <p style={s.missing}>上下文待补充：{globalUnderstanding.missingContext.join("；")}</p> : null}
+              {missingRanges.map((partition) => <p key={partition.id} style={s.missing}>缺失时段 {formatTime(partition.startMs)}-{formatTime(partition.endMs)}</p>)}
+            </section>
           ) : null}
           <label style={s.field}>内容类型（可修正）
             <select aria-label="内容分类" style={s.control} value={contentType} onChange={(event) => setContentType(event.target.value)}>
@@ -175,11 +208,24 @@ export function AnalysisConfirmationPanel({
   );
 }
 
+function formatTime(milliseconds: number) {
+  const seconds = Math.floor(milliseconds / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 const s: Record<string, React.CSSProperties> = {
   root: { display: "flex", flexDirection: "column", gap: 8, padding: 12, borderTop: "1px solid rgba(255,255,255,0.08)" },
   heading: { display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, color: "rgba(255,255,255,0.7)" },
   hint: { margin: 0, fontSize: 11, color: "rgba(255,255,255,0.42)", lineHeight: 1.45 },
   information: { display: "grid", gap: 5, padding: 9, border: "1px solid rgba(255,255,255,0.1)", borderRadius: 4, background: "rgba(255,255,255,0.035)", color: "rgba(255,255,255,0.78)", fontSize: 12, lineHeight: 1.55 },
+  understanding: { display: "grid", gap: 8, padding: "4px 0 8px", borderBottom: "1px solid rgba(255,255,255,0.08)" },
+  understandingHeading: { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, color: "rgba(255,255,255,0.8)" },
+  structure: { display: "flex", flexWrap: "wrap", gap: 5, fontSize: 10, color: "rgba(255,255,255,0.55)" },
+  events: { display: "grid", gap: 6 },
+  event: { display: "grid", gap: 3, padding: "7px 0 7px 9px", borderLeft: "2px solid rgba(75,196,212,0.6)", fontSize: 11, color: "rgba(255,255,255,0.66)" },
+  eventHeading: { display: "flex", justifyContent: "space-between", gap: 8, color: "rgba(255,255,255,0.84)" },
+  uncertainty: { margin: 0, color: "#e8aa72" },
+  missing: { margin: 0, color: "#e8aa72", fontSize: 11 },
   reviewWarning: { color: "#e8aa72", fontSize: 11 },
   field: { display: "grid", gap: 4, fontSize: 11, color: "rgba(255,255,255,0.48)" },
   control: { width: "100%", minWidth: 0, height: 30, borderRadius: 4, border: "1px solid rgba(255,255,255,0.12)", background: "#201814", color: "inherit", padding: "0 8px", fontSize: 12 },

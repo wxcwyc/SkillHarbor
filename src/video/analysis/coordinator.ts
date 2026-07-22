@@ -762,7 +762,7 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
             analysisContextFingerprint: contextFingerprint(analysisContext),
             researchStatus,
             researchWarnings,
-            eventPipelineComplete: eventPipeline ? true : undefined,
+            eventPipelineComplete: eventPipeline ? !eventPipelineHasFailedPartitions : undefined,
           },
           evidenceIds: [...new Set([...(bundle.evidenceIds ?? []), ...analysisContext.map((record) => record.id)])],
           stageCosts,

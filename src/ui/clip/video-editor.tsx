@@ -1462,10 +1462,18 @@ export function VideoEditor({
                 startedAt={analysisStartedAt}
                 bundle={analysisBundle}
                 errorMessage={analysisState === "error" ? generateError ?? undefined : undefined}
+                onRetry={() => {
+                  setGenerating(true);
+                  setGenerateError(null);
+                  void analyzeVideoAsset(false)
+                    .catch((error) => setGenerateError(error instanceof Error ? error.message : "视频分析失败"))
+                    .finally(() => setGenerating(false));
+                }}
               />
               {activeAnalysisId ? (
                 <AnalysisConfirmationPanel
                   analysisId={activeAnalysisId}
+                  analysisBundle={analysisBundle}
                   onConfirmationChange={handleConfirmationChange}
                 />
               ) : null}

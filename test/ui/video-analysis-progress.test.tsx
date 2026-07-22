@@ -1,6 +1,6 @@
 import React from "react";
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, test } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { VideoAnalysisProgress } from "../../src/ui/clip/video-analysis-progress";
 
 afterEach(cleanup);
@@ -32,5 +32,70 @@ describe("VideoAnalysisProgress", () => {
     expect(screen.getByRole("log", { name: "分析活动日志" })).toHaveTextContent("字幕 / ASR 可用");
     expect(screen.getByRole("log", { name: "分析活动日志" })).toHaveTextContent("未检测到 OCR 或视觉摘要");
     expect(screen.getByRole("log", { name: "分析活动日志" })).toHaveTextContent("分类 game，置信度 82%");
+  });
+
+  test("shows event-level progress, collapsed diagnostics, and retry for missing partitions", () => {
+    const onRetry = vi.fn();
+    render(<VideoAnalysisProgress state="done" assetId="asset-1" startedAt={Date.now() - 1200} onRetry={onRetry} bundle={{
+      assetId: "asset-1",
+      metadata: { title: "Demo", durationMs: 90_000, source: "local" },
+      signals: [{ kind: "sceneChange", startMs: 2_000, endMs: 2_500, score: 0.7 }],
+      analysisPartitions: [
+        { id: "partition_1", startMs: 0, endMs: 30_000, overlapBeforeMs: 0, overlapAfterMs: 0, status: "completed" },
+        { id: "partition_2", startMs: 30_000, endMs: 60_000, overlapBeforeMs: 0, overlapAfterMs: 0, status: "completed" },
+        { id: "partition_3", startMs: 60_000, endMs: 90_000, overlapBeforeMs: 0, overlapAfterMs: 0, status: "failed" },
+      ],
+      eventCandidates: Array.from({ length: 8 }, (_, index) => ({
+        id: `candidate_${index}`,
+        partitionId: index < 4 ? "partition_1" : "partition_2",
+        startMs: index * 1_000,
+        peakMs: index * 1_000 + 500,
+        endMs: index * 1_000 + 900,
+        score: 0.8,
+        signalScores: { motion: 0.8 },
+        reasons: ["motion"],
+        evidenceIds: [`frame_${index}`] as [string, ...string[]],
+      })),
+      localEventObservations: Array.from({ length: 3 }, (_, index) => ({
+        id: `event_${index}`,
+        eventCandidateId: `candidate_${index}`,
+        partitionId: "partition_1",
+        startMs: index * 1_000,
+        peakMs: index * 1_000 + 500,
+        endMs: index * 1_000 + 900,
+        subject: "玩家",
+        action: "完成关键操作",
+        result: "获得胜利",
+        evidenceIds: [`frame_${index}`] as [string, ...string[]],
+        frameReferences: [{ timestampMs: index * 1_000 + 500, role: "peak", evidenceIds: [`frame_${index}`] as [string, ...string[]] }],
+        confidence: 0.8,
+        uncertainty: [],
+      })),
+      globalUnderstanding: {
+        status: "completed",
+        theme: "逆风翻盘",
+        contentStructure: ["危机", "反击", "胜利"],
+        entities: ["玩家"],
+        keyEventIds: ["event_0"],
+        valueOpportunities: ["结果证明"],
+        missingContext: [],
+        risks: [],
+        evidenceIds: ["frame_0"],
+        confidence: 0.8,
+      },
+      classification: { contentType: "game", confidence: 0.82, reasons: [] },
+      riskSignals: [],
+      degradedReasons: ["partition_failures"],
+      createdAt: "2026-07-20T00:00:00.000Z",
+    }} />);
+
+    expect(screen.getByText("分区处理").parentElement).toHaveTextContent("2/3");
+    expect(screen.getByText("局部事件理解").parentElement).toHaveTextContent("3/8");
+    expect(screen.getByText("全局内容理解").parentElement).toHaveTextContent("逆风翻盘");
+    expect(screen.getByRole("log", { name: "分析活动日志" })).toHaveTextContent("识别 3/8 个候选事件");
+    expect(screen.getByText("sceneChange").closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByRole("alert")).toHaveTextContent("1 个分区分析失败");
+    fireEvent.click(screen.getByRole("button", { name: "重试缺失时段" }));
+    expect(onRetry).toHaveBeenCalledOnce();
   });
 });

@@ -11,6 +11,7 @@ type Props = {
   startedAt: number | null;
   bundle: VideoAnalysisBundle | null;
   errorMessage?: string;
+  onRetry?: () => void;
 };
 
 type StepStatus = "queued" | "running" | "complete" | "degraded" | "error";
@@ -35,6 +36,22 @@ function resultSteps(bundle: VideoAnalysisBundle): AnalysisStep[] {
   const hasVisual = Boolean(bundle.visualSummary?.trim() || bundle.ocrText?.some((text) => text.trim()))
     || hasSignal(bundle, ["frameOcr", "metadata", "hud"]);
   const technicalCount = bundle.signals.filter((signal) => ["audioPeak", "silenceBreak", "sceneChange"].includes(signal.kind)).length;
+  const partitions = bundle.analysisPartitions ?? [];
+  if (partitions.length > 0) {
+    const completedPartitions = partitions.filter((partition) => partition.status === "completed").length;
+    const failedPartitions = partitions.filter((partition) => partition.status === "failed").length;
+    const candidateCount = bundle.eventCandidates?.length ?? 0;
+    const eventCount = bundle.localEventObservations?.length ?? 0;
+    const global = bundle.globalUnderstanding;
+    return [
+      { key: "source", label: "源文件", detail: bundle.metadata.source ?? "来源已建档", status: "complete" },
+      { key: "speech", label: "字幕 / ASR", detail: hasTranscript ? "已取得语义文本" : "未取得字幕，使用画面与资料理解", status: hasTranscript ? "complete" : "degraded" },
+      { key: "partitions", label: "分区处理", detail: `${completedPartitions}/${partitions.length} 个时段完成`, status: failedPartitions > 0 ? "degraded" : "complete" },
+      { key: "events", label: "局部事件理解", detail: `${eventCount}/${candidateCount} 个候选形成可验证事件`, status: eventCount > 0 && failedPartitions === 0 ? "complete" : "degraded" },
+      { key: "global", label: "全局内容理解", detail: global?.theme || "尚未形成可靠主题", status: global?.status === "completed" && failedPartitions === 0 ? "complete" : "degraded" },
+      { key: "persist", label: "分析建档", detail: "事件与理解结果已持久化", status: "complete" },
+    ];
+  }
 
   return [
     { key: "source", label: "源文件", detail: bundle.metadata.source ?? "来源已建档", status: "complete" },
@@ -78,6 +95,22 @@ function buildLogs(state: VideoAnalysisState, assetId: string, bundle: VideoAnal
   }
   if (!bundle) return logs;
 
+  const partitions = bundle.analysisPartitions ?? [];
+  if (partitions.length > 0) {
+    const completedPartitions = partitions.filter((partition) => partition.status === "completed").length;
+    const failedPartitions = partitions.filter((partition) => partition.status === "failed").length;
+    const candidateCount = bundle.eventCandidates?.length ?? 0;
+    const eventCount = bundle.localEventObservations?.length ?? 0;
+    logs.push(`PARTITION  已完成 ${completedPartitions}/${partitions.length} 个视频时段`);
+    logs.push(`EVENT  识别 ${eventCount}/${candidateCount} 个候选事件，保留可验证结果`);
+    logs.push(bundle.globalUnderstanding
+      ? `GLOBAL  形成视频主题“${bundle.globalUnderstanding.theme}”`
+      : "DEGRADED  尚未形成可靠的全局内容理解");
+    if (failedPartitions > 0) logs.push(`DEGRADED  ${failedPartitions} 个分区分析失败，需要重试缺失时段`);
+    logs.push("STORE  事件理解已建档，可用于视频画像和后续切片");
+    return logs;
+  }
+
   const hasTranscript = Boolean(bundle.transcriptText?.trim()) || hasSignal(bundle, ["transcript", "subtitleDensity"]);
   const hasVisual = Boolean(bundle.visualSummary?.trim() || bundle.ocrText?.some((text) => text.trim()))
     || hasSignal(bundle, ["frameOcr", "metadata", "hud"]);
@@ -90,7 +123,7 @@ function buildLogs(state: VideoAnalysisState, assetId: string, bundle: VideoAnal
   return logs;
 }
 
-export function VideoAnalysisProgress({ state, assetId, startedAt, bundle, errorMessage }: Props) {
+export function VideoAnalysisProgress({ state, assetId, startedAt, bundle, errorMessage, onRetry }: Props) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -103,6 +136,11 @@ export function VideoAnalysisProgress({ state, assetId, startedAt, bundle, error
   const steps = useMemo(() => buildSteps(state, bundle), [state, bundle]);
   const logs = useMemo(() => buildLogs(state, assetId, bundle, errorMessage), [state, assetId, bundle, errorMessage]);
   const resolved = steps.filter((step) => step.status === "complete" || step.status === "degraded").length;
+  const failedPartitions = bundle?.analysisPartitions?.filter((partition) => partition.status === "failed") ?? [];
+  const signalCounts = bundle?.signals.reduce<Record<string, number>>((counts, signal) => {
+    counts[signal.kind] = (counts[signal.kind] ?? 0) + 1;
+    return counts;
+  }, {}) ?? {};
   const title = state === "done" ? "内容理解完成" : state === "error" ? "分析执行失败" : state === "running" ? "分析任务执行中" : "等待开始分析";
 
   return (
@@ -132,6 +170,13 @@ export function VideoAnalysisProgress({ state, assetId, startedAt, bundle, error
         ))}
       </div>
 
+      {failedPartitions.length > 0 ? (
+        <div className="videoops-analysis-retry" role="alert">
+          <span>{failedPartitions.length} 个分区分析失败，相关时段不会进入画像和切片。</span>
+          {onRetry ? <button type="button" onClick={onRetry}>重试缺失时段</button> : null}
+        </div>
+      ) : null}
+
       <div className="videoops-analysis-log" role="log" aria-label="分析活动日志" aria-live="polite">
         <div className="videoops-analysis-logbar"><span /> ACTIVITY LOG <b>{logs.length} EVENTS</b></div>
         <ol>
@@ -145,6 +190,14 @@ export function VideoAnalysisProgress({ state, assetId, startedAt, bundle, error
           })}
         </ol>
       </div>
+      {bundle && Object.keys(signalCounts).length > 0 ? (
+        <details className="videoops-analysis-diagnostics">
+          <summary>技术诊断</summary>
+          <ul>
+            {Object.entries(signalCounts).map(([kind, count]) => <li key={kind}><code>{kind}</code><span>{count}</span></li>)}
+          </ul>
+        </details>
+      ) : null}
     </div>
   );
 }

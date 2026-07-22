@@ -2992,6 +2992,37 @@ textarea:focus-visible {
 .videoops-analysis-log time { color: #4c696f; }
 .videoops-analysis-log li:last-child span { color: #d9e8ea; }
 
+.videoops-analysis-retry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 10px;
+  border-left: 2px solid #d9a94d;
+  background: rgba(217, 169, 77, 0.08);
+  color: #e7c77d;
+  font-size: 11px;
+}
+
+.videoops-analysis-retry button {
+  min-height: 28px;
+  flex: 0 0 auto;
+  border: 1px solid rgba(217, 169, 77, 0.45);
+  border-radius: 4px;
+  background: transparent;
+  color: #f0cf82;
+  cursor: pointer;
+}
+
+.videoops-analysis-diagnostics {
+  color: #69858a;
+  font-size: 10px;
+}
+
+.videoops-analysis-diagnostics summary { cursor: pointer; }
+.videoops-analysis-diagnostics ul { display: grid; gap: 3px; margin: 7px 0 0; padding: 0; list-style: none; }
+.videoops-analysis-diagnostics li { display: flex; justify-content: space-between; gap: 8px; }
+
 @media (prefers-reduced-motion: reduce) {
   .videoops-analysis-track span.is-running::after,
   .videoops-analysis-step.is-running i { animation: none; }

@@ -191,6 +191,7 @@ describe("AnalysisCoordinator", () => {
     });
     expect(result.bundle.technicalMetadata.semanticUnderstandingNeedsReview).toBe(true);
     expect(result.bundle.degradedReasons).toContain("partition_failures");
+    expect(result.bundle.technicalMetadata.eventPipelineComplete).toBe(false);
   });
 
   test("persists partition checkpoints and supplies them when retrying an interrupted analysis", async () => {

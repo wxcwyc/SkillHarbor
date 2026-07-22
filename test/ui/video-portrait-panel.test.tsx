@@ -7,7 +7,7 @@ import { VideoPortraitPanel } from "../../src/ui/clip/video-portrait-panel";
 beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-function portrait(status: "needs_confirmation" | "confirmed" = "needs_confirmation") {
+function portrait(status: "needs_review" | "needs_confirmation" | "confirmed" = "needs_confirmation") {
   return {
     id: "video_portrait_1",
     version: 1,
@@ -51,5 +51,18 @@ describe("VideoPortraitPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "确认视频画像" }));
     expect(await screen.findByText("已确认 v1")).toBeInTheDocument();
     expect(onStatusChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: "confirmed" }));
+  });
+
+  test("explains degraded analysis without exposing internal reason codes", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+      portraits: [{ ...portrait("needs_review"), timelineUnits: [], degradedReasons: ["partition_failures", "missing_transcript"] }],
+    }), { status: 200 }));
+
+    render(<VideoPortraitPanel jobId="job_1" analysisId="analysis_1" />);
+
+    expect(await screen.findByText("部分时段分析失败，可重试缺失时段后重新生成画像。")).toBeInTheDocument();
+    expect(screen.getByText("未取得有效字幕，画像主要依据画面与补充资料。")).toBeInTheDocument();
+    expect(screen.getByText("暂无可确认的时间轴事件")).toBeInTheDocument();
+    expect(screen.queryByText(/partition_failures|missing_transcript/)).not.toBeInTheDocument();
   });
 });

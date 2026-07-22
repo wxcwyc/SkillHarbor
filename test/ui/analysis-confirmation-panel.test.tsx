@@ -49,7 +49,47 @@ describe("AnalysisConfirmationPanel", () => {
       entityProfile: { canonicalName: "Valorant" },
     }), { status: 200, headers: { "content-type": "application/json" } }));
 
-    render(<AnalysisConfirmationPanel analysisId="analysis_1" />);
+    render(<AnalysisConfirmationPanel analysisId="analysis_1" analysisBundle={{
+      assetId: "video_asset_1",
+      metadata: { title: "Valorant", durationMs: 60_000, source: "local" },
+      signals: [{ kind: "sceneChange", startMs: 10_000, endMs: 11_000, score: 0.8 }],
+      analysisPartitions: [
+        { id: "partition_1", startMs: 0, endMs: 30_000, overlapBeforeMs: 0, overlapAfterMs: 0, status: "completed" },
+        { id: "partition_2", startMs: 30_000, endMs: 60_000, overlapBeforeMs: 0, overlapAfterMs: 0, status: "failed" },
+      ],
+      localEventObservations: [{
+        id: "event_1",
+        eventCandidateId: "candidate_1",
+        partitionId: "partition_1",
+        startMs: 10_000,
+        peakMs: 12_000,
+        endMs: 15_000,
+        subject: "玩家",
+        action: "在低血量时连续反击",
+        result: "完成三连击杀",
+        evidenceIds: ["frame_1", "transcript_1"],
+        frameReferences: [{ timestampMs: 12_000, role: "peak", evidenceIds: ["frame_1"] }],
+        confidence: 0.9,
+        uncertainty: ["无法确认对手段位"],
+      }],
+      globalUnderstanding: {
+        status: "needs_review",
+        theme: "残局反杀与结果展示",
+        contentStructure: ["危机", "反击", "结果"],
+        entities: ["玩家"],
+        keyEventIds: ["event_1"],
+        climaxEventId: "event_1",
+        ending: "三连击杀结果",
+        valueOpportunities: ["高冲突开场"],
+        missingContext: ["对局模式未知"],
+        risks: [],
+        evidenceIds: ["frame_1", "transcript_1"],
+        confidence: 0.82,
+      },
+      classification: { contentType: "game", confidence: 0.86, reasons: ["标题和画面出现 Valorant"] },
+      riskSignals: [],
+      createdAt: "2026-07-22T00:00:00.000Z",
+    }} />);
 
     expect(await screen.findByText("标题和画面出现 Valorant")).toBeInTheDocument();
     expect(screen.getByText("Valorant 排位赛中展示残局处理与关键击杀。")).toBeInTheDocument();
@@ -57,6 +97,12 @@ describe("AnalysisConfirmationPanel", () => {
     expect(screen.getByText(/补充资料 1/)).toBeInTheDocument();
     expect(screen.getByText(/部分结果需要人工复核/)).toBeInTheDocument();
     expect(screen.getByText(/title.*ocr/)).toBeInTheDocument();
+    expect(screen.getByText("残局反杀与结果展示")).toBeInTheDocument();
+    expect(screen.getByText(/在低血量时连续反击/)).toBeInTheDocument();
+    expect(screen.getByText("结果：完成三连击杀")).toBeInTheDocument();
+    expect(screen.getByText(/无法确认对手段位/)).toBeInTheDocument();
+    expect(screen.getByText(/画面帧 1/)).toBeInTheDocument();
+    expect(screen.getByText(/缺失时段 0:30-1:00/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "确认视频信息" }));
 
     await waitFor(() => {

@@ -30,6 +30,14 @@ function time(ms: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+function degradedReasonText(reason: string) {
+  if (reason === "partition_failures") return "部分时段分析失败，可重试缺失时段后重新生成画像。";
+  if (reason === "missing_transcript") return "未取得有效字幕，画像主要依据画面与补充资料。";
+  if (reason === "limited_visual_context") return "画面证据覆盖有限，请重点核对关键事件。";
+  if (reason === "global_understanding_needs_review") return "全局内容理解仍需人工核对。";
+  return "分析证据存在缺口，请核对后使用。";
+}
+
 export function VideoPortraitPanel({ jobId, analysisId, onSelectRange, onStatusChange }: Props) {
   const [portrait, setPortrait] = useState<VideoPortraitPanelValue | null>(null);
   const [summary, setSummary] = useState("");
@@ -123,7 +131,7 @@ export function VideoPortraitPanel({ jobId, analysisId, onSelectRange, onStatusC
           </div>
           <div style={s.tags}>{portrait.structure.map((item) => <span key={item}>{item}</span>)}</div>
           <div style={s.units}>
-            {portrait.timelineUnits.map((unit) => (
+            {portrait.timelineUnits.length === 0 ? <p style={s.hint}>暂无可确认的时间轴事件</p> : portrait.timelineUnits.map((unit) => (
               <button key={unit.id} type="button" style={s.unit} onClick={() => onSelectRange?.({ sourceAssetId: unit.sourceAssetId, startMs: unit.startMs, endMs: unit.endMs })}>
                 <span><strong>{unit.summary}</strong><small>{unit.role} · {time(unit.startMs)}-{time(unit.endMs)}</small></span>
                 <small>{unit.evidenceIds.length} 条资料</small>
@@ -133,7 +141,7 @@ export function VideoPortraitPanel({ jobId, analysisId, onSelectRange, onStatusC
           <div style={s.valueGrid}>{portrait.valueMap.map((item) => <span key={item.dimension}>{item.dimension} {Math.round(item.score * 100)}</span>)}</div>
           {portrait.integrityConstraints.map((item) => <p key={item} style={s.constraint}>完整性：{item}</p>)}
           {portrait.risks.map((item) => <p key={item} style={s.risk}>风险：{item}</p>)}
-          {portrait.degradedReasons.length > 0 ? <p style={s.hint}>降级：{portrait.degradedReasons.join("、")}</p> : null}
+          {[...new Set(portrait.degradedReasons.map(degradedReasonText))].map((reason) => <p key={reason} style={s.hint}>{reason}</p>)}
         </>
       )}
       {error ? <p style={s.error}>{error}</p> : null}
