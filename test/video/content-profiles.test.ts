@@ -69,4 +69,14 @@ describe("content profiles", () => {
     expect(resolveContentProfile("knowledge")?.slicing.genre).toBe("knowledge");
     expect(resolveContentProfile("product_review")?.slicing.genre).toBe("product_review");
   });
+
+  test("uses content-specific low-cost event recall weights", () => {
+    const game = resolveContentProfile("game")!;
+    const product = resolveContentProfile("seeding")!;
+
+    expect(game.slicing.eventSignalWeights.motion).toBeGreaterThan(game.slicing.eventSignalWeights.quality);
+    expect(game.slicing.eventSignalWeights.audio).toBeGreaterThan(product.slicing.eventSignalWeights.audio);
+    expect(product.slicing.eventSignalWeights.quality).toBeGreaterThan(game.slicing.eventSignalWeights.quality);
+    expect(product.slicing.eventSignalWeights.ocr).toBeGreaterThanOrEqual(product.slicing.eventSignalWeights.motion);
+  });
 });

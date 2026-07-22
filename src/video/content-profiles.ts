@@ -32,10 +32,20 @@ export type ContentSlicingProfile = {
   genre: VideoContentType;
   roles: string[];
   signalWeights: HighlightProfile["signals"];
+  eventSignalWeights: EventSignalWeights;
   boundary: HighlightProfile["output"];
   objectiveWeights: Record<VideoObjective, Record<string, number>>;
   riskRules: string[];
   platformConstraints: Partial<Record<VideoSource, { aspectRatio: "16:9" | "9:16" | "1:1"; minDurationMs: number; maxDurationMs: number }>>;
+};
+
+export type EventSignalWeights = {
+  scene: number;
+  motion: number;
+  ocr: number;
+  audio: number;
+  asrKeyword: number;
+  quality: number;
 };
 
 function portrait(
@@ -86,17 +96,28 @@ export const DEFAULT_SLICING_BOUNDARY: HighlightProfile["output"] = {
   mergeGapMs: 6_000,
 };
 
+export const DEFAULT_EVENT_SIGNAL_WEIGHTS: EventSignalWeights = {
+  scene: 0.16,
+  motion: 0.2,
+  ocr: 0.2,
+  audio: 0.16,
+  asrKeyword: 0.18,
+  quality: 0.1,
+};
+
 function slicing(
   genre: VideoContentType,
   roles: string[],
   riskRules: string[],
   signalWeights: Partial<HighlightProfile["signals"]>,
   boundary: Partial<HighlightProfile["output"]> = {},
+  eventSignalWeights: Partial<EventSignalWeights> = {},
 ): ContentSlicingProfile {
   return {
     genre,
     roles,
     signalWeights: { ...DEFAULT_SLICING_SIGNAL_WEIGHTS, ...signalWeights },
+    eventSignalWeights: { ...DEFAULT_EVENT_SIGNAL_WEIGHTS, ...eventSignalWeights },
     boundary: {
       ...DEFAULT_SLICING_BOUNDARY,
       ...boundary,
@@ -135,7 +156,7 @@ export const DEFAULT_CONTENT_PROFILES: ContentProfile[] = [
       uiSignals: ["damage_numbers", "boss_health_bar", "quest_text", "loot_popup", "scan_progress", "research_progress"],
       misclassificationBoundaries: ["不适合用作开头", "不适合紧张战斗场景", "无结果反馈不能作为高潮"],
     }),
-    slicing: slicing("game", ["hook", "skill", "turning_point", "payoff"], ["辱骂、版权音乐和误导性战绩"], { audioPeak: 0.32, sceneChange: 0.26, hud: 0.3 }, { minClipMs: 6_000, maxClipMs: 35_000 }),
+    slicing: slicing("game", ["hook", "skill", "turning_point", "payoff"], ["辱骂、版权音乐和误导性战绩"], { audioPeak: 0.32, sceneChange: 0.26, hud: 0.3 }, { minClipMs: 6_000, maxClipMs: 35_000 }, { scene: 0.12, motion: 0.3, ocr: 0.24, audio: 0.22, asrKeyword: 0.08, quality: 0.04 }),
   },
   {
     id: "content.short_drama.default",
@@ -157,7 +178,7 @@ export const DEFAULT_CONTENT_PROFILES: ContentProfile[] = [
     operatingStructure: ["pain point", "benefit", "proof", "compliant CTA"],
     riskChecks: ["false efficacy", "medical claims", "fake discount"],
     portrait: portrait(["product", "brand"], ["pain", "demonstration", "proof", "result"], ["pain", "demo", "proof", "result"], ["utility", "proof", "desire"], ["效果结论必须保留测试条件"], ["功效承诺、虚假折扣和未披露推广"], [{ canonical: "实测", aliases: ["测试"], category: "concept" }]),
-    slicing: slicing("seeding", ["hook", "pain", "proof", "cta"], ["功效承诺、虚假折扣和未披露推广"], { transcript: 0.34, frameOcr: 0.3, metadata: 0.18 }),
+    slicing: slicing("seeding", ["hook", "pain", "proof", "cta"], ["功效承诺、虚假折扣和未披露推广"], { transcript: 0.34, frameOcr: 0.3, metadata: 0.18 }, {}, { scene: 0.1, motion: 0.12, ocr: 0.28, audio: 0.08, asrKeyword: 0.12, quality: 0.3 }),
   },
   {
     id: "content.knowledge.default",
