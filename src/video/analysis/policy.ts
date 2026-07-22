@@ -13,6 +13,11 @@ export type AnalysisPolicy = {
   depth: AnalysisDepth;
   coarseFrameBudget: number;
   visualWindowBudget: number;
+  targetPartitionMs: number;
+  maxPartitionMs: number;
+  partitionOverlapMs: number;
+  maxEventsPerPartition: 6 | 10;
+  uniformSampleIntervalMs: 5_000 | 2_000;
   framesPerVisualWindow: number;
   transcriptCoverageThreshold: number;
   classificationConfidenceThreshold: number;
@@ -25,6 +30,9 @@ const DEEP_POLICY_VERSION = "videoops.analysis.deep.v1";
 export const ANALYSIS_PIPELINE_VERSION = "videoops.analysis.v1";
 
 export function resolveAnalysisPolicy(depth: AnalysisDepth = "standard", durationMs = 0): AnalysisPolicy {
+  if (!Number.isFinite(durationMs)) {
+    throw new TypeError("durationMs must be finite");
+  }
   const durationSeconds = Math.max(0, durationMs) / 1_000;
   const coarseFrameBudget = Math.min(120, Math.max(12, Math.ceil(durationSeconds / 15)));
 
@@ -34,6 +42,11 @@ export function resolveAnalysisPolicy(depth: AnalysisDepth = "standard", duratio
       depth,
       coarseFrameBudget,
       visualWindowBudget: 20,
+      targetPartitionMs: 300_000,
+      maxPartitionMs: 600_000,
+      partitionOverlapMs: 2_000,
+      maxEventsPerPartition: 10,
+      uniformSampleIntervalMs: 2_000,
       framesPerVisualWindow: 3,
       transcriptCoverageThreshold: 0.8,
       classificationConfidenceThreshold: 0.65,
@@ -46,6 +59,11 @@ export function resolveAnalysisPolicy(depth: AnalysisDepth = "standard", duratio
     depth,
     coarseFrameBudget,
     visualWindowBudget: 12,
+    targetPartitionMs: 300_000,
+    maxPartitionMs: 600_000,
+    partitionOverlapMs: 2_000,
+    maxEventsPerPartition: 6,
+    uniformSampleIntervalMs: 5_000,
     framesPerVisualWindow: 3,
     transcriptCoverageThreshold: 0.8,
     classificationConfidenceThreshold: 0.65,

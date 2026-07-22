@@ -18,6 +18,32 @@ describe("video analysis policy", () => {
     expect(deep.version).not.toBe(standard.version);
   });
 
+  test("defines partition and per-partition event budgets while retaining the visual window budget", () => {
+    const standard = resolveAnalysisPolicy("standard", 30 * 60_000);
+    const deep = resolveAnalysisPolicy("deep", 30 * 60_000);
+
+    expect(standard).toMatchObject({
+      targetPartitionMs: 300_000,
+      maxPartitionMs: 600_000,
+      partitionOverlapMs: 2_000,
+      maxEventsPerPartition: 6,
+      uniformSampleIntervalMs: 5_000,
+      visualWindowBudget: 12,
+    });
+    expect(deep).toMatchObject({
+      targetPartitionMs: 300_000,
+      maxPartitionMs: 600_000,
+      partitionOverlapMs: 2_000,
+      maxEventsPerPartition: 10,
+      uniformSampleIntervalMs: 2_000,
+      visualWindowBudget: 20,
+    });
+  });
+
+  test.each([Number.NaN, Number.POSITIVE_INFINITY])("rejects a non-finite analysis duration: %s", (durationMs) => {
+    expect(() => resolveAnalysisPolicy("standard", durationMs)).toThrow();
+  });
+
   test("treats well-covered timed text as sufficient evidence", () => {
     expect(
       evaluateAnalysisEvidence({
