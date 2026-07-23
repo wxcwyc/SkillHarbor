@@ -23,6 +23,32 @@ type AnalysisStep = {
   status: StepStatus;
 };
 
+function stageStep(
+  bundle: VideoAnalysisBundle,
+  key: string,
+  label: string,
+  pendingDetail: string,
+): AnalysisStep {
+  const metrics = bundle.stageCosts?.[key];
+  if (!metrics || metrics.status === "pending") {
+    return { key, label, detail: pendingDetail, status: "queued" };
+  }
+  const provider = metrics.provider ? ` · ${metrics.provider}` : "";
+  if (metrics.status === "running") {
+    return { key, label, detail: `处理中${provider}`, status: "running" };
+  }
+  if (metrics.status === "failed") {
+    return { key, label, detail: metrics.reason || "执行失败", status: "error" };
+  }
+  if (metrics.status === "degraded") {
+    return { key, label, detail: metrics.reason || `降级完成${provider}`, status: "degraded" };
+  }
+  if (metrics.status === "skipped") {
+    return { key, label, detail: metrics.reason || "本次无需执行", status: "complete" };
+  }
+  return { key, label, detail: `完成${provider}`, status: "complete" };
+}
+
 function formatElapsed(milliseconds: number) {
   return `${(Math.max(0, milliseconds) / 1000).toFixed(1)}s`;
 }
@@ -31,7 +57,7 @@ function hasSignal(bundle: VideoAnalysisBundle, kinds: VideoAnalysisBundle["sign
   return bundle.signals.some((signal) => kinds.includes(signal.kind));
 }
 
-function resultSteps(bundle: VideoAnalysisBundle): AnalysisStep[] {
+function resultSteps(bundle: VideoAnalysisBundle, running = false): AnalysisStep[] {
   const hasTranscript = Boolean(bundle.transcriptText?.trim()) || hasSignal(bundle, ["transcript", "subtitleDensity"]);
   const hasVisual = Boolean(bundle.visualSummary?.trim() || bundle.ocrText?.some((text) => text.trim()))
     || hasSignal(bundle, ["frameOcr", "metadata", "hud"]);
@@ -40,16 +66,17 @@ function resultSteps(bundle: VideoAnalysisBundle): AnalysisStep[] {
   if (partitions.length > 0) {
     const completedPartitions = partitions.filter((partition) => partition.status === "completed").length;
     const failedPartitions = partitions.filter((partition) => partition.status === "failed").length;
+    const pendingPartitions = partitions.filter((partition) => partition.status === "pending" || partition.status === "running").length;
     const candidateCount = bundle.eventCandidates?.length ?? 0;
     const eventCount = bundle.localEventObservations?.length ?? 0;
     const global = bundle.globalUnderstanding;
     return [
       { key: "source", label: "源文件", detail: bundle.metadata.source ?? "来源已建档", status: "complete" },
       { key: "speech", label: "字幕 / ASR", detail: hasTranscript ? "已取得语义文本" : "未取得字幕，使用画面与资料理解", status: hasTranscript ? "complete" : "degraded" },
-      { key: "partitions", label: "分区处理", detail: `${completedPartitions}/${partitions.length} 个时段完成`, status: failedPartitions > 0 ? "degraded" : "complete" },
-      { key: "events", label: "局部事件理解", detail: `${eventCount}/${candidateCount} 个候选形成可验证事件`, status: eventCount > 0 && failedPartitions === 0 ? "complete" : "degraded" },
-      { key: "global", label: "全局内容理解", detail: global?.theme || "尚未形成可靠主题", status: global?.status === "completed" && failedPartitions === 0 ? "complete" : "degraded" },
-      { key: "persist", label: "分析建档", detail: "事件与理解结果已持久化", status: "complete" },
+      { key: "partitions", label: "分区处理", detail: `${completedPartitions}/${partitions.length} 个时段完成`, status: failedPartitions > 0 ? "degraded" : pendingPartitions > 0 ? "running" : "complete" },
+      { key: "events", label: "局部事件理解", detail: `${eventCount}/${candidateCount} 个候选形成可验证事件`, status: running ? "running" : eventCount > 0 && failedPartitions === 0 ? "complete" : "degraded" },
+      { key: "global", label: "全局内容理解", detail: global?.theme || (running ? "等待局部事件汇总" : "尚未形成可靠主题"), status: global?.status === "completed" && failedPartitions === 0 ? "complete" : running ? "queued" : "degraded" },
+      { key: "persist", label: "分析建档", detail: running ? "分区结果持续写入" : "事件与理解结果已持久化", status: running ? "running" : "complete" },
     ];
   }
 
@@ -65,6 +92,17 @@ function resultSteps(bundle: VideoAnalysisBundle): AnalysisStep[] {
 
 function buildSteps(state: VideoAnalysisState, bundle: VideoAnalysisBundle | null): AnalysisStep[] {
   if (state === "done" && bundle) return resultSteps(bundle);
+  if (state === "running" && bundle?.analysisPartitions?.length) return resultSteps(bundle, true);
+  if (state === "running" && bundle) {
+    return [
+      { key: "source", label: "源文件", detail: bundle.metadata.source ?? "来源已建档", status: "complete" },
+      stageStep(bundle, "technical_probe", "媒体探测", "等待媒体信息"),
+      stageStep(bundle, "transcript_acquisition", "字幕获取", "等待平台字幕"),
+      stageStep(bundle, "asr", "语音转录", "等待字幕结果"),
+      stageStep(bundle, "visual_llm", "画面理解", "等待视觉候选"),
+      stageStep(bundle, "partitioning", "分区处理", "等待前置分析"),
+    ];
+  }
   if (state === "error") {
     return [
       { key: "source", label: "源文件", detail: "视频资产可用", status: "complete" },
@@ -85,7 +123,7 @@ function buildLogs(state: VideoAnalysisState, assetId: string, bundle: VideoAnal
   if (state === "idle") return logs;
   logs.push("SOURCE  视频资产校验通过");
   logs.push("ANALYZE  分析请求已提交");
-  if (state === "running") {
+  if (state === "running" && !bundle) {
     logs.push("WAIT  等待分析服务返回实际结果");
     return logs;
   }
@@ -95,6 +133,21 @@ function buildLogs(state: VideoAnalysisState, assetId: string, bundle: VideoAnal
   }
   if (!bundle) return logs;
 
+  const stageLogDefinitions = [
+    ["technical_probe", "PROBE", "媒体信息与编码探测"],
+    ["transcript_acquisition", "TRANSCRIPT", "平台字幕获取"],
+    ["asr", "ASR", "语音缺口转录"],
+    ["audio_scene_analysis", "SIGNAL", "音频与镜头定位"],
+    ["visual_llm", "VISION", "候选画面理解"],
+  ] as const;
+  for (const [key, tag, label] of stageLogDefinitions) {
+    const metrics = bundle.stageCosts?.[key];
+    if (!metrics || metrics.status === "pending" || metrics.status === "skipped") continue;
+    const provider = metrics.provider ? ` · ${metrics.provider}` : "";
+    const status = metrics.status === "running" ? "处理中" : metrics.status === "completed" ? "完成" : metrics.status === "degraded" ? "降级" : "失败";
+    logs.push(`${tag}  ${label}${status}${provider}`);
+  }
+
   const partitions = bundle.analysisPartitions ?? [];
   if (partitions.length > 0) {
     const completedPartitions = partitions.filter((partition) => partition.status === "completed").length;
@@ -103,11 +156,16 @@ function buildLogs(state: VideoAnalysisState, assetId: string, bundle: VideoAnal
     const eventCount = bundle.localEventObservations?.length ?? 0;
     logs.push(`PARTITION  已完成 ${completedPartitions}/${partitions.length} 个视频时段`);
     logs.push(`EVENT  识别 ${eventCount}/${candidateCount} 个候选事件，保留可验证结果`);
-    logs.push(bundle.globalUnderstanding
-      ? `GLOBAL  形成视频主题“${bundle.globalUnderstanding.theme}”`
-      : "DEGRADED  尚未形成可靠的全局内容理解");
+    if (bundle.globalUnderstanding) logs.push(`GLOBAL  形成视频主题“${bundle.globalUnderstanding.theme}”`);
     if (failedPartitions > 0) logs.push(`DEGRADED  ${failedPartitions} 个分区分析失败，需要重试缺失时段`);
-    logs.push("STORE  事件理解已建档，可用于视频画像和后续切片");
+    logs.push(state === "running"
+      ? "STORE  当前分区结果已写入，继续处理剩余时段"
+      : "STORE  事件理解已建档，可用于视频画像和后续切片");
+    return logs;
+  }
+
+  if (state === "running") {
+    logs.push("STORE  当前阶段结果已写入，等待后续分析");
     return logs;
   }
 

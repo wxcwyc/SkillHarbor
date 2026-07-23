@@ -9,11 +9,119 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.unstubAllGlobals();
 });
 
 describe("VideoEditor", () => {
+  test("polls persisted analysis checkpoints while the analyze request is pending", async () => {
+    const fetchMock = vi.mocked(fetch);
+    let resolveAnalyze!: (response: Response) => void;
+    const analyzeResponse = new Promise<Response>((resolve) => { resolveAnalyze = resolve; });
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url === "/api/video/assets?assetId=video_asset_progress") {
+        return new Response(JSON.stringify({ asset: {
+          id: "video_asset_progress",
+          source: "direct",
+          originalUrl: "https://cdn.example.com/progress.mp4",
+          platformMetadata: { playbackUrl: "https://cdn.example.com/progress.mp4" },
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/clip-assets?assetId=video_asset_progress") return new Response(JSON.stringify({ clipAssets: [] }), { status: 200 });
+      if (url === "/api/video/plans?assetId=video_asset_progress") return new Response(JSON.stringify({ plans: [] }), { status: 200 });
+      if (url === "/api/video/campaigns?jobId=job_progress") return new Response(JSON.stringify({ campaigns: [] }), { status: 200 });
+      if (url.startsWith("/api/video/analyses/progress?")) {
+        return new Response(JSON.stringify({ bundle: {
+          id: "analysis_checkpoint",
+          assetId: "video_asset_progress",
+          metadata: { durationMs: 90_000, source: "local" },
+          signals: [],
+          analysisPartitions: [
+            { id: "partition_1", startMs: 0, endMs: 45_000, overlapBeforeMs: 0, overlapAfterMs: 2_000, status: "completed" },
+            { id: "partition_2", startMs: 45_000, endMs: 90_000, overlapBeforeMs: 2_000, overlapAfterMs: 0, status: "running" },
+          ],
+          eventCandidates: [],
+          localEventObservations: [],
+          classification: { contentType: "game", confidence: 0.8, reasons: [] },
+          riskSignals: [],
+          createdAt: "2026-07-22T00:00:00.000Z",
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/analyze") return analyzeResponse;
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+    });
+
+    render(<VideoEditor videoId="video_asset_progress" initialJobId="job_progress" workflowStage="analysis" />);
+    fireEvent.click(await screen.findByRole("button", { name: "开始分析" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("分区处理").parentElement).toHaveTextContent("1/2");
+      expect(screen.getByRole("log", { name: "分析活动日志" })).toHaveTextContent("已完成 1/2 个视频时段");
+    });
+
+    resolveAnalyze(new Response(JSON.stringify({
+      bundle: {
+        id: "analysis_final", assetId: "video_asset_progress",
+        metadata: { durationMs: 90_000, source: "local" }, signals: [],
+        analysisPartitions: [
+          { id: "partition_1", startMs: 0, endMs: 45_000, overlapBeforeMs: 0, overlapAfterMs: 2_000, status: "completed" },
+          { id: "partition_2", startMs: 45_000, endMs: 90_000, overlapBeforeMs: 2_000, overlapAfterMs: 0, status: "completed" },
+        ],
+        eventCandidates: [], localEventObservations: [],
+        classification: { contentType: "game", confidence: 0.8, reasons: [] }, riskSignals: [],
+        createdAt: "2026-07-22T00:00:00.000Z",
+      },
+      job: { id: "job_progress" },
+    }), { status: 200 }));
+
+    expect(await screen.findByText("内容理解完成")).toBeInTheDocument();
+  });
+
+  test("stops progress polling when the editor unmounts during analysis", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.mocked(fetch);
+    const onAnalysisComplete = vi.fn();
+    let resolveAnalyze!: (response: Response) => void;
+    const analyzeResponse = new Promise<Response>((resolve) => { resolveAnalyze = resolve; });
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url === "/api/video/assets?assetId=video_asset_unmount") {
+        return new Response(JSON.stringify({ asset: { id: "video_asset_unmount", source: "direct" } }), { status: 200 });
+      }
+      if (url === "/api/video/clip-assets?assetId=video_asset_unmount") return new Response(JSON.stringify({ clipAssets: [] }), { status: 200 });
+      if (url === "/api/video/plans?assetId=video_asset_unmount") return new Response(JSON.stringify({ plans: [] }), { status: 200 });
+      if (url === "/api/video/campaigns?jobId=job_unmount") return new Response(JSON.stringify({ campaigns: [] }), { status: 200 });
+      if (url === "/api/video/analyze") return analyzeResponse;
+      if (url.startsWith("/api/video/analyses/progress?")) return new Response(JSON.stringify({ bundle: null }), { status: 200 });
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+    });
+    const view = render(<VideoEditor videoId="video_asset_unmount" initialJobId="job_unmount" workflowStage="analysis" onAnalysisComplete={onAnalysisComplete} />);
+    await vi.waitFor(() => expect(screen.getByRole("button", { name: "开始分析" })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "开始分析" }));
+    await vi.advanceTimersByTimeAsync(900);
+    view.unmount();
+    const callsAfterUnmount = fetchMock.mock.calls.length;
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    resolveAnalyze(new Response(JSON.stringify({
+      bundle: {
+        id: "late_analysis", assetId: "video_asset_unmount", metadata: {}, signals: [],
+        classification: { contentType: "unknown", confidence: 0, reasons: [] }, riskSignals: [],
+        createdAt: "2026-07-22T00:00:00.000Z",
+      },
+      job: { id: "job_unmount" },
+    }), { status: 200 }));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/video/analyses/progress?"), expect.anything());
+    expect(fetchMock.mock.calls).toHaveLength(callsAfterUnmount);
+    expect(onAnalysisComplete).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
   test("renders a production editing workspace with one toolbar, clip bin, tabbed inspector, and bottom timeline", async () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {

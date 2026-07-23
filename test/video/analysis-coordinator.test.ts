@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import {
   __resetVideoAnalysisStoreForTests,
   getLatestVideoAnalysisBundleForAsset,
+  listStoredVideoAnalysisBundles,
   saveVideoAnalysisBundle,
 } from "../../src/video/analysis-store";
 import { createAnalysisCoordinator } from "../../src/video/analysis/coordinator";
@@ -44,6 +45,39 @@ beforeEach(() => {
 });
 
 describe("AnalysisCoordinator", () => {
+  test("persists stage progress before partition analysis starts", async () => {
+    const asset = createVideoAsset({
+      source: "local", inputType: "upload", ingestStatus: "ready", needsUpload: false,
+      durationMs: 60_000, storagePath: "/tmp/stage-progress.mp4",
+    });
+    let releaseTranscript!: () => void;
+    const transcriptGate = new Promise<void>((resolve) => { releaseTranscript = resolve; });
+    const coordinator = createAnalysisCoordinator({
+      analyzeBase: async () => makeBundle(asset.id, {
+        transcriptText: undefined,
+        transcriptSegments: [],
+        transcriptQuality: { score: 0, label: "missing", subtitleCoverage: 0, coverageRatio: 0, timestampPrecision: "none", issueFlags: ["missing"] },
+      }),
+      acquireTranscript: async () => {
+        await transcriptGate;
+        return {};
+      },
+      runGapAsr: async () => ({}),
+      runEventPipeline: null,
+      runSemanticUnderstanding: async () => ({ semanticSegments: [], warnings: [], needsReview: true }),
+    });
+    const analysis = coordinator.analyze({ assetId: asset.id });
+    await vi.waitFor(() => {
+      const checkpoint = listStoredVideoAnalysisBundles({ assetId: asset.id })[0];
+      expect(checkpoint?.stageCosts.technical_probe.status).toBe("completed");
+      expect(checkpoint?.stageCosts.transcript_acquisition.status).toBe("running");
+      expect(checkpoint?.technicalMetadata.analysisRunId).toBe(getVideoOpsJob(checkpoint.technicalMetadata.analysisJobId as string)?.analysisRunId);
+    });
+
+    releaseTranscript();
+    await analysis;
+  });
+
   test("persists partitioned event analysis and exposes compatible semantic segments", async () => {
     const asset = createVideoAsset({
       source: "local",

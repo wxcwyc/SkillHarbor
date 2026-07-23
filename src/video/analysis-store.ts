@@ -717,15 +717,30 @@ export function saveVideoAnalysisCheckpoint(bundle: VideoAnalysisBundle, checkpo
   return cloneBundle(normalized);
 }
 
-export function saveVideoAnalysisBundle(bundle: VideoAnalysisBundle, options: { jobId?: string } = {}) {
+export function saveVideoAnalysisBundle(
+  bundle: VideoAnalysisBundle,
+  options: { jobId?: string; checkpointId?: string } = {},
+) {
   ensureLoaded();
   if (!hasValidEventAnalysisFields(bundle)) {
     throw new Error("Invalid video analysis bundle");
   }
-  const normalized = normalizeBundle(bundle);
+  const checkpoint = options.checkpointId ? bundles.get(options.checkpointId) : undefined;
+  if (options.checkpointId && !checkpoint) {
+    throw new Error("Missing video analysis checkpoint");
+  }
+  if (checkpoint && checkpoint.assetId !== bundle.assetId) {
+    throw new Error("Video analysis checkpoint asset mismatch");
+  }
+  const normalized = normalizeBundle(bundle, checkpoint && {
+    id: makeUniqueId(bundle.id === checkpoint.id ? undefined : bundle.id),
+    version: checkpoint.version,
+    createdAt: bundle.createdAt || nowIso(),
+  });
   if (!isStoredVideoAnalysisBundle(normalized)) {
     throw new Error("Invalid video analysis bundle");
   }
+  if (checkpoint) bundles.delete(checkpoint.id);
   bundles.set(normalized.id, cloneBundle(normalized));
   persist();
 

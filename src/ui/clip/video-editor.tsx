@@ -194,6 +194,8 @@ export function VideoEditor({
   const outputSaveSequenceRef = useRef(0);
   const undoRef = useRef<OutputTimelineV1[]>([]);
   const redoRef = useRef<OutputTimelineV1[]>([]);
+  const analysisProgressStopRef = useRef<(() => void) | null>(null);
+  const analysisRunRef = useRef(0);
 
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
@@ -321,6 +323,8 @@ export function VideoEditor({
       if (outputSaveTimerRef.current) {
         clearTimeout(outputSaveTimerRef.current);
       }
+      analysisRunRef.current += 1;
+      analysisProgressStopRef.current?.();
     };
   }, []);
 
@@ -514,13 +518,49 @@ export function VideoEditor({
   }, [usesYoutubeHighlightApi, videoId]);
 
   const analyzeVideoAsset = useCallback(async (force = false, researchMode: "auto" | "off" = "auto", depth?: "standard" | "deep") => {
+    analysisProgressStopRef.current?.();
+    const runId = ++analysisRunRef.current;
     setAnalysisState("running");
     setAnalysisStartedAt(Date.now());
     setAnalysisBundle(null);
+    let stopped = false;
+    let polling = false;
+    let progressTimer: number | undefined;
+    const requestController = new AbortController();
+    const stopProgress = () => {
+      if (stopped) return;
+      stopped = true;
+      requestController.abort();
+      if (progressTimer !== undefined) window.clearInterval(progressTimer);
+    };
+    analysisProgressStopRef.current = stopProgress;
+    const pollProgress = async () => {
+      if (stopped || polling || !activeJobId) return;
+      polling = true;
+      try {
+        const query = new URLSearchParams({ jobId: activeJobId, assetId: videoId });
+        const response = await fetch(`/api/video/analyses/progress?${query}`, {
+          cache: "no-store",
+          signal: requestController.signal,
+        });
+        if (!response.ok || stopped) return;
+        const progress = await response.json() as { bundle?: VideoAnalysisBundle | null };
+        if (!stopped && progress.bundle) {
+          setAnalysisBundle(progress.bundle);
+        }
+      } catch {
+        // The primary analysis request remains authoritative when progress polling is unavailable.
+      } finally {
+        polling = false;
+      }
+    };
+    void pollProgress();
+    progressTimer = window.setInterval(() => void pollProgress(), 800);
     try {
       const analyzeRes = await fetch("/api/video/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: requestController.signal,
         body: JSON.stringify({ assetId: videoId, jobId: activeJobId, researchMode, requireLlm: true, ...(depth ? { depth } : {}), ...(force ? { force: true } : {}) })
       });
       const analyzed = await analyzeRes.json() as {
@@ -528,6 +568,7 @@ export function VideoEditor({
         job?: { id?: string };
         error?: string;
       };
+      if (stopped || runId !== analysisRunRef.current) return;
       if (!analyzeRes.ok || !analyzed.bundle) {
         throw new Error(analyzed.error ?? "视频分析失败");
       }
@@ -549,8 +590,12 @@ export function VideoEditor({
       setActiveCampaign(null);
       setSelectedOutputId(null);
     } catch (error) {
+      if (stopped || runId !== analysisRunRef.current || (error instanceof DOMException && error.name === "AbortError")) return;
       setAnalysisState("error");
       throw error;
+    } finally {
+      stopProgress();
+      if (analysisProgressStopRef.current === stopProgress) analysisProgressStopRef.current = null;
     }
   }, [activeJobId, onAnalysisComplete, videoId]);
 

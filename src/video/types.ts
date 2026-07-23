@@ -341,6 +341,7 @@ export type VideoOpsJobStatus =
 
 export type VideoOpsJob = {
   id: string;
+  analysisRunId?: string;
   sourceAssetIds: string[];
   objective?: VideoObjective;
   targetPlatform?: VideoSource;

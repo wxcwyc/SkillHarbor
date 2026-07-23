@@ -112,4 +112,29 @@ describe("video local media api route", () => {
     expect(response.headers.get("content-type")).toBe("video/mp4");
     expect(Buffer.from(await response.arrayBuffer()).toString()).toBe("legacy-route-video");
   });
+
+  test("allows a browser to cancel a partial range stream without a late controller write", async () => {
+    const dir = join(tmpdir(), "skillharbor-test-media");
+    await mkdir(dir, { recursive: true });
+    const body = Buffer.alloc(512 * 1024, 7);
+    const storagePath = join(dir, "cancel-range.mp4");
+    await writeFile(storagePath, body);
+    const { videoId } = await ingestLocalVideo({
+      originalFilename: "cancel-range.mp4",
+      mimeType: "video/mp4",
+      sizeBytes: body.length,
+      storagePath,
+    });
+    const { GET } = await import("../../app/api/video/local-media/route");
+    const response = await GET(new Request(
+      `http://localhost/api/video/local-media?videoId=${encodeURIComponent(videoId)}`,
+      { headers: { range: `bytes=0-${body.length - 1}` } },
+    ));
+
+    expect(response.status).toBe(206);
+    const reader = response.body!.getReader();
+    expect((await reader.read()).value?.byteLength).toBeGreaterThan(0);
+    await expect(reader.cancel("preview changed")).resolves.toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
 });

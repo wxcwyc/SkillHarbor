@@ -434,13 +434,35 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
         return { bundle: compatible, job: attached ?? job, cacheHit: true };
       }
 
-      updateVideoOpsJob(job.id, { status: "analyzing", lastError: undefined });
+      const analysisRunId = createHash("sha1")
+        .update(`${job.id}:${Date.now()}:${Math.random()}`)
+        .digest("hex")
+        .slice(0, 16);
+      updateVideoOpsJob(job.id, { status: "analyzing", analysisRunId, lastError: undefined });
 
       try {
         let bundle = await analyzeBase(input.assetId);
         const stageCosts = { ...(bundle.stageCosts ?? {}) };
         const providerVersions = { ...(bundle.providerVersions ?? {}) };
         const degradedReasons = [...(bundle.degradedReasons ?? [])];
+        let checkpointId: string | undefined;
+        const persistStageProgress = () => {
+          const checkpoint = saveVideoAnalysisCheckpoint({
+            ...bundle,
+            pipelineVersion: ANALYSIS_PIPELINE_VERSION,
+            analysisPolicyVersion: policy.version,
+            technicalMetadata: {
+              ...(bundle.technicalMetadata ?? {}),
+              assetUpdatedAt: asset.updatedAt,
+              analysisContextFingerprint: initialContextFingerprint,
+              analysisJobId: job.id,
+              analysisRunId,
+              eventPipelineComplete: false,
+            },
+            stageCosts,
+          }, checkpointId);
+          checkpointId = checkpoint.id;
+        };
 
         stageCosts.technical_probe = stageMetrics(
           "completed",
@@ -453,9 +475,12 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
           { provider: asset.storagePath ? "ffmpeg" : "stored_signals" },
           bundle.signals.length > 0 ? undefined : "no_timed_media_signals",
         );
+        persistStageProgress();
 
         const canAcquirePlatformTranscript = Boolean(dependencies.acquireTranscript) || asset.source === "youtube";
         if (!evidenceState(bundle, policy).sufficient && canAcquirePlatformTranscript) {
+          stageCosts.transcript_acquisition = stageMetrics("running", 0);
+          persistStageProgress();
           try {
             const transcript = await acquireTranscript({ assetId: input.assetId, policy });
             bundle = mergeTranscript(bundle, transcript);
@@ -476,6 +501,7 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
               error instanceof Error ? error.message : "transcript acquisition failed",
             );
           }
+          persistStageProgress();
         } else {
           stageCosts.transcript_acquisition = stageMetrics(
             "skipped",
@@ -483,11 +509,14 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
             {},
             evidenceState(bundle, policy).sufficient ? "sufficient_evidence" : "adapter_unavailable",
           );
+          persistStageProgress();
         }
 
         let sufficient = evidenceState(bundle, policy).sufficient;
         const gaps = transcriptGapRanges(bundle.transcriptQuality, bundle.metadata.durationMs ?? 0);
         if (!sufficient && runGapAsr && gaps.length > 0 && asset.mediaStatus === "ready") {
+          stageCosts.asr = stageMetrics("running", gaps.length);
+          persistStageProgress();
           try {
             const asr = await runGapAsr({ assetId: input.assetId, gapRanges: gaps, policy });
             bundle = mergeTranscript(bundle, asr);
@@ -503,6 +532,7 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
             degradedReasons.push("asr_failed");
             stageCosts.asr = stageMetrics("failed", gaps.length, {}, error instanceof Error ? error.message : "ASR failed");
           }
+          persistStageProgress();
         } else {
           stageCosts.asr = stageMetrics(
             "skipped",
@@ -510,6 +540,7 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
             {},
             sufficient ? "sufficient_evidence" : asset.mediaStatus !== "ready" ? "media_unavailable" : "adapter_unavailable",
           );
+          persistStageProgress();
         }
 
         sufficient = evidenceState(bundle, policy).sufficient;
@@ -532,6 +563,8 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
           asset.mediaStatus === "ready" &&
           Boolean(asset.storagePath)
         ) {
+          stageCosts.visual_llm = stageMetrics("running", windows.length);
+          persistStageProgress();
           try {
             const visual = await runVisualAnalysis({ assetId: input.assetId, windows, policy });
             bundle = {
@@ -552,6 +585,7 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
               error instanceof Error ? error.message : "visual analysis failed",
             );
           }
+          persistStageProgress();
         } else {
           stageCosts.visual_llm = stageMetrics(
             "skipped",
@@ -567,6 +601,7 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
                   ? "media_unavailable"
                   : "adapter_unavailable",
           );
+          persistStageProgress();
         }
 
         bundle = finalizeUnderstanding(bundle, asset, initialContext);
@@ -594,8 +629,12 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
         const deterministicSemanticSegments = bundle.semanticSegments ?? [];
         let eventPipeline: EventPipelineResult | undefined;
         let eventPipelineHasFailedPartitions = false;
-        let checkpointId = resumable?.id;
         if (canRunEventPipeline && runEventPipeline && asset.storagePath) {
+          stageCosts.partitioning = stageMetrics("running", 0, { provider: "deterministic-partitioner", providerVersion: "v1" });
+          stageCosts.technical_event_recall = stageMetrics("pending", 0, { provider: "local-signal-fusion", providerVersion: "v1" });
+          stageCosts.local_event_understanding = stageMetrics("pending", 0);
+          stageCosts.global_understanding = stageMetrics("pending", 0);
+          persistStageProgress();
           eventPipeline = await runEventPipeline({
             assetId: input.assetId,
             videoPath: asset.storagePath,
@@ -609,6 +648,9 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
               localEventObservations: resumable.localEventObservations ?? [],
             } : undefined,
             onCheckpoint: (checkpoint) => {
+              stageCosts.partitioning = stageMetrics("running", checkpoint.partitions.length, { provider: "deterministic-partitioner", providerVersion: "v1" });
+              stageCosts.technical_event_recall = stageMetrics("running", checkpoint.eventCandidates.length, { provider: "local-signal-fusion", providerVersion: "v1" });
+              stageCosts.local_event_understanding = stageMetrics("running", checkpoint.localEventObservations.length);
               const savedCheckpoint = saveVideoAnalysisCheckpoint({
                 ...bundle,
                 pipelineVersion: ANALYSIS_PIPELINE_VERSION,
@@ -621,6 +663,8 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
                   ...(bundle.technicalMetadata ?? {}),
                   assetUpdatedAt: asset.updatedAt,
                   analysisContextFingerprint: contextFingerprint(analysisContext),
+                  analysisJobId: job.id,
+                  analysisRunId,
                   eventPipelineComplete: false,
                 },
                 stageCosts,
@@ -762,13 +806,15 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
             analysisContextFingerprint: contextFingerprint(analysisContext),
             researchStatus,
             researchWarnings,
+            analysisJobId: job.id,
+            analysisRunId,
             eventPipelineComplete: eventPipeline ? !eventPipelineHasFailedPartitions : undefined,
           },
           evidenceIds: [...new Set([...(bundle.evidenceIds ?? []), ...analysisContext.map((record) => record.id)])],
           stageCosts,
           degradedReasons: [...new Set(degradedReasons)],
         };
-        const saved = saveVideoAnalysisBundle(bundle, { jobId: job.id });
+        const saved = saveVideoAnalysisBundle(bundle, { jobId: job.id, checkpointId });
         const updatedJob = getVideoOpsJob(job.id);
         if (!updatedJob) {
           throw new AnalysisCoordinatorError(500, "VideoOps job disappeared during analysis");
