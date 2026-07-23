@@ -9,7 +9,7 @@ type ConnectOptions = {
 };
 
 type PageLike = {
-  goto: (url: string, options: { waitUntil: "networkidle0" }) => Promise<unknown>;
+  goto: (url: string, options: { waitUntil: "domcontentloaded" }) => Promise<unknown>;
   url: () => string;
   evaluate: (fn: (arg: string) => unknown, arg: string) => Promise<unknown>;
   close: () => Promise<unknown>;
@@ -83,7 +83,7 @@ export async function extractPublicPageWithLightpanda(
 
   try {
     await page.goto(url, {
-      waitUntil: "networkidle0"
+      waitUntil: "domcontentloaded"
     });
 
     const snapshot = await buildPageSnapshot(page, url);

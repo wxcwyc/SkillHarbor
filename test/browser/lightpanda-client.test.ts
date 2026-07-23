@@ -44,7 +44,7 @@ describe("extractPublicPageWithLightpanda", () => {
     });
 
     expect(goto).toHaveBeenCalledWith("https://example.com/start", {
-      waitUntil: "networkidle0"
+      waitUntil: "domcontentloaded"
     });
     expect(result).toEqual({
       requestedUrl: "https://example.com/start",

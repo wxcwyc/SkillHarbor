@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import {
   ensureLightpandaWebSocketEndpoint,
+  resolveConfiguredWebSocketEndpoint,
   resolveLightpandaRuntimeConfig
 } from "../../src/browser/lightpanda-manager";
 
@@ -58,6 +59,7 @@ describe("ensureLightpandaWebSocketEndpoint", () => {
       resolveRuntimeConfig: async () => ({
         browserWSEndpoint: "ws://127.0.0.1:9222"
       }),
+      resolveConfiguredEndpoint: async (candidate) => candidate,
       spawnProcess
     });
 
@@ -92,5 +94,21 @@ describe("ensureLightpandaWebSocketEndpoint", () => {
     });
 
     expect(endpoint).toBe("ws://127.0.0.1:9222");
+  });
+});
+
+describe("resolveConfiguredWebSocketEndpoint", () => {
+  test("resolves a bare Chrome debugging address to its browser websocket URL", async () => {
+    const fetchPage = async (input: string) => {
+      expect(input).toBe("http://127.0.0.1:9222/json/version");
+      return new Response(JSON.stringify({
+        webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/browser/browser-id"
+      }));
+    };
+
+    await expect(resolveConfiguredWebSocketEndpoint(
+      "ws://127.0.0.1:9222",
+      fetchPage
+    )).resolves.toBe("ws://127.0.0.1:9222/devtools/browser/browser-id");
   });
 });

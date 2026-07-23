@@ -163,6 +163,29 @@ describe("video evidence api", () => {
     });
   });
 
+  test("returns the message from a non-Error browser connection failure", async () => {
+    const { asset } = setupContext();
+    extractPublicPage.mockRejectedValue({
+      message: "Unexpected server response: 404",
+    });
+    const { POST } = await import("../../app/api/video/evidence/route");
+
+    const response = await POST(new Request("http://localhost/api/video/evidence", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        assetId: asset.id,
+        sourceUrl: "https://store.steampowered.com/app/1812450/_/",
+        factKind: "context",
+      }),
+    }));
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({
+      error: "Unexpected server response: 404",
+    });
+  });
+
   test("rejects unattached, privileged, or unsafe user evidence", async () => {
     const { asset } = setupContext();
     const { POST } = await import("../../app/api/video/evidence/route");

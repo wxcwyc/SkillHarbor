@@ -11,6 +11,7 @@ type ResolveOptions = {
 
 type EnsureOptions = {
   resolveRuntimeConfig?: () => Promise<LightpandaRuntimeConfig>;
+  resolveConfiguredEndpoint?: (candidate: string) => Promise<string>;
   spawnProcess?: (command: string, args: string[]) => Promise<{ pid?: number } | void>;
   waitForEndpoint?: (candidate: string) => Promise<void>;
 };
@@ -31,6 +32,28 @@ async function defaultPathExists(candidate: string) {
 function trimValue(value: string | undefined) {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
+}
+
+export async function resolveConfiguredWebSocketEndpoint(
+  candidate: string,
+  fetchPage: (input: string) => Promise<Response> = fetch
+) {
+  try {
+    const endpoint = new URL(candidate);
+    if (!["ws:", "wss:"].includes(endpoint.protocol) || endpoint.pathname !== "/") {
+      return candidate;
+    }
+    const metadataUrl = new URL("/json/version", candidate);
+    metadataUrl.protocol = endpoint.protocol === "wss:" ? "https:" : "http:";
+    const response = await fetchPage(metadataUrl.toString());
+    if (!response.ok) return candidate;
+    const body = await response.json() as { webSocketDebuggerUrl?: unknown };
+    return typeof body.webSocketDebuggerUrl === "string" && body.webSocketDebuggerUrl.trim()
+      ? body.webSocketDebuggerUrl.trim()
+      : candidate;
+  } catch {
+    return candidate;
+  }
 }
 
 export async function resolveLightpandaRuntimeConfig(
@@ -90,7 +113,9 @@ export async function ensureLightpandaWebSocketEndpoint(
   const runtimeConfig = await resolveRuntimeConfig();
 
   if (runtimeConfig.browserWSEndpoint) {
-    return runtimeConfig.browserWSEndpoint;
+    const resolveConfiguredEndpoint =
+      options.resolveConfiguredEndpoint ?? resolveConfiguredWebSocketEndpoint;
+    return resolveConfiguredEndpoint(runtimeConfig.browserWSEndpoint);
   }
 
   if (!runtimeConfig.binaryPath) {

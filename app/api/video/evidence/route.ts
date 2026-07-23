@@ -37,6 +37,14 @@ function optionalString(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+function errorMessage(error: unknown) {
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === "object" && "message" in error) {
+    return optionalString((error as { message?: unknown }).message);
+  }
+  return undefined;
+}
+
 function validateAssociations(input: UserEvidenceInput) {
   if (!input.jobId && !input.assetId && !input.analysisBundleId) {
     return "Evidence must be attached to a job, asset, or analysis";
@@ -159,7 +167,7 @@ export async function POST(request: Request) {
     markVideoPortraitsStaleForAssociation(evidence, "evidence_changed");
     return NextResponse.json({ evidence }, { status: 201 });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : "Invalid evidence payload" }, { status: 400 });
+    return NextResponse.json({ error: errorMessage(error) ?? "Invalid evidence payload" }, { status: 400 });
   }
 }
 
