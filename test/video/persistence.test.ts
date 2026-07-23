@@ -4,12 +4,29 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, test } from "vitest";
 
-import { writeJsonRecordFile } from "../../src/video/persistence";
+import { resolveVideoOpsDataDir, writeJsonRecordFile } from "../../src/video/persistence";
 
 let directory = "";
 afterEach(async () => { if (directory) await rm(directory, { recursive: true, force: true }); });
 
 describe("video persistence", () => {
+  test("isolates Vitest workers from the production video data directory", () => {
+    expect(resolveVideoOpsDataDir({
+      env: { VITEST_WORKER_ID: "7" },
+      cwd: "/workspace/skillharbor",
+    })).toBe("/workspace/skillharbor/.data/videoops.vitest-7");
+  });
+
+  test("preserves an explicit video data directory override", () => {
+    expect(resolveVideoOpsDataDir({
+      env: {
+        VITEST_WORKER_ID: "7",
+        SKILLHARBOR_VIDEOOPS_DATA_DIR: "/srv/skillharbor/videoops",
+      },
+      cwd: "/workspace/skillharbor",
+    })).toBe("/srv/skillharbor/videoops");
+  });
+
   test("atomically replaces JSON records without leaving lock or temporary files", async () => {
     directory = await mkdtemp(join(tmpdir(), "skillharbor-persistence-"));
     const path = join(directory, "records.json");

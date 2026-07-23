@@ -1,8 +1,22 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-export const VIDEOOPS_DATA_DIR =
-  process.env.SKILLHARBOR_VIDEOOPS_DATA_DIR?.trim() || join(process.cwd(), ".data", "videoops");
+type ResolveVideoOpsDataDirOptions = {
+  env?: Record<string, string | undefined>;
+  cwd?: string;
+};
+
+export function resolveVideoOpsDataDir(options: ResolveVideoOpsDataDirOptions = {}) {
+  const env = options.env ?? process.env;
+  const cwd = options.cwd ?? process.cwd();
+  const explicitPath = env.SKILLHARBOR_VIDEOOPS_DATA_DIR?.trim();
+  if (explicitPath) return explicitPath;
+
+  const vitestWorkerId = env.VITEST_WORKER_ID ?? env.VITEST_POOL_ID;
+  return join(cwd, ".data", vitestWorkerId ? `videoops.vitest-${vitestWorkerId}` : "videoops");
+}
+
+export const VIDEOOPS_DATA_DIR = resolveVideoOpsDataDir();
 
 export function videoOpsStorePath(filename: string) {
   return join(VIDEOOPS_DATA_DIR, filename);
