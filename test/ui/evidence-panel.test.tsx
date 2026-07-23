@@ -101,4 +101,39 @@ describe("EvidencePanel", () => {
       factKind: "context",
     });
   });
+
+  test("shows URL analysis progress while a URL-only import is pending", async () => {
+    const fetchMock = vi.mocked(fetch);
+    let resolvePost: ((response: Response) => void) | undefined;
+    fetchMock.mockImplementation(async (_input, init) => {
+      if (!init) return new Response(JSON.stringify({ evidence: [] }), { status: 200 });
+      if (init.method === "POST") {
+        return await new Promise<Response>((resolve) => {
+          resolvePost = resolve;
+        });
+      }
+      return new Response("{}", { status: 500 });
+    });
+
+    render(<EvidencePanel jobId="job_1" assetId="asset_1" />);
+    await screen.findByText("可信资料");
+    fireEvent.change(screen.getByLabelText("资料链接"), {
+      target: { value: "https://store.steampowered.com/app/1812450/_/" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "添加资料" }));
+
+    expect(await screen.findByRole("button", { name: "解析资料中..." })).toBeDisabled();
+
+    resolvePost?.(new Response(JSON.stringify({
+      evidence: {
+        id: "evidence_url",
+        text: "资料摘要\n中世纪聚落建设游戏。",
+        factKind: "context",
+        sourceTitle: "Bellwright",
+        isActive: true,
+      },
+    }), { status: 201 }));
+    expect(await screen.findByRole("button", { name: "添加资料" })).toBeDisabled();
+    expect(await screen.findByText(/中世纪聚落建设游戏/)).toBeInTheDocument();
+  });
 });

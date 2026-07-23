@@ -247,6 +247,13 @@ export function getEvidenceRecord(id: string) {
   return record ? cloneEvidenceRecord(record) : null;
 }
 
+export function deleteEvidenceRecord(id: string) {
+  ensureLoaded();
+  if (!evidenceRecords.delete(id)) return false;
+  persist();
+  return true;
+}
+
 export function listEvidenceRecords(
   filter: {
     jobId?: string;

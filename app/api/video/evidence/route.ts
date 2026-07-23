@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 
-import { extractPublicPageWithLightpanda } from "../../../../src/browser/lightpanda-client";
 import { getStoredVideoAnalysisBundle } from "../../../../src/video/analysis-store";
 import { getVideoAsset } from "../../../../src/video/asset-store";
+import { persistImportedEvidence } from "../../../../src/video/evidence/import-persistence";
 import {
   createEvidenceRecord,
   deactivateEvidenceRecord,
@@ -11,10 +11,10 @@ import {
   updateEvidenceRecord,
 } from "../../../../src/video/evidence/store";
 import type { EvidenceFactKind } from "../../../../src/video/evidence/types";
+import { importUrlEvidence } from "../../../../src/video/evidence/url-import";
 import { getVideoOpsJob } from "../../../../src/video/job-store";
 import { markVideoPortraitsStaleForAssociation } from "../../../../src/video/portrait/staleness";
-import { isSafePublicHttpsUrl, sameSourceHost } from "../../../../src/video/research/registry";
-import { sanitizeResearchText } from "../../../../src/video/research/service";
+import { isSafePublicHttpsUrl } from "../../../../src/video/research/registry";
 
 export const runtime = "nodejs";
 
@@ -43,6 +43,11 @@ function errorMessage(error: unknown) {
     return optionalString((error as { message?: unknown }).message);
   }
   return undefined;
+}
+
+function errorStatus(error: unknown) {
+  if (!error || typeof error !== "object" || !("status" in error)) return 400;
+  return (error as { status?: unknown }).status === 503 ? 503 : 400;
 }
 
 function validateAssociations(input: UserEvidenceInput) {
@@ -135,6 +140,7 @@ export async function POST(request: Request) {
     let text = optionalString(input.text);
     let sourceUrl = optionalString(input.sourceUrl);
     let sourceTitle = optionalString(input.sourceTitle);
+    let importedSource: Awaited<ReturnType<typeof importUrlEvidence>> | undefined;
     if (input.file) {
       if (input.file.size > MAX_FILE_BYTES || !FILE_TYPES.has(input.file.type || "text/plain")) {
         return NextResponse.json({ error: "Unsupported or oversized evidence file" }, { status: 400 });
@@ -143,31 +149,48 @@ export async function POST(request: Request) {
       sourceTitle = sourceTitle ?? input.file.name;
     }
     if (!text && sourceUrl) {
-      const page = await extractPublicPageWithLightpanda(sourceUrl);
-      if (!sameSourceHost(sourceUrl, page.finalUrl)) {
-        return NextResponse.json({ error: "资料页面跳转到了其他域名，无法添加" }, { status: 400 });
-      }
-      text = optionalString(sanitizeResearchText(page.content));
-      sourceUrl = page.finalUrl;
-      sourceTitle = sourceTitle ?? optionalString(page.title);
+      importedSource = await importUrlEvidence(sourceUrl);
+      text = importedSource.text;
+      sourceUrl = importedSource.finalUrl;
+      sourceTitle = sourceTitle ?? importedSource.sourceTitle;
     }
     if (!text) return NextResponse.json({ error: "Evidence text is required" }, { status: 400 });
 
-    const evidence = createEvidenceRecord({
+    const capturedAt = new Date().toISOString();
+    const evidenceInput = {
       jobId: optionalString(input.jobId),
       assetId: optionalString(input.assetId),
       analysisBundleId: optionalString(input.analysisBundleId),
-      kind: "user",
+      kind: "user" as const,
       sourceUrl,
       sourceTitle,
       text,
-      capturedAt: new Date().toISOString(),
+      capturedAt,
       factKind,
-    });
+    };
+    const evidence = importedSource
+      ? persistImportedEvidence({
+          evidence: evidenceInput,
+          capture: {
+            jobId: optionalString(input.jobId),
+            assetId: optionalString(input.assetId),
+            analysisBundleId: optionalString(input.analysisBundleId),
+            adapter: importedSource.adapter,
+            sourceUrl: importedSource.sourceUrl,
+            finalUrl: importedSource.finalUrl,
+            sourceTitle: importedSource.sourceTitle,
+            rawText: importedSource.rawText,
+            capturedAt,
+          },
+        })
+      : createEvidenceRecord(evidenceInput);
     markVideoPortraitsStaleForAssociation(evidence, "evidence_changed");
     return NextResponse.json({ evidence }, { status: 201 });
   } catch (error) {
-    return NextResponse.json({ error: errorMessage(error) ?? "Invalid evidence payload" }, { status: 400 });
+    return NextResponse.json(
+      { error: errorMessage(error) ?? "Invalid evidence payload" },
+      { status: errorStatus(error) },
+    );
   }
 }
 

@@ -25,6 +25,7 @@ export function EvidencePanel({ jobId, assetId, analysisId }: Props) {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isUrlOnlyImport = Boolean(sourceUrl.trim() && !text.trim() && !file);
 
   useEffect(() => {
     const params = new URLSearchParams({ assetId });
@@ -133,7 +134,7 @@ export function EvidencePanel({ jobId, assetId, analysisId }: Props) {
       </div>
       {file ? <span style={s.fileName}>{file.name}</span> : null}
       <button type="button" style={s.addButton} disabled={busy || (!text.trim() && !sourceUrl.trim() && !file)} onClick={() => void submit()}>
-        {busy ? "保存中..." : "添加资料"}
+        {busy ? (isUrlOnlyImport ? "解析资料中..." : "保存中...") : "添加资料"}
       </button>
       {error ? <p style={s.error}>{error}</p> : null}
       <div style={s.list}>
