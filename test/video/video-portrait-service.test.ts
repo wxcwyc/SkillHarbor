@@ -338,4 +338,67 @@ describe("video portrait service", () => {
     expect(contextualPortrait.clipOpportunities).toHaveLength(2);
     expect(contextualPortrait.clipOpportunities[0]).toMatchObject({ role: "context", score: 0.82 });
   });
+
+  test("merges nearby units in the same semantic family but keeps distant units separate", async () => {
+    const arranged = arrangeConfirmedAnalysis([
+      {
+        id: "semantic_walk_1",
+        startMs: 10_000,
+        endMs: 14_000,
+        summary: "角色沿石板路向前移动",
+        evidenceIds: ["transcript_1"],
+        eventType: "traversal",
+        valueDimensions: ["environment"],
+        recommendedUses: ["context"],
+        confidence: 0.72,
+        evidenceKinds: ["transcript"],
+      },
+      {
+        id: "semantic_walk_2",
+        startMs: 15_000,
+        endMs: 19_000,
+        summary: "角色进入城镇外围",
+        evidenceIds: ["transcript_1"],
+        eventType: "movement",
+        valueDimensions: ["environment"],
+        recommendedUses: ["context"],
+        confidence: 0.8,
+        evidenceKinds: ["transcript"],
+      },
+      {
+        id: "semantic_walk_3",
+        startMs: 23_000,
+        endMs: 27_000,
+        summary: "角色继续穿过庭院",
+        evidenceIds: ["transcript_1"],
+        eventType: "traversal",
+        valueDimensions: ["environment"],
+        recommendedUses: ["context"],
+        confidence: 0.76,
+        evidenceKinds: ["transcript"],
+      },
+    ]);
+
+    const portrait = await generateVideoPortrait({ jobId: arranged.job.id }, {
+      aggregate: async () => ({
+        aggregation: {
+          summary: "视频展示角色在中世纪城镇中移动和探索。",
+          structure: ["环境建立", "路线探索"],
+          unitRoles: [],
+        },
+      }),
+    });
+
+    expect(portrait.timelineUnits).toHaveLength(2);
+    expect(portrait.timelineUnits[0]).toMatchObject({
+      startMs: 10_000,
+      endMs: 19_000,
+      semanticSegmentIds: ["semantic_walk_1", "semantic_walk_2"],
+    });
+    expect(portrait.timelineUnits[1]).toMatchObject({
+      startMs: 23_000,
+      endMs: 27_000,
+      semanticSegmentIds: ["semantic_walk_3"],
+    });
+  });
 });

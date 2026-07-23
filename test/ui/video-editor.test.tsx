@@ -234,7 +234,21 @@ describe("VideoEditor", () => {
         }] }), { status: 200 });
       }
       if (url === "/api/video/slices?jobId=job_restore&portraitId=portrait_restore") {
-        return new Response(JSON.stringify({ slices: [{ id: "slice_restore" }] }), { status: 200 });
+        return new Response(JSON.stringify({ slices: [{
+          id: "slice_restore",
+          sourceAssetId: "video_asset_restore",
+          portraitTimelineUnitIds: ["unit_restore"],
+          startMs: 10_000,
+          endMs: 22_000,
+          role: "context",
+          semanticSummary: "城堡探索",
+          evidenceIds: ["visual_restore"],
+          valueDimensions: ["environment"],
+          suggestedUses: ["context"],
+          enabled: true,
+          qualityScore: 0.72,
+          integrityRisk: { constraints: [], riskFlags: [], avoidReasons: [] },
+        }] }), { status: 200 });
       }
       if (url === "/api/video/briefs?jobId=job_restore") {
         return new Response(JSON.stringify({ briefs: [{
@@ -270,7 +284,7 @@ describe("VideoEditor", () => {
         videoId="video_asset_restore"
         initialJobId="job_restore"
         initialAnalysisId="analysis_restore"
-        workflowStage="source_context"
+        workflowStage="slices"
         onWorkflowStateChange={onWorkflowStateChange}
       />,
     );
@@ -286,6 +300,8 @@ describe("VideoEditor", () => {
         entityLabel: "Valorant",
       }));
     });
+    expect(screen.getByRole("region", { name: "多轨时间轴" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "选择片段 城堡探索" })).toBeInTheDocument();
   });
 
   test("renders iframe playback for generic assets marked with iframe playbackKind", async () => {

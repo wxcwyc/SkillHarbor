@@ -32,6 +32,11 @@ type Props = {
   onSeek: (ms: number) => void;
   onSelectClip: (clip: TimelineClip) => void;
   onUpdateClip?: (clipId: string, update: { startMs?: number; endMs?: number }) => void;
+  onCommitClip?: (
+    clipId: string,
+    update: { startMs?: number; endMs?: number },
+    previous: { startMs: number; endMs: number },
+  ) => void;
   onUpdateBgm?: (update: { startMs?: number; endMs?: number }) => void;
 };
 
@@ -74,6 +79,7 @@ export function EditorTimeline({
   onSeek,
   onSelectClip,
   onUpdateClip,
+  onCommitClip,
   onUpdateBgm
 }: Props) {
   const railRef = useRef<HTMLDivElement>(null);
@@ -109,22 +115,25 @@ export function EditorTimeline({
     event.stopPropagation();
     event.currentTarget.setPointerCapture?.(event.pointerId);
     onSelectClip(clip);
+    let latestUpdate: { startMs?: number; endMs?: number } | null = null;
 
     const handleMove = (moveEvent: PointerEvent) => {
       const nextMs = msFromClientX(moveEvent.clientX);
-      if (edge === "start") {
-        onUpdateClip(clip.id, { startMs: Math.min(nextMs, clip.endMs - 500) });
-      } else {
-        onUpdateClip(clip.id, { endMs: Math.max(nextMs, clip.startMs + 500) });
-      }
+      latestUpdate = edge === "start"
+        ? { startMs: Math.min(nextMs, clip.endMs - 500) }
+        : { endMs: Math.max(nextMs, clip.startMs + 500) };
+      onUpdateClip(clip.id, latestUpdate);
     };
     const handleUp = () => {
       window.removeEventListener("pointermove", handleMove);
       window.removeEventListener("pointerup", handleUp);
+      if (latestUpdate) {
+        onCommitClip?.(clip.id, latestUpdate, { startMs: clip.startMs, endMs: clip.endMs });
+      }
     };
     window.addEventListener("pointermove", handleMove);
     window.addEventListener("pointerup", handleUp);
-  }, [durationMs, msFromClientX, onSelectClip, onUpdateClip]);
+  }, [durationMs, msFromClientX, onCommitClip, onSelectClip, onUpdateClip]);
 
   const startBgmTrim = useCallback((
     event: React.PointerEvent<HTMLButtonElement>,

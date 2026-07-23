@@ -54,6 +54,7 @@ describe("EditorTimeline", () => {
 
   test("calls clip trim callback when a clip edge is dragged", () => {
     const onUpdateClip = vi.fn();
+    const onCommitClip = vi.fn();
     const clip = makeClip();
     render(
       <EditorTimeline
@@ -64,6 +65,7 @@ describe("EditorTimeline", () => {
         onSeek={vi.fn()}
         onSelectClip={vi.fn()}
         onUpdateClip={onUpdateClip}
+        onCommitClip={onCommitClip}
       />
     );
     const track = screen.getByTestId("clip-timeline-track");
@@ -84,5 +86,10 @@ describe("EditorTimeline", () => {
     fireEvent.pointerUp(window);
 
     expect(onUpdateClip).toHaveBeenCalledWith("clip_1", { endMs: 9_000 });
+    expect(onCommitClip).toHaveBeenCalledWith(
+      "clip_1",
+      { endMs: 9_000 },
+      { startMs: 1_000, endMs: 8_000 },
+    );
   });
 });

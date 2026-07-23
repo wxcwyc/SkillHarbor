@@ -5,7 +5,7 @@ import { EditorTimeline, type BgmTrack, type TimelineClip } from "./editor-timel
 import { VideoPreview } from "./video-preview";
 import { AnalysisConfirmationPanel } from "./analysis-confirmation-panel";
 import { SourceContextPanel } from "./source-context-panel";
-import { VideoSlicePanel } from "./video-slice-panel";
+import { VideoSlicePanel, type VideoSlicePanelValue } from "./video-slice-panel";
 import { VideoPortraitPanel, type VideoPortraitPanelValue } from "./video-portrait-panel";
 import { BriefPanel, type BriefPanelValue } from "./brief-panel";
 import { VideoAnalysisProgress, type VideoAnalysisState } from "./video-analysis-progress";
@@ -196,6 +196,7 @@ export function VideoEditor({
   const redoRef = useRef<OutputTimelineV1[]>([]);
   const analysisProgressStopRef = useRef<(() => void) | null>(null);
   const analysisRunRef = useRef(0);
+  const sourceSliceSaveSequenceRef = useRef<Record<string, number>>({});
 
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
@@ -217,6 +218,7 @@ export function VideoEditor({
   const [entityConfirmed, setEntityConfirmed] = useState(false);
   const [confirmedEntityLabel, setConfirmedEntityLabel] = useState("");
   const [activePortrait, setActivePortrait] = useState<VideoPortraitPanelValue | null>(null);
+  const [sourceSlices, setSourceSlices] = useState<VideoSlicePanelValue[]>([]);
   const [slicesReady, setSlicesReady] = useState(false);
   const [activeBrief, setActiveBrief] = useState<BriefPanelValue | null>(null);
   const [campaigns, setCampaigns] = useState<CampaignPayload[]>([]);
@@ -425,6 +427,9 @@ export function VideoEditor({
       .then((body: { bundle?: VideoAnalysisBundle }) => {
         if (cancelled || !body.bundle) return;
         setAnalysisBundle(body.bundle);
+        if (typeof body.bundle.metadata?.durationMs === "number") {
+          setDurationMs(body.bundle.metadata.durationMs);
+        }
         setAnalysisState("done");
       })
       .catch(() => {
@@ -466,8 +471,12 @@ export function VideoEditor({
           `/api/video/slices?jobId=${encodeURIComponent(activeJobId)}&portraitId=${encodeURIComponent(portrait.id)}`,
         );
         if (slicesResponse.ok) {
-          const slicesBody = await slicesResponse.json() as { slices?: unknown[] };
-          if (!cancelled) setSlicesReady(Boolean(slicesBody.slices?.length));
+          const slicesBody = await slicesResponse.json() as { slices?: VideoSlicePanelValue[] };
+          if (!cancelled) {
+            const restoredSlices = slicesBody.slices ?? [];
+            setSourceSlices(restoredSlices);
+            setSlicesReady(restoredSlices.some((slice) => slice.enabled !== false));
+          }
         }
 
         const briefsResponse = await fetch(`/api/video/briefs?jobId=${encodeURIComponent(activeJobId)}`);
@@ -938,6 +947,42 @@ export function VideoEditor({
     }));
   }, [applyOutputTimeline, durationMs]);
 
+  const updateSourceSliceRange = useCallback((sliceId: string, update: { startMs?: number; endMs?: number }) => {
+    setSourceSlices((current) => current.map((slice) => {
+      if (slice.id !== sliceId) return slice;
+      const nextStart = Math.max(0, update.startMs ?? slice.startMs);
+      const nextEnd = Math.min(durationMs || Number.MAX_SAFE_INTEGER, update.endMs ?? slice.endMs);
+      if (nextEnd - nextStart < 500) return slice;
+      return { ...slice, startMs: nextStart, endMs: nextEnd };
+    }));
+  }, [durationMs]);
+
+  const commitSourceSliceRange = useCallback(async (
+    sliceId: string,
+    update: { startMs?: number; endMs?: number },
+    previous: { startMs: number; endMs: number },
+  ) => {
+    const sequence = (sourceSliceSaveSequenceRef.current[sliceId] ?? 0) + 1;
+    sourceSliceSaveSequenceRef.current[sliceId] = sequence;
+    try {
+      const response = await fetch("/api/video/slices", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: sliceId, ...update }),
+      });
+      const payload = await response.json() as { slice?: VideoSlicePanelValue; error?: string; message?: string };
+      if (!response.ok || !payload.slice) throw new Error(payload.message ?? payload.error ?? "切片范围保存失败");
+      if (sourceSliceSaveSequenceRef.current[sliceId] !== sequence) return;
+      setSourceSlices((current) => current.map((slice) => slice.id === sliceId ? payload.slice! : slice));
+    } catch (reason) {
+      if (sourceSliceSaveSequenceRef.current[sliceId] !== sequence) return;
+      setSourceSlices((current) => current.map((slice) =>
+        slice.id === sliceId ? { ...slice, ...previous } : slice
+      ));
+      setGenerateError(reason instanceof Error ? reason.message : "切片范围保存失败");
+    }
+  }, []);
+
   const updateBgmRange = useCallback((update: { startMs?: number; endMs?: number }) => {
     const outputPlan = outputPlanRef.current;
     if (outputPlan?.timeline.audio.bgm) {
@@ -1048,6 +1093,7 @@ export function VideoEditor({
   const handlePortraitStatusChange = useCallback((portrait: VideoPortraitPanelValue | null) => {
     setActivePortrait(portrait);
     if (portrait?.status !== "confirmed") {
+      setSourceSlices([]);
       setSlicesReady(false);
       setActiveBrief(null);
     }
@@ -1209,6 +1255,17 @@ export function VideoEditor({
   }, [initialKeywords, handleGenerateHighlights]);
 
   const enabledClips = clips.filter((c) => c.enabled);
+  const sourceTimelineClips: TimelineClip[] = sourceSlices.map((slice, index) => ({
+    id: slice.id,
+    title: slice.semanticSummary,
+    startMs: slice.startMs,
+    endMs: slice.endMs,
+    score: slice.qualityScore ?? 0,
+    color: CLIP_PALETTE[index % CLIP_PALETTE.length],
+    enabled: slice.enabled !== false,
+  }));
+  const isSourceSliceTimeline = usesStagedWorkflow && workflowStage === "slices";
+  const timelineClips = isSourceSliceTimeline ? sourceTimelineClips : clips;
   const visibleCampaignOutputs = activeCampaign?.outputs.filter((output) => !deletedOutputIds.includes(output.id)) ?? [];
   const visibleExtraOutputs = extraOutputPlans.filter((output) => !deletedOutputIds.includes(output.id));
   const outputCount = visibleCampaignOutputs.length + visibleExtraOutputs.length;
@@ -1216,7 +1273,10 @@ export function VideoEditor({
     enabledClips.reduce((sum, c) => sum + (c.endMs - c.startMs), 0) / 1000
   );
 
-  const selectedClip = clips.find((clip) => clip.id === selectedClipId) ?? enabledClips[0] ?? clips[0] ?? null;
+  const selectedClip = timelineClips.find((clip) => clip.id === selectedClipId) ??
+    timelineClips.find((clip) => clip.enabled) ??
+    timelineClips[0] ??
+    null;
   const timelineH = 28 + 52 * 5;
   const generateLabel = isGenericAsset
     ? !activeAnalysisId
@@ -1232,6 +1292,7 @@ export function VideoEditor({
   const regenerateLabel = isGenericAsset ? "重新分析" : "重新生成高光";
   const showsStage = (target: VideoOpsStage) => !usesStagedWorkflow || workflowStage === target;
   const showEditingTools = !usesStagedWorkflow || workflowStage === "edit";
+  const showTimeline = showEditingTools || isSourceSliceTimeline;
 
   return (
     <div className={`videoops-editor-root${usesStagedWorkflow ? " is-embedded" : ""}${showEditingTools ? " is-editing" : ""}`} style={s.root}>
@@ -1619,6 +1680,11 @@ export function VideoEditor({
                   jobId={activeJobId}
                   analysisId={activeAnalysisId}
                   onStatusChange={handlePortraitStatusChange}
+                  onSlicesCreated={(next) => {
+                    setSourceSlices(next);
+                    setSlicesReady(next.some((slice) => slice.enabled !== false));
+                  }}
+                  onRequestStage={(stage) => onWorkflowStageRequest?.(stage)}
                   onSelectRange={(range) => {
                     if (range.sourceAssetId === videoId) handleSeek(range.startMs);
                   }}
@@ -1628,7 +1694,9 @@ export function VideoEditor({
                 <VideoSlicePanel
                   jobId={activeJobId}
                   portraitId={activePortrait.id}
+                  slices={sourceSlices}
                   onReadyChange={setSlicesReady}
+                  onSlicesChange={setSourceSlices}
                   onSelectRange={(range) => {
                     if (range.sourceAssetId === videoId) handleSeek(range.startMs);
                   }}
@@ -1711,21 +1779,22 @@ export function VideoEditor({
         </VideoEditorInspector>
       </div>
 
-      {showEditingTools ? <section className="videoops-editor-timeline" aria-label="多轨时间轴" style={{ height: timelineH, flexShrink: 0 }}>
+      {showTimeline ? <section className="videoops-editor-timeline" aria-label="多轨时间轴" style={{ height: timelineH, flexShrink: 0 }}>
         <EditorTimeline
           durationMs={durationMs}
           currentMs={currentMs}
-          clips={clips}
-          bgm={bgmTrack}
-          subtitles={activeOutputPlan?.timeline.subtitles}
-          narration={activeOutputPlan?.timeline.narration}
+          clips={timelineClips}
+          bgm={isSourceSliceTimeline ? null : bgmTrack}
+          subtitles={isSourceSliceTimeline ? [] : activeOutputPlan?.timeline.subtitles}
+          narration={isSourceSliceTimeline ? [] : activeOutputPlan?.timeline.narration}
           selectedClipId={selectedClipId}
           zoom={timelineZoom}
           onZoomChange={setTimelineZoom}
           onSeek={handleSeek}
           onSelectClip={handleSelectClip}
-          onUpdateClip={updateClipRange}
-          onUpdateBgm={updateBgmRange}
+          onUpdateClip={isSourceSliceTimeline ? updateSourceSliceRange : updateClipRange}
+          onCommitClip={isSourceSliceTimeline ? commitSourceSliceRange : undefined}
+          onUpdateBgm={isSourceSliceTimeline ? undefined : updateBgmRange}
         />
       </section> : null}
     </div>

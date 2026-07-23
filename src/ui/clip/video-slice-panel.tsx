@@ -2,9 +2,10 @@
 
 import React, { useEffect, useState } from "react";
 
-type SliceValue = {
+export type VideoSlicePanelValue = {
   id: string;
   sourceAssetId: string;
+  portraitTimelineUnitIds: string[];
   startMs: number;
   endMs: number;
   role: string;
@@ -13,6 +14,7 @@ type SliceValue = {
   valueDimensions: string[];
   suggestedUses: string[];
   enabled: boolean;
+  qualityScore?: number;
   integrityRisk: { constraints: string[]; riskFlags: string[]; avoidReasons: string[] };
 };
 
@@ -24,19 +26,30 @@ function formatTime(ms: number) {
 export function VideoSlicePanel(props: {
   jobId?: string;
   portraitId?: string;
+  slices?: VideoSlicePanelValue[];
   onSelectRange?: (range: { sourceAssetId: string; startMs: number; endMs: number }) => void;
   onReadyChange?: (ready: boolean) => void;
+  onSlicesChange?: (slices: VideoSlicePanelValue[]) => void;
 }) {
-  const [slices, setSlices] = useState<SliceValue[]>([]);
+  const [slices, setSlices] = useState<VideoSlicePanelValue[]>([]);
   const [drafts, setDrafts] = useState<Record<string, { startSec: string; endSec: string }>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  function apply(next: SliceValue[]) {
+  function setLocalSlices(next: VideoSlicePanelValue[]) {
     setSlices(next);
     setDrafts(Object.fromEntries(next.map((slice) => [slice.id, { startSec: String(slice.startMs / 1000), endSec: String(slice.endMs / 1000) }])));
-    props.onReadyChange?.(next.length > 0);
   }
+
+  function apply(next: VideoSlicePanelValue[]) {
+    setLocalSlices(next);
+    props.onReadyChange?.(next.some((slice) => slice.enabled !== false));
+    props.onSlicesChange?.(next);
+  }
+
+  useEffect(() => {
+    if (props.slices) setLocalSlices(props.slices);
+  }, [props.slices]);
 
   useEffect(() => {
     if (!props.jobId || !props.portraitId) {
@@ -46,7 +59,7 @@ export function VideoSlicePanel(props: {
     let cancelled = false;
     void fetch(`/api/video/slices?jobId=${encodeURIComponent(props.jobId)}&portraitId=${encodeURIComponent(props.portraitId)}`)
       .then(async (response) => response.ok ? response.json() : Promise.reject(new Error("内容切片加载失败")))
-      .then((body: { slices?: SliceValue[] }) => { if (!cancelled) apply(body.slices ?? []); })
+      .then((body: { slices?: VideoSlicePanelValue[] }) => { if (!cancelled) apply(body.slices ?? []); })
       .catch((reason) => { if (!cancelled) setError(reason instanceof Error ? reason.message : "内容切片加载失败"); });
     return () => { cancelled = true; };
   }, [props.jobId, props.portraitId]);
@@ -61,7 +74,7 @@ export function VideoSlicePanel(props: {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ jobId: props.jobId, videoPortraitId: props.portraitId }),
       });
-      const body = await response.json() as { slices?: SliceValue[]; message?: string; error?: string };
+      const body = await response.json() as { slices?: VideoSlicePanelValue[]; message?: string; error?: string };
       if (!response.ok || !body.slices) throw new Error(body.message ?? body.error ?? "内容切片生成失败");
       apply(body.slices);
     } catch (reason) {
@@ -80,7 +93,7 @@ export function VideoSlicePanel(props: {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id, ...update }),
       });
-      const body = await response.json() as { slice?: SliceValue; message?: string; error?: string };
+      const body = await response.json() as { slice?: VideoSlicePanelValue; message?: string; error?: string };
       if (!response.ok || !body.slice) throw new Error(body.message ?? body.error ?? "内容切片更新失败");
       apply(slices.map((slice) => slice.id === id ? body.slice! : slice));
     } catch (reason) {

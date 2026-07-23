@@ -119,10 +119,6 @@ function unique(values: Array<string | undefined>) {
   return [...new Set(values.filter((value): value is string => Boolean(value)))];
 }
 
-function normalizedText(value: string | undefined) {
-  return value?.trim().toLocaleLowerCase().replace(/\s+/g, " ") ?? "";
-}
-
 function maxUseScores(left: VideoUseScores, right: VideoUseScores): VideoUseScores {
   return {
     highlight: Math.max(left.highlight, right.highlight),
@@ -134,20 +130,32 @@ function maxUseScores(left: VideoUseScores, right: VideoUseScores): VideoUseScor
   };
 }
 
+function semanticFamily(unit: VideoPortraitTimelineUnit) {
+  const value = [
+    unit.eventType,
+    unit.role,
+    ...(unit.contentTags ?? []),
+    ...(unit.eventTags ?? []),
+  ].join(" ");
+  if (/dialog|conversation|对话|交谈|互动/i.test(value)) return "dialogue";
+  if (/combat|battle|fight|kill|战斗|击杀|反杀|受击/i.test(value)) return "combat";
+  if (/result|payoff|victory|完成|结果|胜利|奖励/i.test(value)) return "result";
+  if (/traversal|movement|walking|walk|move|explor|transition|移动|行走|探索|转场|进入|前进/i.test(value)) return "movement";
+  const eventType = unit.eventType?.trim().toLocaleLowerCase();
+  return eventType ? `event:${eventType}` : null;
+}
+
 function mergeCompatibleUnits(units: VideoPortraitTimelineUnit[]) {
   const merged: VideoPortraitTimelineUnit[] = [];
   for (const unit of [...units].sort((left, right) => left.startMs - right.startMs)) {
     const previous = merged.at(-1);
-    const sharedEvidence = previous?.evidenceIds.some((id) => unit.evidenceIds.includes(id));
-    const sameDescription = previous &&
-      normalizedText(previous.summary) === normalizedText(unit.summary) &&
-      normalizedText(previous.outcome) === normalizedText(unit.outcome);
+    const previousFamily = previous ? semanticFamily(previous) : null;
+    const currentFamily = semanticFamily(unit);
     const compatible = previous &&
       previous.sourceAssetId === unit.sourceAssetId &&
       previous.analysisBundleId === unit.analysisBundleId &&
-      unit.startMs < previous.endMs &&
-      Boolean(previous.eventType && unit.eventType && previous.eventType === unit.eventType) &&
-      Boolean(sharedEvidence || sameDescription);
+      unit.startMs <= previous.endMs + 1_500 &&
+      Boolean(previousFamily && previousFamily === currentFamily);
     if (!compatible || !previous) {
       merged.push(structuredClone(unit));
       continue;
