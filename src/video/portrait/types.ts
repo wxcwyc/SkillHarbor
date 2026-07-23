@@ -1,5 +1,6 @@
 import type { VideoContentType } from "../types";
 import type { EntityProfileType } from "../entities/types";
+import type { VideoUseScores } from "../analysis-types";
 
 export type VideoPortraitStatus = "draft" | "needs_review" | "needs_confirmation" | "confirmed" | "stale";
 
@@ -19,6 +20,14 @@ export type VideoPortraitTimelineUnit = {
   valueDimensions: string[];
   recommendedUses?: Array<"hook" | "context" | "proof" | "payoff" | "transition">;
   avoidReasons?: string[];
+  contentTags?: string[];
+  eventTags?: string[];
+  emotionTags?: string[];
+  operationalTags?: string[];
+  useScores?: VideoUseScores;
+  bestUse?: string;
+  notGoodFor?: string[];
+  editHint?: string;
   confidence?: number;
   riskFlags: string[];
 };

@@ -27,6 +27,13 @@ function event(index: number): VideoLocalEventObservation {
     frameReferences: [{ timestampMs: index * 10_000 + 2_000, role: "peak", evidenceIds: [`evidence_${index}`] }],
     confidence: 0.8,
     uncertainty: [],
+    contentTags: ["游戏画面"],
+    eventTags: ["关键操作"],
+    operationalTags: ["玩法证明"],
+    useScores: { highlight: 0.82, hook: 0.62, proof: 0.9, payoff: 0.75, conversion: 0.5, context: 0.55 },
+    bestUse: "用作玩法结果证明",
+    notGoodFor: ["世界观空镜"],
+    editHint: "保留结果反馈",
   };
 }
 
@@ -56,14 +63,21 @@ describe("global understanding", () => {
       transcriptExcerpts: [{ id: "excerpt_1", startMs: 0, endMs: 2_000, text: "局部摘录" }],
     });
 
-    const payload = requestStructuredJson.mock.calls[0]?.[0];
+    const [payload, options] = requestStructuredJson.mock.calls[0]!;
     expect(JSON.stringify(payload)).not.toMatch(/image|storagePath|videoPath|fullTranscript/);
     expect(payload.supportingContext).toEqual({ auxiliaryUser: ["用户补充"], auxiliaryOfficial: ["官方资料"] });
+    expect(payload.events[0]).toMatchObject({
+      contentTags: ["游戏画面"],
+      eventTags: ["关键操作"],
+      useScores: { highlight: 0.82, proof: 0.9 },
+      bestUse: "用作玩法结果证明",
+    });
+    expect(options.systemPrompt).toContain("简体中文");
     expect(result.understanding?.theme).toBe("游戏挑战过程");
   });
 
   test("summarizes oversized event lists by partition before global reduction", async () => {
-    const requestStructuredJson = vi.fn(async (payload: any) => payload.scope === "partition"
+    const requestStructuredJson = vi.fn(async (payload: any, _options: any) => payload.scope === "partition"
       ? { ok: true, data: { partitionSummary: "局部分区摘要", keyEventIds: payload.events.map((item: any) => item.id) }, model: "gpt-5.4-mini" }
       : { ok: true, data: { theme: "全局主题", contentStructure: [], entities: [], keyEventIds: ["event_0"], valueOpportunities: [], missingContext: [], risks: [], evidenceIds: ["evidence_0"], confidence: 0.8 }, model: "gpt-5.4-mini" });
     const understand = createGlobalUnderstandingService({ resolveConnection: () => connection, requestStructuredJson, directEventLimit: 2 });
@@ -72,6 +86,7 @@ describe("global understanding", () => {
 
     expect(requestStructuredJson.mock.calls.filter(([payload]) => payload.scope === "partition")).toHaveLength(2);
     expect(requestStructuredJson.mock.calls.at(-1)?.[0]).toHaveProperty("partitionSummaries");
+    expect(requestStructuredJson.mock.calls[0]?.[1].systemPrompt).toContain("简体中文");
   });
 
   test("returns needs_review with local references when global LLM fails", async () => {
@@ -87,5 +102,25 @@ describe("global understanding", () => {
       evidenceIds: ["evidence_0"],
     });
     expect(result.events).toHaveLength(1);
+  });
+
+  test("rejects English-only global understanding as user-facing output", async () => {
+    const understand = createGlobalUnderstandingService({
+      resolveConnection: () => connection,
+      requestStructuredJson: vi.fn(async () => ({
+        ok: true,
+        data: {
+          theme: "The player explores a medieval town",
+          keyEventIds: ["event_0"],
+          evidenceIds: ["evidence_0"],
+          confidence: 0.8,
+        },
+      })),
+    });
+
+    const result = await understand({ events: [event(0)], transcriptExcerpts: [] });
+
+    expect(result.understanding).toMatchObject({ status: "needs_review", theme: "" });
+    expect(result.warnings).toContain("invalid_global_understanding");
   });
 });

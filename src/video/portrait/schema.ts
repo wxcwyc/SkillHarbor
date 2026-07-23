@@ -33,6 +33,10 @@ export function assertValidVideoPortrait(input: CreateVideoPortraitInput | Video
     if (unit.evidenceIds.some((id) => !evidenceIds.has(id))) {
       throw new Error("Timeline unit references evidence outside the portrait");
     }
+    if ([unit.contentTags, unit.eventTags, unit.emotionTags, unit.operationalTags, unit.notGoodFor]
+      .some((items) => items !== undefined && (!Array.isArray(items) || items.some((item) => typeof item !== "string")))) {
+      throw new Error("Timeline unit intelligence must contain string lists");
+    }
     unitIds.add(unit.id);
   }
   for (const opportunity of input.clipOpportunities) {
@@ -60,6 +64,7 @@ export function assertValidVideoPortrait(input: CreateVideoPortraitInput | Video
     input.quality.timedEvidenceCoverage,
     ...input.valueMap.map((item) => item.score),
     ...input.clipOpportunities.map((item) => item.score),
+    ...input.timelineUnits.flatMap((unit) => Object.values(unit.useScores ?? {})),
   ]) {
     if (!Number.isFinite(score) || score < 0 || score > 1) {
       throw new Error("Video portrait scores must be between 0 and 1");

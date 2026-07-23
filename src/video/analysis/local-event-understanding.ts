@@ -10,7 +10,7 @@ import type {
 import { resolveVideoOpsLlmConnection } from "../llm-connection";
 import { eventFrameReferences, type EventFrameGroup } from "./event-frame-groups";
 
-const PROMPT_VERSION = "local-event-v1";
+const PROMPT_VERSION = "local-event-v2";
 const cache = new Map<string, VideoLocalEventObservation>();
 const ALLOWED_USES = new Set(["hook", "context", "proof", "payoff", "transition"]);
 
@@ -27,6 +27,14 @@ type StructuredLocalEvent = {
   valueDimensions?: string[];
   recommendedUses?: string[];
   avoidReasons?: string[];
+  contentTags?: string[];
+  eventTags?: string[];
+  emotionTags?: string[];
+  operationalTags?: string[];
+  useScores?: Record<string, unknown>;
+  bestUse?: string;
+  notGoodFor?: string[];
+  editHint?: string;
 };
 
 type StructuredRequester = (input: any, options: {
@@ -52,6 +60,28 @@ function uniqueStrings(values: unknown, limit: number) {
   if (!Array.isArray(values)) return [];
   return [...new Set(values.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
     .map((value) => value.trim()))].slice(0, limit);
+}
+
+function useScores(value: unknown): VideoLocalEventObservation["useScores"] {
+  if (!value || typeof value !== "object") return undefined;
+  const source = value as Record<string, unknown>;
+  const keys = ["highlight", "hook", "proof", "payoff", "conversion", "context"] as const;
+  if (keys.some((key) => typeof source[key] !== "number" || !Number.isFinite(source[key]))) return undefined;
+  return Object.fromEntries(
+    keys.map((key) => [key, Number(Math.min(1, Math.max(0, source[key] as number)).toFixed(3))]),
+  ) as VideoLocalEventObservation["useScores"];
+}
+
+function cleanText(value: unknown, limit: number) {
+  return typeof value === "string" && value.trim() ? value.trim().slice(0, limit) : undefined;
+}
+
+function hasChineseText(value: string | undefined) {
+  return Boolean(value && /[\u3400-\u9fff]/u.test(value));
+}
+
+function chineseStrings(values: unknown, limit: number) {
+  return uniqueStrings(values, limit).filter(hasChineseText);
 }
 
 function overlaps(candidate: VideoEventCandidate, segment: VideoTranscriptSegment) {
@@ -113,6 +143,10 @@ function validateObservation(input: {
     evidenceIds.some((id) => !allowedEvidenceIds.has(id))
   ) return null;
 
+  const subject = cleanText(raw.subject, 120) ?? "";
+  const action = cleanText(raw.action, 240) ?? "";
+  const result = cleanText(raw.result, 240) ?? "";
+  if (!hasChineseText(`${subject}${action}${result}`)) return null;
   const recommendedUses = uniqueStrings(raw.recommendedUses, 5).filter((value) => ALLOWED_USES.has(value));
   return {
     id: `local_${candidate.id}`,
@@ -121,19 +155,27 @@ function validateObservation(input: {
     startMs,
     peakMs: candidate.peakMs,
     endMs,
-    subject: typeof raw.subject === "string" ? raw.subject.trim().slice(0, 120) : "",
-    action: typeof raw.action === "string" ? raw.action.trim().slice(0, 240) : "",
-    result: typeof raw.result === "string" ? raw.result.trim().slice(0, 240) : "",
+    subject,
+    action,
+    result,
     evidenceIds: evidenceIds as [string, ...string[]],
     frameReferences: eventFrameReferences(frameGroup),
     confidence: Number(confidence.toFixed(3)),
-    uncertainty: uniqueStrings(raw.uncertainty, 8),
+    uncertainty: chineseStrings(raw.uncertainty, 8),
     eventType: typeof raw.eventType === "string" && raw.eventType.trim() ? raw.eventType.trim().slice(0, 80) : undefined,
     valueDimensions: uniqueStrings(raw.valueDimensions, 8),
     recommendedUses: recommendedUses.length
       ? recommendedUses as VideoLocalEventObservation["recommendedUses"]
       : undefined,
-    avoidReasons: uniqueStrings(raw.avoidReasons, 8),
+    avoidReasons: chineseStrings(raw.avoidReasons, 8),
+    contentTags: chineseStrings(raw.contentTags, 8),
+    eventTags: chineseStrings(raw.eventTags, 8),
+    emotionTags: chineseStrings(raw.emotionTags, 8),
+    operationalTags: chineseStrings(raw.operationalTags, 8),
+    useScores: useScores(raw.useScores),
+    bestUse: hasChineseText(cleanText(raw.bestUse, 240)) ? cleanText(raw.bestUse, 240) : undefined,
+    notGoodFor: chineseStrings(raw.notGoodFor, 8),
+    editHint: hasChineseText(cleanText(raw.editHint, 240)) ? cleanText(raw.editHint, 240) : undefined,
   };
 }
 
@@ -182,11 +224,13 @@ export function createLocalEventUnderstandingService(dependencies: {
       }, {
         connection,
         systemPrompt: [
-          "Analyze only this ordered local video event frame group.",
-          "Distinguish before, action, and result. Candidate signals are retrieval hints, not facts.",
-          "Cite only supplied evidence IDs and keep the event time range inside the supplied candidate.",
-          "Mark uncertainty explicitly and do not infer unseen actions.",
-          "Return JSON {startMs,endMs,subject,action,result,evidenceIds,confidence,uncertainty,eventType,valueDimensions,recommendedUses,avoidReasons}.",
+          "只分析这一组按时间排序的局部视频事件帧。",
+          "区分事件前、动作和结果。候选信号只是召回提示，不是事实。",
+          "只能引用输入提供的证据 ID，事件时间必须位于候选区间内。",
+          "明确标注不确定性，不得推断画面中未出现的动作。",
+          "所有面向用户的自然语言字段必须使用简体中文；专有名词可保留原文。",
+          "根据可验证内容给出内容、事件、情绪、运营标签，以及高光、开场、证明、收束、转化、上下文六维 0 到 1 评分。",
+          "返回 JSON {startMs,endMs,subject,action,result,evidenceIds,confidence,uncertainty,eventType,valueDimensions,recommendedUses,avoidReasons,contentTags,eventTags,emotionTags,operationalTags,useScores,bestUse,notGoodFor,editHint}。",
         ].join("\n"),
         usageSource: "llm.video_local_event_understanding",
         imageUrls: await Promise.all(item.frameGroup.frames.map((frame) => imageDataUrl(frame.image))),

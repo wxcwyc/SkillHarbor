@@ -47,6 +47,26 @@ export type VideoTranscriptQuality = {
 
 export type VideoSemanticEvidenceKind = "transcript" | "asr" | "frameOcr" | "visual";
 
+export type VideoUseScores = {
+  highlight: number;
+  hook: number;
+  proof: number;
+  payoff: number;
+  conversion: number;
+  context: number;
+};
+
+export type VideoSegmentIntelligence = {
+  contentTags?: string[];
+  eventTags?: string[];
+  emotionTags?: string[];
+  operationalTags?: string[];
+  useScores?: VideoUseScores;
+  bestUse?: string;
+  notGoodFor?: string[];
+  editHint?: string;
+};
+
 export type VideoSemanticSegment = {
   id: string;
   startMs: number;
@@ -62,7 +82,7 @@ export type VideoSemanticSegment = {
   avoidReasons?: string[];
   confidence?: number;
   evidenceKinds?: VideoSemanticEvidenceKind[];
-};
+} & VideoSegmentIntelligence;
 
 export type VideoAnalysisClassificationCandidate<TContentType = string, TObjective = string> = {
   contentType: TContentType;
@@ -154,7 +174,7 @@ export type VideoLocalEventObservation = {
   valueDimensions?: string[];
   recommendedUses?: Array<"hook" | "context" | "proof" | "payoff" | "transition">;
   avoidReasons?: string[];
-};
+} & VideoSegmentIntelligence;
 
 export type VideoGlobalUnderstanding = {
   status: "completed" | "needs_review";

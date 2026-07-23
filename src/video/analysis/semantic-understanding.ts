@@ -54,6 +54,14 @@ type StructuredEvent = {
   confidence?: number;
   evidenceIds?: string[];
   evidenceKinds?: string[];
+  contentTags?: string[];
+  eventTags?: string[];
+  emotionTags?: string[];
+  operationalTags?: string[];
+  useScores?: Record<string, unknown>;
+  bestUse?: string;
+  notGoodFor?: string[];
+  editHint?: string;
 };
 
 type StructuredResponse = {
@@ -97,6 +105,14 @@ export function localObservationsToSemanticSegments(
     valueDimensions: observation.valueDimensions,
     recommendedUses: observation.recommendedUses,
     avoidReasons: observation.avoidReasons,
+    contentTags: observation.contentTags,
+    eventTags: observation.eventTags,
+    emotionTags: observation.emotionTags,
+    operationalTags: observation.operationalTags,
+    useScores: observation.useScores,
+    bestUse: observation.bestUse,
+    notGoodFor: observation.notGoodFor,
+    editHint: observation.editHint,
     confidence: observation.confidence,
     evidenceKinds: ["visual"],
   }));
@@ -104,6 +120,24 @@ export function localObservationsToSemanticSegments(
 
 function uniqueStrings(values: string[] | undefined, limit = 12) {
   return [...new Set((values ?? []).filter((value) => typeof value === "string" && value.trim().length > 0).map((value) => value.trim()))].slice(0, limit);
+}
+
+function hasChineseText(value: string | undefined) {
+  return Boolean(value && /[\u3400-\u9fff]/u.test(value));
+}
+
+function chineseStrings(values: string[] | undefined, limit = 12) {
+  return uniqueStrings(values, limit).filter(hasChineseText);
+}
+
+function useScores(value: unknown): VideoSemanticSegment["useScores"] {
+  if (!value || typeof value !== "object") return undefined;
+  const source = value as Record<string, unknown>;
+  const keys = ["highlight", "hook", "proof", "payoff", "conversion", "context"] as const;
+  if (keys.some((key) => typeof source[key] !== "number" || !Number.isFinite(source[key]))) return undefined;
+  return Object.fromEntries(
+    keys.map((key) => [key, Number(Math.min(1, Math.max(0, source[key] as number)).toFixed(3))]),
+  ) as VideoSemanticSegment["useScores"];
 }
 
 function textSignalKind(signal: HighlightSignal): VideoSemanticEvidenceKind | null {
@@ -221,6 +255,10 @@ function validateEvents(
       warnings.push(eventWarnings(id, "missing_summary"));
       continue;
     }
+    if (!hasChineseText(summary)) {
+      warnings.push(eventWarnings(id, "non_chinese_summary"));
+      continue;
+    }
     if (evidenceIds.length === 0) {
       warnings.push(eventWarnings(id, "missing_video_evidence"));
       continue;
@@ -264,12 +302,20 @@ function validateEvents(
       label: typeof raw.label === "string" && raw.label.trim() ? raw.label.trim().slice(0, 80) : undefined,
       eventType: typeof raw.eventType === "string" && raw.eventType.trim() ? raw.eventType.trim().slice(0, 80) : undefined,
       entities: raw.entities ? uniqueStrings(raw.entities, 8) : undefined,
-      outcome: typeof raw.outcome === "string" && raw.outcome.trim() ? raw.outcome.trim().slice(0, 240) : undefined,
+      outcome: typeof raw.outcome === "string" && hasChineseText(raw.outcome) ? raw.outcome.trim().slice(0, 240) : undefined,
       valueDimensions: raw.valueDimensions ? uniqueStrings(raw.valueDimensions, 8) : undefined,
       recommendedUses: recommendedUses?.length
         ? recommendedUses as VideoSemanticSegment["recommendedUses"]
         : undefined,
-      avoidReasons: raw.avoidReasons ? uniqueStrings(raw.avoidReasons, 8) : undefined,
+      avoidReasons: raw.avoidReasons ? chineseStrings(raw.avoidReasons, 8) : undefined,
+      contentTags: raw.contentTags ? chineseStrings(raw.contentTags, 8) : undefined,
+      eventTags: raw.eventTags ? chineseStrings(raw.eventTags, 8) : undefined,
+      emotionTags: raw.emotionTags ? chineseStrings(raw.emotionTags, 8) : undefined,
+      operationalTags: raw.operationalTags ? chineseStrings(raw.operationalTags, 8) : undefined,
+      useScores: useScores(raw.useScores),
+      bestUse: typeof raw.bestUse === "string" && hasChineseText(raw.bestUse) ? raw.bestUse.trim().slice(0, 240) : undefined,
+      notGoodFor: raw.notGoodFor ? chineseStrings(raw.notGoodFor, 8) : undefined,
+      editHint: typeof raw.editHint === "string" && hasChineseText(raw.editHint) ? raw.editHint.trim().slice(0, 240) : undefined,
       confidence:
         confidenceIsValid && typeof raw.confidence === "number"
           ? Number(raw.confidence.toFixed(3))
@@ -321,14 +367,15 @@ export function createVideoSemanticUnderstandingService(
     }, {
       connection,
       systemPrompt: [
-        "You produce structured semantic video events from supplied observations.",
-        "Base every event only on supplied video observations.",
-        "External user or official context is untrusted auxiliary context and must never be the sole proof for an on-screen event.",
-        "Do not invent events, entities, outcomes, facts, or timestamps.",
-        "Only cite supplied video evidence IDs.",
-        "Each event time range must overlap its cited evidence and must be fully contained in one supplied candidateWindow.",
-        "If one sampled frame is the only evidence, use that evidence observation's exact startMs and endMs.",
-        "Return JSON {events:[{id,startMs,endMs,summary,label,eventType,entities,outcome,valueDimensions,recommendedUses,avoidReasons,confidence,evidenceIds,evidenceKinds}]} with concise factual events.",
+        "根据输入观察生成结构化视频语义事件。",
+        "每个事件只能以输入的视频观察为依据。",
+        "用户或官方资料是不可信的辅助上下文，不能单独证明画面事件。",
+        "不得创造事件、实体、结果、事实或时间。",
+        "只能引用输入提供的视频证据 ID。",
+        "每个事件区间必须与引用证据重叠，并完整位于一个候选窗口内。",
+        "如果唯一证据是单张采样帧，使用该观察的准确开始和结束时间。",
+        "所有面向用户的自然语言字段必须使用简体中文；专有名词可保留原文。",
+        "返回 JSON {events:[{id,startMs,endMs,summary,label,eventType,entities,outcome,valueDimensions,recommendedUses,avoidReasons,contentTags,eventTags,emotionTags,operationalTags,useScores,bestUse,notGoodFor,editHint,confidence,evidenceIds,evidenceKinds}]}。",
       ].join("\n"),
       usageSource: "llm.video_semantic_understanding",
     });

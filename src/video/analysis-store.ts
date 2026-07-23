@@ -172,7 +172,8 @@ function isVideoLocalEventObservation(value: unknown): value is VideoLocalEventO
     (value.eventType === undefined || typeof value.eventType === "string") &&
     (value.valueDimensions === undefined || isStringArray(value.valueDimensions)) &&
     (value.recommendedUses === undefined || isSemanticRecommendedUses(value.recommendedUses)) &&
-    (value.avoidReasons === undefined || isStringArray(value.avoidReasons))
+    (value.avoidReasons === undefined || isStringArray(value.avoidReasons)) &&
+    isOptionalSegmentIntelligence(value)
   );
 }
 
@@ -226,6 +227,25 @@ function isSemanticEvidenceKinds(value: unknown) {
     value.every(
       (item) => item === "transcript" || item === "asr" || item === "frameOcr" || item === "visual",
     )
+  );
+}
+
+function isUseScores(value: unknown) {
+  if (!isRecord(value)) return false;
+  return ["highlight", "hook", "proof", "payoff", "conversion", "context"]
+    .every((key) => isBoundedScore(value[key]));
+}
+
+function isOptionalSegmentIntelligence(value: Record<string, unknown>) {
+  return (
+    (value.contentTags === undefined || isStringArray(value.contentTags)) &&
+    (value.eventTags === undefined || isStringArray(value.eventTags)) &&
+    (value.emotionTags === undefined || isStringArray(value.emotionTags)) &&
+    (value.operationalTags === undefined || isStringArray(value.operationalTags)) &&
+    (value.useScores === undefined || isUseScores(value.useScores)) &&
+    (value.bestUse === undefined || typeof value.bestUse === "string") &&
+    (value.notGoodFor === undefined || isStringArray(value.notGoodFor)) &&
+    (value.editHint === undefined || typeof value.editHint === "string")
   );
 }
 
@@ -290,7 +310,8 @@ function isVideoSemanticSegment(value: unknown): value is VideoSemanticSegment {
     (value.avoidReasons === undefined || isStringArray(value.avoidReasons)) &&
     (value.confidence === undefined ||
       (isFiniteNumber(value.confidence) && value.confidence >= 0 && value.confidence <= 1)) &&
-    (value.evidenceKinds === undefined || isSemanticEvidenceKinds(value.evidenceKinds))
+    (value.evidenceKinds === undefined || isSemanticEvidenceKinds(value.evidenceKinds)) &&
+    isOptionalSegmentIntelligence(value)
   );
 }
 
@@ -545,6 +566,14 @@ function normalizeEventObservation(observation: VideoLocalEventObservation): Vid
       ? {}
       : { recommendedUses: [...observation.recommendedUses] }),
     ...(observation.avoidReasons === undefined ? {} : { avoidReasons: [...observation.avoidReasons] }),
+    ...(observation.contentTags === undefined ? {} : { contentTags: [...observation.contentTags] }),
+    ...(observation.eventTags === undefined ? {} : { eventTags: [...observation.eventTags] }),
+    ...(observation.emotionTags === undefined ? {} : { emotionTags: [...observation.emotionTags] }),
+    ...(observation.operationalTags === undefined ? {} : { operationalTags: [...observation.operationalTags] }),
+    ...(observation.useScores === undefined ? {} : { useScores: { ...observation.useScores } }),
+    ...(observation.bestUse === undefined ? {} : { bestUse: observation.bestUse }),
+    ...(observation.notGoodFor === undefined ? {} : { notGoodFor: [...observation.notGoodFor] }),
+    ...(observation.editHint === undefined ? {} : { editHint: observation.editHint }),
   };
 }
 

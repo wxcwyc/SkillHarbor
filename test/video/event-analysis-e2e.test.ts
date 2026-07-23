@@ -231,9 +231,10 @@ describe("low-cost event analysis end to end", () => {
       generation: { mode: "llm", provider: "fixture-llm", model: "portrait-v1" },
       structure: ["危机", "反杀", "结果"],
     });
-    expect(portrait.timelineUnits).toHaveLength(analyzed.bundle.semanticSegments.length);
+    expect(analyzed.bundle.semanticSegments.length).toBeGreaterThan(1);
+    expect(portrait.timelineUnits).toHaveLength(1);
     expect(portrait.timelineUnits[0]).toMatchObject({
-      semanticSegmentIds: [analyzed.bundle.semanticSegments[0]!.id],
+      semanticSegmentIds: analyzed.bundle.semanticSegments.map((segment) => segment.id),
       eventType: "combat_clutch",
       outcome: "完成残局反杀",
       valueDimensions: ["skill", "emotion"],

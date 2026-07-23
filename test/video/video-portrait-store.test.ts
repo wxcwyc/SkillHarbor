@@ -39,6 +39,14 @@ function input(overrides: Partial<CreateVideoPortraitInput> = {}): CreateVideoPo
       summary: "残局反杀",
       evidenceIds: ["evidence_1"],
       valueDimensions: ["skill", "emotion"],
+      contentTags: ["战斗"],
+      eventTags: ["反杀"],
+      emotionTags: ["爽感"],
+      operationalTags: ["高能混剪"],
+      useScores: { highlight: 0.9, hook: 0.86, proof: 0.8, payoff: 0.92, conversion: 0.6, context: 0.4 },
+      bestUse: "用作首屏钩子",
+      notGoodFor: ["背景铺垫"],
+      editHint: "保留击杀结果",
       riskFlags: [],
     }],
     valueMap: [{ dimension: "skill", score: 0.9, evidenceIds: ["evidence_1"] }],
@@ -130,5 +138,41 @@ describe("video portrait store", () => {
         endMs: 8_000,
       }],
     }))).toThrow(/time bounds/i);
+  });
+
+  test("normalizes legacy portrait units without value intelligence fields", () => {
+    const legacy = input();
+    const [unit] = legacy.timelineUnits;
+    legacy.timelineUnits = [{
+      id: unit!.id,
+      sourceAssetId: unit!.sourceAssetId,
+      analysisBundleId: unit!.analysisBundleId,
+      semanticSegmentIds: unit!.semanticSegmentIds,
+      startMs: unit!.startMs,
+      endMs: unit!.endMs,
+      role: unit!.role,
+      summary: unit!.summary,
+      evidenceIds: unit!.evidenceIds,
+      valueDimensions: unit!.valueDimensions,
+      riskFlags: unit!.riskFlags,
+    } as never];
+
+    const created = createVideoPortrait(legacy);
+
+    expect(created.timelineUnits[0]).toMatchObject({
+      contentTags: [],
+      eventTags: [],
+      emotionTags: [],
+      operationalTags: [],
+      useScores: {
+        highlight: expect.any(Number),
+        hook: expect.any(Number),
+        proof: expect.any(Number),
+        payoff: expect.any(Number),
+        conversion: expect.any(Number),
+        context: expect.any(Number),
+      },
+      notGoodFor: [],
+    });
   });
 });

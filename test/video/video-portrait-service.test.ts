@@ -7,6 +7,7 @@ import { __resetEntityProfileStoreForTests, __resetVideoAnalysisConfirmationStor
 import { __resetEvidenceStoreForTests, createEvidenceRecord } from "../../src/video/evidence/store";
 import { __resetVideoPortraitStoreForTests } from "../../src/video/portrait/store";
 import { generateVideoPortrait, VideoPortraitServiceError } from "../../src/video/portrait/service";
+import type { VideoSemanticSegment } from "../../src/video/analysis-types";
 
 beforeEach(() => {
   __resetVideoAssetStoreForTests();
@@ -18,7 +19,7 @@ beforeEach(() => {
   __resetVideoPortraitStoreForTests();
 });
 
-function arrangeConfirmedAnalysis() {
+function arrangeConfirmedAnalysis(semanticSegments?: VideoSemanticSegment[]) {
   const asset = createVideoAsset({
     source: "local",
     inputType: "upload",
@@ -41,7 +42,7 @@ function arrangeConfirmedAnalysis() {
     metadata: { title: asset.title, durationMs: asset.durationMs, source: "local" },
     transcriptText: "残局一打三，最后完成反杀",
     transcriptSegments: [{ id: "transcript_1", startMs: 10_000, endMs: 20_000, text: "最后一个，反杀", source: "transcript" }],
-    semanticSegments: [{
+    semanticSegments: semanticSegments ?? [{
       id: "semantic_1",
       startMs: 10_000,
       endMs: 20_000,
@@ -202,7 +203,20 @@ describe("video portrait service", () => {
         aggregation: {
           summary: "模型聚合后的残局价值摘要",
           structure: ["铺垫", "反杀", "结果"],
-          unitRoles: [{ unitId: `portrait_unit_${arranged.bundle.id}_1`, role: "turning_point", valueDimensions: ["skill"], opportunityReason: "反杀结果明确" }],
+          unitRoles: [{
+            unitId: `portrait_unit_${arranged.bundle.id}_1`,
+            role: "turning_point",
+            valueDimensions: ["skill"],
+            opportunityReason: "反杀结果明确",
+            contentTags: ["残局"],
+            eventTags: ["反杀"],
+            emotionTags: ["紧张", "爽感"],
+            operationalTags: ["高能混剪", "首屏钩子"],
+            useScores: { highlight: 0.95, hook: 0.9, proof: 0.82, payoff: 0.94, conversion: 0.66, context: 0.45 },
+            bestUse: "用作首屏反杀钩子或结尾收束",
+            notGoodFor: ["纯背景铺垫"],
+            editHint: "保留交战起因和击杀结果",
+          }],
         },
       }),
     });
@@ -218,6 +232,110 @@ describe("video portrait service", () => {
       endMs: 20_000,
       analysisBundleId: arranged.bundle.id,
       role: "turning_point",
+      contentTags: ["残局"],
+      eventTags: ["反杀"],
+      operationalTags: ["高能混剪", "首屏钩子"],
+      useScores: { highlight: 0.95, hook: 0.9, payoff: 0.94 },
+      bestUse: "用作首屏反杀钩子或结尾收束",
+      notGoodFor: ["纯背景铺垫"],
+      editHint: "保留交战起因和击杀结果",
     });
+  });
+
+  test("merges overlapping continuous units and keeps their scores for later brief selection", async () => {
+    const arranged = arrangeConfirmedAnalysis([
+      {
+        id: "semantic_walk_1",
+        startMs: 10_000,
+        endMs: 16_000,
+        summary: "角色沿石板路向城堡区域移动",
+        evidenceIds: ["transcript_1"],
+        eventType: "traversal",
+        valueDimensions: ["environment"],
+        recommendedUses: ["context"],
+        confidence: 0.78,
+        evidenceKinds: ["transcript"],
+      },
+      {
+        id: "semantic_walk_2",
+        startMs: 15_000,
+        endMs: 20_000,
+        summary: "角色继续向前并进入城镇区域",
+        evidenceIds: ["transcript_1"],
+        eventType: "traversal",
+        valueDimensions: ["environment"],
+        recommendedUses: ["context"],
+        confidence: 0.8,
+        evidenceKinds: ["transcript"],
+      },
+      {
+        id: "semantic_dialogue",
+        startMs: 17_000,
+        endMs: 19_000,
+        summary: "角色在城镇中与 NPC 交谈",
+        evidenceIds: ["transcript_1"],
+        eventType: "dialogue",
+        valueDimensions: ["story"],
+        recommendedUses: ["context"],
+        confidence: 0.72,
+        evidenceKinds: ["transcript"],
+      },
+    ]);
+    const portrait = await generateVideoPortrait({ jobId: arranged.job.id }, {
+      aggregate: async (raw) => {
+        const input = raw as { timelineUnits: Array<{ id: string }> };
+        return {
+          provider: "openai",
+          model: "test-model",
+          aggregation: {
+            summary: "视频展示角色在中世纪城镇中移动和探索。",
+            structure: ["环境建立", "路径探索"],
+            unitRoles: input.timelineUnits.map((unit) => ({
+              unitId: unit.id,
+              role: "context",
+              useScores: { highlight: 0.2, hook: 0.15, proof: 0.2, payoff: 0.12, conversion: 0.18, context: 0.55 },
+              bestUse: "仅可作为短暂过渡背景",
+              notGoodFor: ["高能开场", "战斗高潮"],
+              editHint: "缩短移动过程，仅保留环境变化",
+            })),
+          },
+        };
+      },
+    });
+
+    expect(portrait.timelineUnits).toHaveLength(2);
+    expect(portrait.timelineUnits[0]).toMatchObject({
+      semanticSegmentIds: ["semantic_walk_1", "semantic_walk_2"],
+      useScores: { highlight: 0.2, context: 0.55 },
+      bestUse: "仅可作为短暂过渡背景",
+      notGoodFor: ["高能开场", "战斗高潮"],
+    });
+    expect(portrait.timelineUnits[1]).toMatchObject({
+      semanticSegmentIds: ["semantic_dialogue"],
+      eventType: "dialogue",
+    });
+    expect(portrait.clipOpportunities).toHaveLength(2);
+    expect(portrait.clipOpportunities[0]).toMatchObject({ role: "context", score: 0.55 });
+
+    const contextualPortrait = await generateVideoPortrait({ jobId: arranged.job.id }, {
+      aggregate: async (raw) => {
+        const input = raw as { timelineUnits: Array<{ id: string }> };
+        return {
+          aggregation: {
+            summary: "视频展示中世纪城镇环境和探索路线。",
+            structure: ["环境建立", "路线探索"],
+            unitRoles: input.timelineUnits.map((unit) => ({
+              unitId: unit.id,
+              role: "context",
+              useScores: { highlight: 0.3, hook: 0.25, proof: 0.2, payoff: 0.18, conversion: 0.35, context: 0.82 },
+              bestUse: "用作世界观或场景氛围展示",
+            })),
+          },
+        };
+      },
+    });
+
+    expect(contextualPortrait.clipOpportunities).toHaveLength(2);
+    expect(contextualPortrait.clipOpportunities[0]).toMatchObject({ role: "context", score: 0.82 });
   });
 });

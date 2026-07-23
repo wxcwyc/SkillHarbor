@@ -26,6 +26,17 @@ function isDuplicate(left: VideoLocalEventObservation, right: VideoLocalEventObs
 
 function mergePair(left: VideoLocalEventObservation, right: VideoLocalEventObservation) {
   const primary = left.confidence >= right.confidence ? left : right;
+  const mergeStrings = (a: string[] | undefined, b: string[] | undefined) => [...new Set([...(a ?? []), ...(b ?? [])])];
+  const useScores = left.useScores || right.useScores
+    ? {
+        highlight: Math.max(left.useScores?.highlight ?? 0, right.useScores?.highlight ?? 0),
+        hook: Math.max(left.useScores?.hook ?? 0, right.useScores?.hook ?? 0),
+        proof: Math.max(left.useScores?.proof ?? 0, right.useScores?.proof ?? 0),
+        payoff: Math.max(left.useScores?.payoff ?? 0, right.useScores?.payoff ?? 0),
+        conversion: Math.max(left.useScores?.conversion ?? 0, right.useScores?.conversion ?? 0),
+        context: Math.max(left.useScores?.context ?? 0, right.useScores?.context ?? 0),
+      }
+    : undefined;
   return {
     ...structuredClone(primary),
     startMs: Math.min(left.startMs, right.startMs),
@@ -33,6 +44,12 @@ function mergePair(left: VideoLocalEventObservation, right: VideoLocalEventObser
     evidenceIds: [...new Set([...left.evidenceIds, ...right.evidenceIds])] as [string, ...string[]],
     frameReferences: [...left.frameReferences, ...right.frameReferences],
     uncertainty: [...new Set([...left.uncertainty, ...right.uncertainty])],
+    contentTags: mergeStrings(left.contentTags, right.contentTags),
+    eventTags: mergeStrings(left.eventTags, right.eventTags),
+    emotionTags: mergeStrings(left.emotionTags, right.emotionTags),
+    operationalTags: mergeStrings(left.operationalTags, right.operationalTags),
+    useScores,
+    notGoodFor: mergeStrings(left.notGoodFor, right.notGoodFor),
   };
 }
 

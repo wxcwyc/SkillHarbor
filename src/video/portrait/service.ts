@@ -6,6 +6,7 @@ import { listEvidenceRecords } from "../evidence/store";
 import type { EvidenceRecord } from "../evidence/types";
 import { getVideoOpsJob, updateVideoOpsJob } from "../job-store";
 import type { StoredVideoAnalysisBundle } from "../types";
+import type { VideoSemanticSegment, VideoUseScores } from "../analysis-types";
 import { resolveVideoOpsLlmConnection } from "../llm-connection";
 import { createVideoPortrait } from "./store";
 import type { CreateVideoPortraitInput, VideoPortraitTimelineUnit } from "./types";
@@ -20,7 +21,21 @@ export class VideoPortraitServiceError extends Error {
 type PortraitAggregation = {
   summary?: string;
   structure?: string[];
-  unitRoles?: Array<{ unitId: string; role: string; valueDimensions?: string[]; opportunityReason?: string }>;
+  unitRoles?: Array<{
+    unitId: string;
+    role: string;
+    summary?: string;
+    valueDimensions?: string[];
+    opportunityReason?: string;
+    contentTags?: string[];
+    eventTags?: string[];
+    emotionTags?: string[];
+    operationalTags?: string[];
+    useScores?: Partial<VideoUseScores>;
+    bestUse?: string;
+    notGoodFor?: string[];
+    editHint?: string;
+  }>;
 };
 
 type PortraitServiceDependencies = {
@@ -37,7 +52,13 @@ function configuredAggregator(): PortraitServiceDependencies["aggregate"] {
       systemPrompt: [
         "你是视频内容画像聚合器。只依据输入中的已验证分析、资料和时间单元输出 JSON。",
         "不得创造未出现的事实、时间、实体或风险。",
-        "仅返回 summary、structure、unitRoles；unitRoles 必须使用输入提供的 unitId。",
+        "所有面向用户的自然语言必须使用简体中文，专有名词可以保留原文。",
+        "辅助资料只能解释视频事实，不能证明画面中发生了某个事件。",
+        "为每个单元判断内容、事件、情绪和运营标签，给出高光、开场、证明、收束、转化、上下文六维 0 到 1 评分。",
+        "每个单元的语义和价值判断只能使用该单元 evidenceIds 引用的证据；其他资料不能证明该时段发生了什么。",
+        "普通移动、跑图、菜单和无结果操作不得因为运动或转场信号而获得高分。",
+        "仅返回 summary、structure、unitRoles；unitRoles 必须使用输入提供的 unitId，不能修改时间、来源或证据。",
+        "unitRoles 可返回 role、summary、valueDimensions、opportunityReason、contentTags、eventTags、emotionTags、operationalTags、useScores、bestUse、notGoodFor、editHint。",
       ].join("\n"),
       usageSource: "llm.video_portrait",
     });
@@ -50,6 +71,125 @@ function cleanStrings(value: unknown, limit = 12) {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim().slice(0, 160)).slice(0, limit)
     : [];
+}
+
+function cleanText(value: unknown, limit = 240) {
+  return typeof value === "string" && value.trim() ? value.trim().slice(0, limit) : undefined;
+}
+
+function containsChinese(value: string | undefined) {
+  return Boolean(value && /[\u3400-\u9fff]/u.test(value));
+}
+
+function rounded(value: number) {
+  return Number(Math.min(1, Math.max(0, value)).toFixed(3));
+}
+
+function deterministicUseScores(segment: Pick<
+  VideoSemanticSegment,
+  "confidence" | "eventType" | "outcome" | "recommendedUses" | "avoidReasons"
+>): VideoUseScores {
+  const confidence = segment.confidence ?? 0.55;
+  const uses = new Set(segment.recommendedUses ?? []);
+  const movementOnly = /traversal|movement|walking|walk|move|移动|行走|转向|跑图|探索/i.test(segment.eventType ?? "") &&
+    !segment.outcome;
+  if (movementOnly) {
+    return { highlight: 0.24, hook: 0.18, proof: 0.22, payoff: 0.14, conversion: 0.16, context: 0.58 };
+  }
+  const penalty = segment.avoidReasons?.length ? 0.08 : 0;
+  return {
+    highlight: rounded(Math.max(confidence * 0.58, uses.has("hook") || uses.has("payoff") ? 0.76 : 0) - penalty),
+    hook: rounded(Math.max(confidence * 0.48, uses.has("hook") ? 0.82 : 0) - penalty),
+    proof: rounded(Math.max(confidence * 0.5, uses.has("proof") || Boolean(segment.outcome) ? 0.72 : 0) - penalty),
+    payoff: rounded(Math.max(confidence * 0.5, uses.has("payoff") || Boolean(segment.outcome) ? 0.78 : 0) - penalty),
+    conversion: rounded(confidence * 0.38),
+    context: rounded(Math.max(confidence * 0.5, uses.has("context") ? 0.72 : 0)),
+  };
+}
+
+function validatedUseScores(value: unknown, fallback: VideoUseScores): VideoUseScores {
+  if (!value || typeof value !== "object") return fallback;
+  const source = value as Record<string, unknown>;
+  const keys = ["highlight", "hook", "proof", "payoff", "conversion", "context"] as const;
+  if (keys.some((key) => typeof source[key] !== "number" || !Number.isFinite(source[key]))) return fallback;
+  return Object.fromEntries(keys.map((key) => [key, rounded(source[key] as number)])) as VideoUseScores;
+}
+
+function unique(values: Array<string | undefined>) {
+  return [...new Set(values.filter((value): value is string => Boolean(value)))];
+}
+
+function normalizedText(value: string | undefined) {
+  return value?.trim().toLocaleLowerCase().replace(/\s+/g, " ") ?? "";
+}
+
+function maxUseScores(left: VideoUseScores, right: VideoUseScores): VideoUseScores {
+  return {
+    highlight: Math.max(left.highlight, right.highlight),
+    hook: Math.max(left.hook, right.hook),
+    proof: Math.max(left.proof, right.proof),
+    payoff: Math.max(left.payoff, right.payoff),
+    conversion: Math.max(left.conversion, right.conversion),
+    context: Math.max(left.context, right.context),
+  };
+}
+
+function mergeCompatibleUnits(units: VideoPortraitTimelineUnit[]) {
+  const merged: VideoPortraitTimelineUnit[] = [];
+  for (const unit of [...units].sort((left, right) => left.startMs - right.startMs)) {
+    const previous = merged.at(-1);
+    const sharedEvidence = previous?.evidenceIds.some((id) => unit.evidenceIds.includes(id));
+    const sameDescription = previous &&
+      normalizedText(previous.summary) === normalizedText(unit.summary) &&
+      normalizedText(previous.outcome) === normalizedText(unit.outcome);
+    const compatible = previous &&
+      previous.sourceAssetId === unit.sourceAssetId &&
+      previous.analysisBundleId === unit.analysisBundleId &&
+      unit.startMs < previous.endMs &&
+      Boolean(previous.eventType && unit.eventType && previous.eventType === unit.eventType) &&
+      Boolean(sharedEvidence || sameDescription);
+    if (!compatible || !previous) {
+      merged.push(structuredClone(unit));
+      continue;
+    }
+    previous.endMs = Math.max(previous.endMs, unit.endMs);
+    previous.semanticSegmentIds = unique([...previous.semanticSegmentIds, ...unit.semanticSegmentIds]);
+    previous.summary = unique([previous.summary, unit.summary]).join("；").slice(0, 500);
+    previous.evidenceIds = unique([...previous.evidenceIds, ...unit.evidenceIds]);
+    previous.entities = unique([...(previous.entities ?? []), ...(unit.entities ?? [])]);
+    previous.outcome = unique([previous.outcome, unit.outcome]).join("；").slice(0, 240) || undefined;
+    previous.valueDimensions = unique([...previous.valueDimensions, ...unit.valueDimensions]);
+    previous.recommendedUses = unique([
+      ...(previous.recommendedUses ?? []),
+      ...(unit.recommendedUses ?? []),
+    ]) as VideoPortraitTimelineUnit["recommendedUses"];
+    previous.avoidReasons = unique([...(previous.avoidReasons ?? []), ...(unit.avoidReasons ?? [])]);
+    previous.contentTags = unique([...(previous.contentTags ?? []), ...(unit.contentTags ?? [])]);
+    previous.eventTags = unique([...(previous.eventTags ?? []), ...(unit.eventTags ?? [])]);
+    previous.emotionTags = unique([...(previous.emotionTags ?? []), ...(unit.emotionTags ?? [])]);
+    previous.operationalTags = unique([...(previous.operationalTags ?? []), ...(unit.operationalTags ?? [])]);
+    previous.notGoodFor = unique([...(previous.notGoodFor ?? []), ...(unit.notGoodFor ?? [])]);
+    previous.useScores = maxUseScores(
+      previous.useScores ?? deterministicUseScores(previous),
+      unit.useScores ?? deterministicUseScores(unit),
+    );
+    previous.confidence = Math.max(previous.confidence ?? 0, unit.confidence ?? 0);
+    previous.riskFlags = unique([...previous.riskFlags, ...unit.riskFlags]);
+  }
+  return merged;
+}
+
+function fallbackUnitSummary(unit: VideoPortraitTimelineUnit) {
+  if (containsChinese(unit.summary)) return unit.summary;
+  const value = `${unit.eventType ?? ""} ${unit.role}`;
+  if (/combat|battle|fight|kill|战斗|击杀|反杀/i.test(value)) return "画面展示战斗过程及结果反馈";
+  if (/traversal|movement|walk|move|explor|移动|行走|探索/i.test(value)) return "角色在场景中移动并展示环境";
+  if (/dialog|conversation|对话|交互/i.test(value)) return "角色在场景中进行对话或交互";
+  return "该时段展示了可核对的视频内容，具体语义需结合画面确认";
+}
+
+function opportunityScore(unit: VideoPortraitTimelineUnit) {
+  return Math.max(...Object.values(unit.useScores ?? deterministicUseScores(unit)));
 }
 
 function overlaps(startMs: number, endMs: number, evidence: EvidenceRecord) {
@@ -150,7 +290,7 @@ export async function generateVideoPortrait(
   }
 
   updateVideoOpsJob(job.id, { status: "portraiting" });
-  const timelineUnits: VideoPortraitTimelineUnit[] = storedBundles.flatMap((bundle) => {
+  const rawTimelineUnits: VideoPortraitTimelineUnit[] = storedBundles.flatMap((bundle) => {
     const allowedVideoEvidence = videoEvidenceIds(bundle);
     return bundle.semanticSegments.flatMap((segment, index) => {
       const segmentEvidenceIds = segment.evidenceIds.filter((id) => allowedVideoEvidence.has(id));
@@ -172,15 +312,20 @@ export async function generateVideoPortrait(
         valueDimensions: segment.valueDimensions ?? [],
         recommendedUses: segment.recommendedUses,
         avoidReasons: segment.avoidReasons,
+        contentTags: segment.contentTags ?? [],
+        eventTags: segment.eventTags ?? [],
+        emotionTags: segment.emotionTags ?? [],
+        operationalTags: segment.operationalTags ?? [],
+        useScores: segment.useScores ?? deterministicUseScores(segment),
+        bestUse: segment.bestUse,
+        notGoodFor: segment.notGoodFor ?? [],
+        editHint: segment.editHint,
         confidence: segment.confidence,
         riskFlags: bundle.riskSignals,
       }];
     });
   });
-  const summaryParts = timelineUnits.map((unit) => unit.summary).filter(Boolean);
-  const deterministicSummary = summaryParts.join("；").slice(0, 1_500) ||
-    storedBundles.map((bundle) => bundle.visualSummary || bundle.transcriptText || bundle.metadata.title).filter(Boolean).join("；").slice(0, 1_500) ||
-    "当前分析没有足够内容摘要。";
+  const timelineUnits = mergeCompatibleUnits(rawTimelineUnits);
   const risks = [...new Set(storedBundles.flatMap((bundle) => bundle.riskSignals))];
   const aggregate = timelineUnits.length > 0 ? dependencies.aggregate ?? configuredAggregator() : undefined;
   const aggregationResult = aggregate ? await aggregate({
@@ -194,8 +339,26 @@ export async function generateVideoPortrait(
       visualSummary: bundle.visualSummary,
       transcriptExcerpt: bundle.transcriptText?.slice(0, 4_000),
       riskSignals: bundle.riskSignals,
+      globalUnderstanding: bundle.globalUnderstanding,
     })),
-    timelineUnits: timelineUnits.map((unit) => ({ id: unit.id, startMs: unit.startMs, endMs: unit.endMs, summary: unit.summary, role: unit.role })),
+    timelineUnits: timelineUnits.map((unit) => ({
+      id: unit.id,
+      startMs: unit.startMs,
+      endMs: unit.endMs,
+      evidenceIds: unit.evidenceIds,
+      summary: unit.summary,
+      role: unit.role,
+      eventType: unit.eventType,
+      outcome: unit.outcome,
+      valueDimensions: unit.valueDimensions,
+      recommendedUses: unit.recommendedUses,
+      avoidReasons: unit.avoidReasons,
+      contentTags: unit.contentTags,
+      eventTags: unit.eventTags,
+      emotionTags: unit.emotionTags,
+      operationalTags: unit.operationalTags,
+      useScores: unit.useScores,
+    })),
     trustedEvidence: evidence.map((record) => ({ id: record.id, factKind: record.factKind, trustLevel: record.trustLevel, text: record.text.slice(0, 1_000) })),
     portraitProfile: contentProfile.portrait,
   }).catch(() => null) : null;
@@ -209,9 +372,23 @@ export async function generateVideoPortrait(
     return {
       ...unit,
       role: typeof item?.role === "string" && item.role.trim() ? item.role.trim().slice(0, 80) : unit.role,
+      summary: containsChinese(cleanText(item?.summary, 500)) ? cleanText(item?.summary, 500)! : fallbackUnitSummary(unit),
       valueDimensions: suggestedDimensions.length > 0 ? suggestedDimensions : unit.valueDimensions,
+      contentTags: cleanStrings(item?.contentTags, 8).length ? cleanStrings(item?.contentTags, 8) : unit.contentTags,
+      eventTags: cleanStrings(item?.eventTags, 8).length ? cleanStrings(item?.eventTags, 8) : unit.eventTags,
+      emotionTags: cleanStrings(item?.emotionTags, 8).length ? cleanStrings(item?.emotionTags, 8) : unit.emotionTags,
+      operationalTags: cleanStrings(item?.operationalTags, 8).length ? cleanStrings(item?.operationalTags, 8) : unit.operationalTags,
+      useScores: validatedUseScores(item?.useScores, unit.useScores ?? deterministicUseScores(unit)),
+      bestUse: containsChinese(cleanText(item?.bestUse)) ? cleanText(item?.bestUse) : unit.bestUse,
+      notGoodFor: cleanStrings(item?.notGoodFor, 8).length ? cleanStrings(item?.notGoodFor, 8) : unit.notGoodFor,
+      editHint: containsChinese(cleanText(item?.editHint)) ? cleanText(item?.editHint) : unit.editHint,
     };
   });
+  const summaryParts = enrichedUnits.map((unit) => unit.summary).filter(Boolean);
+  const globalSummary = storedBundles.map((bundle) => bundle.globalUnderstanding?.theme).find(containsChinese);
+  const deterministicSummary = globalSummary ||
+    summaryParts.join("；").slice(0, 1_500) ||
+    "当前分析没有足够内容摘要。";
   const degradedReasons = [...new Set([
     ...storedBundles.flatMap((bundle) => bundle.degradedReasons),
     ...(!aggregationResult ? ["llm_unavailable_deterministic_portrait"] : []),
@@ -246,8 +423,12 @@ export async function generateVideoPortrait(
       entityType: entityProfiles[0]!.type,
       confidence: Math.min(...entityProfiles.map((profile) => profile.confidence)),
     },
-    summary: typeof aggregation?.summary === "string" && aggregation.summary.trim() ? aggregation.summary.trim().slice(0, 1_500) : deterministicSummary,
-    structure: cleanStrings(aggregation?.structure).length > 0 ? cleanStrings(aggregation?.structure) : contentProfile.portrait.structureHints,
+    summary: containsChinese(cleanText(aggregation?.summary, 1_500)) ? cleanText(aggregation?.summary, 1_500)! : deterministicSummary,
+    structure: cleanStrings(aggregation?.structure).filter(containsChinese).length > 0
+      ? cleanStrings(aggregation?.structure).filter(containsChinese)
+      : storedBundles.flatMap((bundle) => bundle.globalUnderstanding?.contentStructure ?? []).filter(containsChinese).slice(0, 12).length > 0
+        ? storedBundles.flatMap((bundle) => bundle.globalUnderstanding?.contentStructure ?? []).filter(containsChinese).slice(0, 12)
+        : ["内容建立", "关键过程", "结果呈现"],
     guidance: {
       recommendedRecognition: contentProfile.portrait.recommendedRecognition,
       disabledRecognition: contentProfile.portrait.disabledRecognition,
@@ -260,11 +441,11 @@ export async function generateVideoPortrait(
       id: `portrait_opportunity_${index + 1}`,
       timelineUnitIds: [unit.id],
       role: unit.role,
-      reason: typeof unitAggregation.get(unit.id)?.opportunityReason === "string"
-        ? unitAggregation.get(unit.id)!.opportunityReason!.trim().slice(0, 240)
-        : unit.summary,
+      reason: containsChinese(cleanText(unitAggregation.get(unit.id)?.opportunityReason))
+        ? cleanText(unitAggregation.get(unit.id)?.opportunityReason)!
+        : unit.bestUse ?? unit.summary,
       evidenceIds: unit.evidenceIds,
-      score: unit.confidence ?? 0.5,
+      score: opportunityScore(unit),
     })),
     integrityConstraints: contentProfile.portrait.integrityConstraints,
     risks,

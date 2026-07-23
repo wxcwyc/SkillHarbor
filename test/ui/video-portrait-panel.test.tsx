@@ -14,7 +14,23 @@ function portrait(status: "needs_review" | "needs_confirmation" | "confirmed" = 
     status,
     summary: "视频讲解了关键操作并展示结果。",
     structure: ["问题", "操作", "结果"],
-    timelineUnits: [{ id: "unit_1", sourceAssetId: "video_asset_1", startMs: 2_000, endMs: 8_000, role: "step", summary: "关键操作", evidenceIds: ["evidence_1"] }],
+    timelineUnits: [{
+      id: "unit_1",
+      sourceAssetId: "video_asset_1",
+      startMs: 2_000,
+      endMs: 8_000,
+      role: "proof",
+      summary: "关键操作",
+      evidenceIds: ["evidence_1"],
+      contentTags: ["玩法演示"],
+      eventTags: ["操作完成"],
+      emotionTags: [],
+      operationalTags: ["结果证明"],
+      useScores: { highlight: 0.78, hook: 0.62, proof: 0.9, payoff: 0.7, conversion: 0.55, context: 0.48 },
+      bestUse: "用作操作结果证明",
+      notGoodFor: ["纯情绪开场"],
+      editHint: "保留操作前提和结果画面",
+    }],
     valueMap: [{ dimension: "utility", score: 0.86, evidenceIds: ["evidence_1"] }],
     clipOpportunities: [],
     integrityConstraints: ["保留操作前置条件"],
@@ -40,6 +56,12 @@ describe("VideoPortraitPanel", () => {
     expect(await screen.findByText("尚未生成视频画像")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "生成视频画像" }));
     expect(await screen.findByDisplayValue("视频讲解了关键操作并展示结果。")).toBeInTheDocument();
+    expect(screen.getByText("证明 · 0:02-0:08")).toBeInTheDocument();
+    expect(screen.getByText("高光 78")).toBeInTheDocument();
+    expect(screen.getByText("证明 90")).toBeInTheDocument();
+    expect(screen.getByText("适合：用作操作结果证明")).toBeInTheDocument();
+    expect(screen.getByText("不适合：纯情绪开场")).toBeInTheDocument();
+    expect(screen.getByText("剪辑：保留操作前提和结果画面")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /关键操作/ }));
     expect(onSelectRange).toHaveBeenCalledWith({ sourceAssetId: "video_asset_1", startMs: 2_000, endMs: 8_000 });

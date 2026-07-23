@@ -57,7 +57,7 @@ describe("video semantic understanding service", () => {
   });
 
   test("validates LLM events against duration, allowed evidence ids, candidate windows, and content-only enums", async () => {
-    const requestStructuredJson = vi.fn(async () => ({
+    const requestStructuredJson = vi.fn(async (_payload: any, _options: any) => ({
       ok: true,
       data: {
         events: [
@@ -153,6 +153,16 @@ describe("video semantic understanding service", () => {
             evidenceKinds: ["visual"],
             recommendedUses: ["proof"],
           },
+          {
+            id: "event_english_only",
+            startMs: 1_000,
+            endMs: 3_000,
+            summary: "player walks toward the bridge",
+            eventType: "traversal",
+            evidenceIds: ["transcript_1"],
+            evidenceKinds: ["transcript"],
+            recommendedUses: ["context"],
+          },
         ],
       },
       model: "gpt-5.4-mini",
@@ -223,10 +233,12 @@ describe("video semantic understanding service", () => {
       expect.stringContaining("event_mismatched_evidence_kind"),
       expect.stringContaining("event_bad_confidence"),
       expect.stringContaining("event_context_only"),
+      expect.stringContaining("event_english_only"),
     ]));
     expect(result.provider).toBe("openai");
     expect(result.providerVersion).toBe("gpt-5.4-mini");
     expect(result.degradedReason).toBe("llm_output_partially_validated");
+    expect(requestStructuredJson.mock.calls[0]?.[1].systemPrompt).toContain("简体中文");
   });
 
   test("falls back to deterministic transcript/frameOcr segments when LLM is missing or fails, without issuing a network request for missing auth", async () => {

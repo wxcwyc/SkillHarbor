@@ -57,6 +57,14 @@ describe("local event understanding", () => {
         endMs: 14_500,
         confidence: 0.86,
         evidenceIds: ["signal_event_1", "transcript_inside"],
+        contentTags: ["战斗画面"],
+        eventTags: ["交战"],
+        emotionTags: ["紧张"],
+        operationalTags: ["高能片段"],
+        useScores: { highlight: 0.88, hook: 0.72, proof: 0.81, payoff: 0.76, conversion: 0.4, context: 0.55 },
+        bestUse: "用作战斗过程与结果的证明",
+        notGoodFor: ["纯风景开场"],
+        editHint: "保留交战前一秒和结果反馈",
       },
       model: "gpt-5.4-mini",
     }));
@@ -80,9 +88,17 @@ describe("local event understanding", () => {
     expect(JSON.stringify(payload)).not.toContain("transcript_outside");
     expect(payload.frameReferences.map((frame: { role: string }) => frame.role)).toEqual(["before", "peak", "after"]);
     expect(options.imageUrls).toHaveLength(3);
+    expect(options.systemPrompt).toContain("简体中文");
     expect(result.observations[0]).toMatchObject({
       eventCandidateId: "event_1",
       evidenceIds: ["signal_event_1", "transcript_inside"],
+      contentTags: ["战斗画面"],
+      eventTags: ["交战"],
+      operationalTags: ["高能片段"],
+      useScores: { highlight: 0.88, proof: 0.81 },
+      bestUse: "用作战斗过程与结果的证明",
+      notGoodFor: ["纯风景开场"],
+      editHint: "保留交战前一秒和结果反馈",
     });
   });
 
@@ -125,5 +141,32 @@ describe("local event understanding", () => {
     await understand(input);
 
     expect(requestStructuredJson).toHaveBeenCalledOnce();
+  });
+
+  test("rejects English-only user-facing event text instead of persisting it", async () => {
+    const event = candidate("english");
+    const understand = createLocalEventUnderstandingService({
+      resolveConnection: () => connection,
+      requestStructuredJson: vi.fn(async () => ({
+        ok: true,
+        data: {
+          subject: "player character",
+          action: "walks toward a wooden bridge",
+          result: "reaches the ramp",
+          startMs: 10_000,
+          endMs: 15_000,
+          confidence: 0.8,
+          evidenceIds: ["signal_english"],
+        },
+      })),
+    });
+
+    const result = await understand({
+      events: [{ candidate: event, frameGroup: frameGroup(event) }],
+      transcriptSegments: [],
+    });
+
+    expect(result.observations).toEqual([]);
+    expect(result.warnings).toContain("english: invalid_local_event_output");
   });
 });

@@ -42,11 +42,43 @@ function emptyGuidance() {
   };
 }
 
+function defaultUseScores(role = "") {
+  const normalizedRole = role.toLowerCase();
+  return {
+    highlight: normalizedRole === "hook" || normalizedRole === "payoff" ? 0.65 : 0.4,
+    hook: normalizedRole === "hook" ? 0.65 : 0.35,
+    proof: normalizedRole === "proof" ? 0.65 : 0.35,
+    payoff: normalizedRole === "payoff" ? 0.65 : 0.35,
+    conversion: 0.3,
+    context: normalizedRole === "context" ? 0.65 : 0.45,
+  };
+}
+
+function normalizeTimelineUnits(units: VideoPortrait["timelineUnits"]): VideoPortrait["timelineUnits"] {
+  return units.map((unit) => ({
+    ...unit,
+    contentTags: [...(unit.contentTags ?? [])],
+    eventTags: [...(unit.eventTags ?? [])],
+    emotionTags: [...(unit.emotionTags ?? [])],
+    operationalTags: [...(unit.operationalTags ?? [])],
+    useScores: { ...(unit.useScores ?? defaultUseScores(unit.role)) },
+    notGoodFor: [...(unit.notGoodFor ?? [])],
+  }));
+}
+
+function normalizeStoredPortrait(portrait: VideoPortrait): VideoPortrait {
+  return {
+    ...portrait,
+    guidance: portrait.guidance ?? emptyGuidance(),
+    timelineUnits: normalizeTimelineUnits(portrait.timelineUnits),
+  };
+}
+
 function ensureLoaded() {
   if (loaded) return;
   loaded = true;
   for (const portrait of Object.values(readJsonRecordFile<VideoPortrait>(STORE_PATH))) {
-    portraits.set(portrait.id, clone({ ...portrait, guidance: portrait.guidance ?? emptyGuidance() }));
+    portraits.set(portrait.id, clone(normalizeStoredPortrait(portrait)));
   }
 }
 
@@ -62,6 +94,7 @@ function normalize(input: CreateVideoPortraitInput, version: number): VideoPortr
   const portrait: VideoPortrait = {
     ...structuredClone(input),
     guidance: structuredClone(input.guidance ?? emptyGuidance()),
+    timelineUnits: normalizeTimelineUnits(structuredClone(input.timelineUnits)),
     id: makeId(),
     version,
     sourceAssetIds: unique(input.sourceAssetIds),
@@ -122,7 +155,7 @@ export function updateVideoPortrait(id: string, update: UpdateVideoPortraitInput
   if ("status" in update) {
     throw new Error("Video portrait status requires a lifecycle operation");
   }
-  const updated: VideoPortrait = {
+  const updated = normalizeStoredPortrait({
     ...existing,
     ...structuredClone(update),
     id: existing.id,
@@ -134,7 +167,7 @@ export function updateVideoPortrait(id: string, update: UpdateVideoPortraitInput
     entityProfileIds: existing.entityProfileIds,
     createdAt: existing.createdAt,
     updatedAt: nowIso(),
-  };
+  });
   assertValidVideoPortrait(updated);
   portraits.set(id, updated);
   persist();

@@ -28,6 +28,14 @@ function strings(value: unknown, limit = 16) {
     .map((item) => item.trim()))].slice(0, limit);
 }
 
+function hasChineseText(value: string | undefined) {
+  return Boolean(value && /[\u3400-\u9fff]/u.test(value));
+}
+
+function chineseStrings(value: unknown, limit = 16) {
+  return strings(value, limit).filter(hasChineseText);
+}
+
 function eventPayload(event: VideoLocalEventObservation) {
   return {
     id: event.id,
@@ -41,6 +49,18 @@ function eventPayload(event: VideoLocalEventObservation) {
     evidenceIds: event.evidenceIds,
     confidence: event.confidence,
     uncertainty: event.uncertainty,
+    eventType: event.eventType,
+    valueDimensions: event.valueDimensions,
+    recommendedUses: event.recommendedUses,
+    avoidReasons: event.avoidReasons,
+    contentTags: event.contentTags,
+    eventTags: event.eventTags,
+    emotionTags: event.emotionTags,
+    operationalTags: event.operationalTags,
+    useScores: event.useScores,
+    bestUse: event.bestUse,
+    notGoodFor: event.notGoodFor,
+    editHint: event.editHint,
   };
 }
 
@@ -65,21 +85,21 @@ function validateGlobal(raw: any, events: VideoLocalEventObservation[]): VideoGl
   const evidenceIds = new Set(events.flatMap((event) => event.evidenceIds));
   const keyEventIds = strings(raw?.keyEventIds).filter((id) => eventIds.has(id));
   const citedEvidence = strings(raw?.evidenceIds).filter((id) => evidenceIds.has(id));
-  if (!raw || typeof raw.theme !== "string" || !raw.theme.trim() || keyEventIds.length === 0 || citedEvidence.length === 0) return null;
+  if (!raw || typeof raw.theme !== "string" || !hasChineseText(raw.theme) || keyEventIds.length === 0 || citedEvidence.length === 0) return null;
   const confidence = typeof raw.confidence === "number" && Number.isFinite(raw.confidence)
     ? Math.min(1, Math.max(0, raw.confidence))
     : 0;
   return {
     status: "completed",
     theme: raw.theme.trim().slice(0, 300),
-    contentStructure: strings(raw.contentStructure),
+    contentStructure: chineseStrings(raw.contentStructure),
     entities: strings(raw.entities),
     keyEventIds: keyEventIds as [string, ...string[]],
     climaxEventId: typeof raw.climaxEventId === "string" && eventIds.has(raw.climaxEventId) ? raw.climaxEventId : undefined,
-    ending: typeof raw.ending === "string" ? raw.ending.trim().slice(0, 300) : undefined,
-    valueOpportunities: strings(raw.valueOpportunities),
-    missingContext: strings(raw.missingContext),
-    risks: strings(raw.risks),
+    ending: typeof raw.ending === "string" && hasChineseText(raw.ending) ? raw.ending.trim().slice(0, 300) : undefined,
+    valueOpportunities: chineseStrings(raw.valueOpportunities),
+    missingContext: chineseStrings(raw.missingContext),
+    risks: chineseStrings(raw.risks),
     evidenceIds: citedEvidence as [string, ...string[]],
     confidence: Number(confidence.toFixed(3)),
   };
@@ -108,7 +128,7 @@ export function createGlobalUnderstandingService(dependencies: {
       for (const [partitionId, events] of partitions) {
         const result = await request({ scope: "partition", partitionId, events: events.map(eventPayload) }, {
           connection,
-          systemPrompt: "Summarize only supplied validated local events. Return JSON {partitionSummary,keyEventIds}.",
+          systemPrompt: "只总结输入中已验证的局部事件。所有自然语言使用简体中文。返回 JSON {partitionSummary,keyEventIds}。",
           usageSource: "llm.video_partition_understanding",
         });
         if (result.ok && result.data) partitionSummaries.push({
@@ -129,10 +149,12 @@ export function createGlobalUnderstandingService(dependencies: {
     }, {
       connection,
       systemPrompt: [
-        "Derive global video understanding only from supplied validated local events.",
-        "Auxiliary context may explain entities but cannot prove that an event occurred in the video.",
-        "Cite only supplied event and evidence IDs.",
-        "Return JSON {theme,contentStructure,entities,keyEventIds,climaxEventId,ending,valueOpportunities,missingContext,risks,evidenceIds,confidence}.",
+        "只根据输入中已验证的局部事件生成全局视频理解。",
+        "辅助资料可以解释实体，但不能证明视频中发生了某个事件。",
+        "只能引用输入提供的事件和证据 ID。",
+        "所有面向用户的自然语言字段必须使用简体中文；专有名词可保留原文。",
+        "结合局部事件的标签、用途和评分识别关键事件与运营价值，但不得提高证据本身的确定性。",
+        "返回 JSON {theme,contentStructure,entities,keyEventIds,climaxEventId,ending,valueOpportunities,missingContext,risks,evidenceIds,confidence}。",
       ].join("\n"),
       usageSource: "llm.video_global_understanding",
     });

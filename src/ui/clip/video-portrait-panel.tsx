@@ -9,7 +9,23 @@ export type VideoPortraitPanelValue = {
   staleReason?: string;
   summary: string;
   structure: string[];
-  timelineUnits: Array<{ id: string; sourceAssetId: string; startMs: number; endMs: number; role: string; summary: string; evidenceIds: string[] }>;
+  timelineUnits: Array<{
+    id: string;
+    sourceAssetId: string;
+    startMs: number;
+    endMs: number;
+    role: string;
+    summary: string;
+    evidenceIds: string[];
+    contentTags: string[];
+    eventTags: string[];
+    emotionTags: string[];
+    operationalTags: string[];
+    useScores: { highlight: number; hook: number; proof: number; payoff: number; conversion: number; context: number };
+    bestUse?: string;
+    notGoodFor: string[];
+    editHint?: string;
+  }>;
   valueMap: Array<{ dimension: string; score: number }>;
   integrityConstraints: string[];
   risks: string[];
@@ -36,6 +52,40 @@ function degradedReasonText(reason: string) {
   if (reason === "limited_visual_context") return "画面证据覆盖有限，请重点核对关键事件。";
   if (reason === "global_understanding_needs_review") return "全局内容理解仍需人工核对。";
   return "分析证据存在缺口，请核对后使用。";
+}
+
+function roleText(role: string) {
+  const labels: Record<string, string> = {
+    setup: "铺垫",
+    context: "背景",
+    hook: "开场",
+    proof: "证明",
+    action: "过程",
+    conflict: "冲突",
+    turning_point: "转折",
+    payoff: "收束",
+    result: "结果",
+    transition: "转场",
+    step: "步骤",
+    content: "内容",
+  };
+  return labels[role] ?? role;
+}
+
+function dimensionText(dimension: string) {
+  const labels: Record<string, string> = {
+    highlight: "高光",
+    hook: "开场",
+    proof: "证明",
+    payoff: "收束",
+    conversion: "转化",
+    context: "背景",
+    skill: "操作",
+    emotion: "情绪",
+    utility: "实用",
+    environment: "环境",
+  };
+  return labels[dimension] ?? dimension;
 }
 
 export function VideoPortraitPanel({ jobId, analysisId, onSelectRange, onStatusChange }: Props) {
@@ -133,12 +183,27 @@ export function VideoPortraitPanel({ jobId, analysisId, onSelectRange, onStatusC
           <div style={s.units}>
             {portrait.timelineUnits.length === 0 ? <p style={s.hint}>暂无可确认的时间轴事件</p> : portrait.timelineUnits.map((unit) => (
               <button key={unit.id} type="button" style={s.unit} onClick={() => onSelectRange?.({ sourceAssetId: unit.sourceAssetId, startMs: unit.startMs, endMs: unit.endMs })}>
-                <span><strong>{unit.summary}</strong><small>{unit.role} · {time(unit.startMs)}-{time(unit.endMs)}</small></span>
-                <small>{unit.evidenceIds.length} 条资料</small>
+                <span style={s.unitHeader}>
+                  <span style={s.unitTitle}><strong>{unit.summary}</strong><small>{roleText(unit.role)} · {time(unit.startMs)}-{time(unit.endMs)}</small></span>
+                  <small>{unit.evidenceIds.length} 条证据</small>
+                </span>
+                <span style={s.scoreRow}>
+                  {(["highlight", "hook", "proof", "payoff", "conversion", "context"] as const).map((key) => (
+                    <small key={key}>{dimensionText(key)} {Math.round(unit.useScores[key] * 100)}</small>
+                  ))}
+                </span>
+                {[...unit.contentTags, ...unit.eventTags, ...unit.emotionTags, ...unit.operationalTags].length ? (
+                  <span style={s.unitTags}>
+                    {[...new Set([...unit.contentTags, ...unit.eventTags, ...unit.emotionTags, ...unit.operationalTags])].map((tag) => <small key={tag}>{tag}</small>)}
+                  </span>
+                ) : null}
+                {unit.bestUse ? <small style={s.bestUse}>适合：{unit.bestUse}</small> : null}
+                {unit.notGoodFor.length ? <small style={s.notGoodFor}>不适合：{unit.notGoodFor.join("、")}</small> : null}
+                {unit.editHint ? <small style={s.editHint}>剪辑：{unit.editHint}</small> : null}
               </button>
             ))}
           </div>
-          <div style={s.valueGrid}>{portrait.valueMap.map((item) => <span key={item.dimension}>{item.dimension} {Math.round(item.score * 100)}</span>)}</div>
+          <div style={s.valueGrid}>{portrait.valueMap.map((item) => <span key={item.dimension}>{dimensionText(item.dimension)} {Math.round(item.score * 100)}</span>)}</div>
           {portrait.integrityConstraints.map((item) => <p key={item} style={s.constraint}>完整性：{item}</p>)}
           {portrait.risks.map((item) => <p key={item} style={s.risk}>风险：{item}</p>)}
           {[...new Set(portrait.degradedReasons.map(degradedReasonText))].map((reason) => <p key={reason} style={s.hint}>{reason}</p>)}
@@ -160,7 +225,14 @@ const s: Record<string, React.CSSProperties> = {
   meta: { display: "flex", justifyContent: "space-between", fontSize: 10, color: "rgba(255,255,255,0.42)" },
   tags: { display: "flex", flexWrap: "wrap", gap: 4, fontSize: 10, color: "rgba(255,255,255,0.6)" },
   units: { display: "grid", gap: 4 },
-  unit: { display: "flex", justifyContent: "space-between", gap: 8, textAlign: "left", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 4, background: "rgba(255,255,255,0.035)", color: "inherit", padding: 7, cursor: "pointer" },
+  unit: { display: "grid", gap: 7, width: "100%", textAlign: "left", border: "1px solid rgba(255,255,255,0.09)", borderRadius: 4, background: "rgba(255,255,255,0.035)", color: "inherit", padding: 9, cursor: "pointer" },
+  unitHeader: { display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 },
+  unitTitle: { display: "grid", gap: 3, minWidth: 0 },
+  scoreRow: { display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: 4, color: "rgba(255,255,255,0.58)", fontSize: 9 },
+  unitTags: { display: "flex", flexWrap: "wrap", gap: 4 },
+  bestUse: { color: "#9fd5b3", lineHeight: 1.4 },
+  notGoodFor: { color: "#e7a69d", lineHeight: 1.4 },
+  editHint: { color: "#d8c38d", lineHeight: 1.4 },
   valueGrid: { display: "flex", flexWrap: "wrap", gap: 6, fontSize: 10, color: "rgba(255,255,255,0.52)" },
   constraint: { margin: 0, fontSize: 11, color: "#d4b777" },
   risk: { margin: 0, fontSize: 11, color: "#ef8e82" },
