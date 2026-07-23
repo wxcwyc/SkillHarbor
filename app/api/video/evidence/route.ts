@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { extractPublicPageWithLightpanda } from "../../../../src/browser/lightpanda-client";
 import { getStoredVideoAnalysisBundle } from "../../../../src/video/analysis-store";
 import { getVideoAsset } from "../../../../src/video/asset-store";
 import {
@@ -11,8 +12,9 @@ import {
 } from "../../../../src/video/evidence/store";
 import type { EvidenceFactKind } from "../../../../src/video/evidence/types";
 import { getVideoOpsJob } from "../../../../src/video/job-store";
-import { isSafePublicHttpsUrl } from "../../../../src/video/research/registry";
 import { markVideoPortraitsStaleForAssociation } from "../../../../src/video/portrait/staleness";
+import { isSafePublicHttpsUrl, sameSourceHost } from "../../../../src/video/research/registry";
+import { sanitizeResearchText } from "../../../../src/video/research/service";
 
 export const runtime = "nodejs";
 
@@ -123,6 +125,7 @@ export async function POST(request: Request) {
     if (!factKind) return NextResponse.json({ error: "Invalid factKind" }, { status: 400 });
 
     let text = optionalString(input.text);
+    let sourceUrl = optionalString(input.sourceUrl);
     let sourceTitle = optionalString(input.sourceTitle);
     if (input.file) {
       if (input.file.size > MAX_FILE_BYTES || !FILE_TYPES.has(input.file.type || "text/plain")) {
@@ -131,6 +134,15 @@ export async function POST(request: Request) {
       text = optionalString(await readTextFile(input.file));
       sourceTitle = sourceTitle ?? input.file.name;
     }
+    if (!text && sourceUrl) {
+      const page = await extractPublicPageWithLightpanda(sourceUrl);
+      if (!sameSourceHost(sourceUrl, page.finalUrl)) {
+        return NextResponse.json({ error: "资料页面跳转到了其他域名，无法添加" }, { status: 400 });
+      }
+      text = optionalString(sanitizeResearchText(page.content));
+      sourceUrl = page.finalUrl;
+      sourceTitle = sourceTitle ?? optionalString(page.title);
+    }
     if (!text) return NextResponse.json({ error: "Evidence text is required" }, { status: 400 });
 
     const evidence = createEvidenceRecord({
@@ -138,7 +150,7 @@ export async function POST(request: Request) {
       assetId: optionalString(input.assetId),
       analysisBundleId: optionalString(input.analysisBundleId),
       kind: "user",
-      sourceUrl: optionalString(input.sourceUrl),
+      sourceUrl,
       sourceTitle,
       text,
       capturedAt: new Date().toISOString(),

@@ -1,11 +1,14 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { EvidencePanel } from "../../src/ui/clip/evidence-panel";
 
 beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("EvidencePanel", () => {
   test("loads, adds, and deactivates task-bound user material", async () => {
@@ -59,5 +62,43 @@ describe("EvidencePanel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "停用 已有背景" }));
     await waitFor(() => expect(screen.queryByText("官方包装页未包含续航测试。")).not.toBeInTheDocument());
+  });
+
+  test("accepts a public source URL without requiring duplicated manual text", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementation(async (input, init) => {
+      if (!init) return new Response(JSON.stringify({ evidence: [] }), { status: 200 });
+      if (init.method === "POST") {
+        return new Response(JSON.stringify({
+          evidence: {
+            id: "evidence_url",
+            text: "从页面提取的官方资料",
+            factKind: "context",
+            sourceTitle: "官方页面",
+            sourceUrl: "https://example.com/official",
+            isActive: true,
+          },
+        }), { status: 201 });
+      }
+      return new Response("{}", { status: 500 });
+    });
+
+    render(<EvidencePanel jobId="job_1" assetId="asset_1" />);
+    await screen.findByText("可信资料");
+    fireEvent.change(screen.getByLabelText("资料链接"), {
+      target: { value: "https://example.com/official" },
+    });
+
+    const addButton = screen.getByRole("button", { name: "添加资料" });
+    expect(addButton).toBeEnabled();
+    fireEvent.click(addButton);
+
+    expect(await screen.findByText("从页面提取的官方资料")).toBeInTheDocument();
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(post?.[1]?.body as string)).toMatchObject({
+      text: "",
+      sourceUrl: "https://example.com/official",
+      factKind: "context",
+    });
   });
 });

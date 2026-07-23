@@ -110,7 +110,7 @@ export function EvidencePanel({ jobId, assetId, analysisId }: Props) {
         style={s.input}
         value={sourceUrl}
         onChange={(event) => setSourceUrl(event.target.value)}
-        placeholder="可选：公开 HTTPS 来源"
+        placeholder="公开 HTTPS 来源，可单独添加"
       />
       <div style={s.controls}>
         <select aria-label="资料类型" style={s.select} value={factKind} onChange={(event) => setFactKind(event.target.value as EvidenceItem["factKind"])}>
@@ -132,7 +132,7 @@ export function EvidencePanel({ jobId, assetId, analysisId }: Props) {
         </label>
       </div>
       {file ? <span style={s.fileName}>{file.name}</span> : null}
-      <button type="button" style={s.addButton} disabled={busy || (!text.trim() && !file)} onClick={() => void submit()}>
+      <button type="button" style={s.addButton} disabled={busy || (!text.trim() && !sourceUrl.trim() && !file)} onClick={() => void submit()}>
         {busy ? "保存中..." : "添加资料"}
       </button>
       {error ? <p style={s.error}>{error}</p> : null}
