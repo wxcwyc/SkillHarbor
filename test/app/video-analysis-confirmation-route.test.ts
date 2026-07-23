@@ -257,4 +257,81 @@ describe("video analysis confirmation api", () => {
     expect(body.entityProfile.reuseScope).toBe("asset");
     expect(body.confirmation.reuseScope).toBe("asset");
   });
+
+  test("counts validated local visual events as visual observations", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+    });
+    const bundle = saveVideoAnalysisBundle(makeBundle(asset.id, {
+      signals: [],
+      localEventObservations: [{
+        id: "local_event_1",
+        eventCandidateId: "candidate_1",
+        partitionId: "partition_1",
+        startMs: 1_000,
+        peakMs: 2_000,
+        endMs: 3_000,
+        subject: "玩家角色",
+        action: "沿石板路移动",
+        result: "进入城堡区域",
+        evidenceIds: ["frame_1", "frame_2"] as [string, ...string[]],
+        frameReferences: [
+          { timestampMs: 1_000, role: "before", evidenceIds: ["frame_1"] as [string, ...string[]] },
+          { timestampMs: 2_000, role: "peak", evidenceIds: ["frame_2"] as [string, ...string[]] },
+        ],
+        confidence: 0.86,
+        uncertainty: [],
+      }],
+    }));
+    const { GET } = await import("../../app/api/video/analyses/[analysisId]/confirmation/route");
+
+    const response = await GET(new Request("http://localhost/api/video/analyses/confirmation"), {
+      params: Promise.resolve({ analysisId: bundle.id }),
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.information.visualObservations).toBe(1);
+  });
+
+  test("uses the global video theme instead of concatenated event descriptions for the confirmation summary", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+    });
+    const bundle = saveVideoAnalysisBundle(makeBundle(asset.id, {
+      semanticSegments: [{
+        id: "event_1",
+        startMs: 1_000,
+        endMs: 3_000,
+        summary: "玩家角色向前移动，随后继续向前移动",
+        evidenceIds: ["frame_1"],
+      }],
+      globalUnderstanding: {
+        status: "completed",
+        theme: "一段以中世纪城堡环境探索为主的第三人称游戏视频。",
+        contentStructure: ["角色依次穿过城堡内外区域"],
+        entities: ["玩家角色"],
+        keyEventIds: ["event_1"],
+        valueOpportunities: ["环境展示"],
+        missingContext: [],
+        risks: [],
+        evidenceIds: ["frame_1"],
+        confidence: 0.82,
+      },
+    }));
+    const { GET } = await import("../../app/api/video/analyses/[analysisId]/confirmation/route");
+
+    const response = await GET(new Request("http://localhost/api/video/analyses/confirmation"), {
+      params: Promise.resolve({ analysisId: bundle.id }),
+    });
+    const body = await response.json();
+
+    expect(body.information.summary).toBe("一段以中世纪城堡环境探索为主的第三人称游戏视频。");
+  });
 });

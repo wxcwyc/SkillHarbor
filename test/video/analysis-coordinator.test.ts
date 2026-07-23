@@ -87,6 +87,7 @@ describe("AnalysisCoordinator", () => {
       title: "Event pipeline",
       durationMs: 60_000,
       storagePath: "/tmp/event-pipeline.mp4",
+      contentType: "tutorial",
     });
     const runEventPipeline = vi.fn(async () => ({
       partitions: [{ id: "partition_1", startMs: 0, endMs: 60_000, overlapBeforeMs: 0, overlapAfterMs: 0, status: "completed" as const }],
@@ -108,7 +109,7 @@ describe("AnalysisCoordinator", () => {
         startMs: 10_000,
         peakMs: 12_000,
         endMs: 15_000,
-        subject: "玩家",
+        subject: "玩家角色",
         action: "完成关键操作",
         result: "出现胜利提示",
         evidenceIds: ["frame_1"] as [string, ...string[]],
@@ -145,11 +146,97 @@ describe("AnalysisCoordinator", () => {
     expect(result.bundle.eventCandidates).toHaveLength(1);
     expect(result.bundle.localEventObservations).toHaveLength(1);
     expect(result.bundle.globalUnderstanding?.theme).toBe("游戏挑战");
+    expect(result.bundle.classification.contentType).toBe("tutorial");
+    expect(result.bundle.classification.reasons[0]).toContain("user selected content type: tutorial");
     expect(result.bundle.semanticSegments).toEqual([
-      expect.objectContaining({ id: "local_1", summary: "玩家完成关键操作，出现胜利提示" }),
+      expect.objectContaining({ id: "local_1", summary: "玩家角色完成关键操作，出现胜利提示" }),
     ]);
     expect(result.bundle.stageCosts.global_understanding.status).toBe("completed");
     expect(result.bundle.providerVersions.event_understanding).toBe("openai@gpt-test");
+  });
+
+  test("reclassifies from visual events after the event pipeline instead of an ambiguous context keyword", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      durationMs: 60_000,
+      storagePath: "/tmp/gameplay-with-context.mp4",
+    });
+    const job = createVideoOpsJob({ sourceAssetIds: [asset.id] });
+    createEvidenceRecord({
+      jobId: job.id,
+      assetId: asset.id,
+      kind: "user",
+      text: "故事背景涉及阴谋与真相。",
+      capturedAt: "2026-07-23T00:00:00.000Z",
+      factKind: "context",
+      adoptionState: "adopted",
+    });
+    const coordinator = createAnalysisCoordinator({
+      analyzeBase: async () => makeBundle(asset.id, {
+        metadata: { durationMs: 60_000, source: "local" },
+        transcriptText: undefined,
+        transcriptSegments: [],
+        transcriptQuality: {
+          score: 0,
+          label: "missing",
+          subtitleCoverage: 0,
+          coverageRatio: 0,
+          timestampPrecision: "none",
+          issueFlags: ["missing"],
+        },
+        classification: { contentType: "unknown", confidence: 0.1, reasons: [] },
+      }),
+      runEventPipeline: async () => ({
+        partitions: [{ id: "partition_1", startMs: 0, endMs: 60_000, overlapBeforeMs: 0, overlapAfterMs: 0, status: "completed" as const }],
+        eventCandidates: [],
+        localEventObservations: [{
+          id: "local_gameplay",
+          eventCandidateId: "candidate_gameplay",
+          partitionId: "partition_1",
+          startMs: 10_000,
+          peakMs: 12_000,
+          endMs: 15_000,
+          subject: "第三人称玩家角色",
+          action: "经过 NPC 并沿城堡道路移动",
+          result: "玩家角色进入新的探索区域",
+          evidenceIds: ["frame_gameplay"] as [string, ...string[]],
+          frameReferences: [{ timestampMs: 12_000, role: "peak" as const, evidenceIds: ["frame_gameplay"] as [string, ...string[]] }],
+          confidence: 0.88,
+          uncertainty: [],
+        }],
+        globalUnderstanding: {
+          status: "completed" as const,
+          theme: "第三人称中世纪游戏探索",
+          contentStructure: ["玩家角色探索城堡区域"],
+          entities: ["玩家角色", "NPC"],
+          keyEventIds: ["local_gameplay"] as [string, ...string[]],
+          valueOpportunities: ["环境展示"],
+          missingContext: [],
+          risks: [],
+          evidenceIds: ["frame_gameplay"] as [string, ...string[]],
+          confidence: 0.86,
+        },
+        warnings: [],
+        provider: "openai",
+        providerVersion: "gpt-test",
+      }),
+      runSemanticUnderstanding: null,
+    });
+
+    const result = await coordinator.analyze({
+      assetId: asset.id,
+      jobId: job.id,
+      researchMode: "off",
+      requireLlm: true,
+    });
+
+    expect(result.bundle.classification.contentType).toBe("game");
+    expect(result.bundle.classification.reasons).toEqual(
+      expect.arrayContaining([expect.stringContaining("视频证据")]),
+    );
   });
 
   test("marks event understanding degraded when any analysis partition fails", async () => {

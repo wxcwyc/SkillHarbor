@@ -37,6 +37,15 @@ const GENERIC_PHRASES = new Set([
   "cadence",
 ]);
 
+const TECHNICAL_METADATA_VALUES = new Set([
+  "local",
+  "upload",
+  "ready",
+  "unknown",
+  "video",
+  "audio",
+]);
+
 type CandidateAccumulator = {
   label: string;
   entityType: EntityProfileType;
@@ -75,6 +84,17 @@ function isUsefulPhrase(value: string) {
     return false;
   }
   return true;
+}
+
+function isTechnicalMetadataValue(value: string) {
+  const normalized = normalizeWhitespace(value);
+  const key = canonicalKey(normalized);
+  return TECHNICAL_METADATA_VALUES.has(key) ||
+    /^https?:\/\//i.test(normalized) ||
+    normalized.startsWith("/") ||
+    /[?&][^=\s]+=/i.test(normalized) ||
+    /^[a-z][a-z0-9.+-]*\/[a-z0-9.+-]+$/i.test(normalized) ||
+    /^(?:local|video_asset|video_analysis|videoops_job)[:_-][a-z0-9%_-]+$/i.test(normalized);
 }
 
 function preferredSurface(value: string) {
@@ -242,6 +262,9 @@ function buildCandidatesFromSources(
 
   for (const value of collectStringLeaves(input.platformMetadata)) {
     const keyLikeValue = preferredSurface(value);
+    if (isTechnicalMetadataValue(keyLikeValue)) {
+      continue;
+    }
     for (const phrase of [
       ...extractBracketedPhrases(keyLikeValue),
       ...extractUppercasePhrases(keyLikeValue),

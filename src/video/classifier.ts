@@ -6,10 +6,26 @@ type ClassifierInput = {
   description?: string;
   transcriptText?: string;
   ocrText?: string[];
+  visualText?: string;
+  supportingContextText?: string;
 };
 
 const KEYWORDS: Array<{ contentType: VideoContentType; terms: string[] }> = [
-  { contentType: "game", terms: ["valorant", "headshot", "victory", "boss", "团战", "击杀"] },
+  {
+    contentType: "game",
+    terms: [
+      "valorant",
+      "gameplay",
+      "headshot",
+      "victory",
+      "boss",
+      "npc",
+      "玩家角色",
+      "游戏角色",
+      "团战",
+      "击杀",
+    ],
+  },
   { contentType: "short_drama", terms: ["反转", "真相", "误会", "打脸", "下一秒"] },
   { contentType: "seeding", terms: ["产品", "种草", "痛点", "实测", "适合", "购买"] },
   { contentType: "knowledge", terms: ["为什么", "原理", "科普", "结论", "误区"] },
@@ -21,26 +37,52 @@ const KEYWORDS: Array<{ contentType: VideoContentType; terms: string[] }> = [
 ];
 
 export function classifyVideoContent(input: ClassifierInput): VideoClassification {
-  const haystack = [
+  const directEvidence = [
     input.title,
     input.description,
     input.transcriptText,
+    input.visualText,
     ...(input.ocrText ?? []),
   ]
     .filter(Boolean)
     .join("\n")
     .toLowerCase();
+  const supportingContext = input.supportingContextText?.toLowerCase() ?? "";
 
-  let best: { contentType: VideoContentType; score: number; terms: string[] } = {
+  let best: {
+    contentType: VideoContentType;
+    evidencePriority: number;
+    score: number;
+    directTerms: string[];
+    supportingTerms: string[];
+  } = {
     contentType: "unknown",
+    evidencePriority: 0,
     score: 0,
-    terms: [],
+    directTerms: [],
+    supportingTerms: [],
   };
 
   for (const entry of KEYWORDS) {
-    const matched = entry.terms.filter((term) => haystack.includes(term.toLowerCase()));
-    if (matched.length > best.score) {
-      best = { contentType: entry.contentType, score: matched.length, terms: matched };
+    const directTerms = entry.terms.filter((term) => directEvidence.includes(term.toLowerCase()));
+    const supportingTerms = entry.terms.filter((term) => supportingContext.includes(term.toLowerCase()));
+    const directIsSufficient = entry.contentType === "short_drama"
+      ? directTerms.length >= 2
+      : directTerms.length > 0;
+    const supportingIsSufficient = entry.contentType === "short_drama"
+      ? supportingTerms.length >= 2
+      : supportingTerms.length > 0;
+    const evidencePriority = directIsSufficient ? 2 : supportingIsSufficient ? 1 : 0;
+    const score = evidencePriority > 0 ? directTerms.length + supportingTerms.length * 0.5 : 0;
+    const isBetter = evidencePriority > best.evidencePriority ||
+      (evidencePriority === best.evidencePriority && directTerms.length > best.directTerms.length) ||
+      (
+        evidencePriority === best.evidencePriority &&
+        directTerms.length === best.directTerms.length &&
+        score > best.score
+      );
+    if (isBetter) {
+      best = { contentType: entry.contentType, evidencePriority, score, directTerms, supportingTerms };
     }
   }
 
@@ -49,6 +91,9 @@ export function classifyVideoContent(input: ClassifierInput): VideoClassificatio
     contentType: best.contentType,
     confidence: best.score > 0 ? Math.min(0.95, 0.45 + best.score * 0.15) : 0.1,
     selectedProfileId: profile?.id,
-    reasons: best.terms.map((term) => `matched keyword: ${term}`),
+    reasons: [
+      ...best.directTerms.map((term) => `视频证据命中关键词：${term}`),
+      ...best.supportingTerms.map((term) => `补充资料命中关键词：${term}`),
+    ],
   };
 }

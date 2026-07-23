@@ -28,4 +28,36 @@ describe("classifyVideoContent", () => {
 
     expect(result.contentType).toBe("short_drama");
   });
+
+  test("prefers direct gameplay evidence over one ambiguous supporting-context keyword", () => {
+    const result = classifyVideoContent({
+      visualText: [
+        "第三人称游戏角色沿城堡石板路移动",
+        "玩家角色经过 NPC 后走向灯塔",
+      ].join("\n"),
+      supportingContextText: "故事背景包含阴谋与真相。",
+    });
+
+    expect(result.contentType).toBe("game");
+    expect(result.reasons).toEqual(
+      expect.arrayContaining([expect.stringContaining("视频证据")]),
+    );
+  });
+
+  test("does not classify an isolated narrative perspective term as gameplay", () => {
+    const result = classifyVideoContent({
+      transcriptText: "这篇小说采用第三人称叙事。",
+    });
+
+    expect(result.contentType).toBe("unknown");
+  });
+
+  test("does not let several supporting-context terms override direct video evidence", () => {
+    const result = classifyVideoContent({
+      visualText: "玩家角色进入新的区域。",
+      supportingContextText: "背景资料涉及真相、误会、反转和打脸。",
+    });
+
+    expect(result.contentType).toBe("game");
+  });
 });

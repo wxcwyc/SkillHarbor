@@ -63,4 +63,31 @@ describe("entity resolver", () => {
     expect(candidates[0]?.candidateId).toMatch(/^candidate:/);
     expect(candidates[0]).not.toHaveProperty("domainKey");
   });
+
+  test("does not turn internal media metadata into entity candidates", () => {
+    const candidates = buildEntityCandidatesFromAnalysis({
+      analysisId: "video_analysis_local",
+      classification: {
+        contentType: "game",
+        confidence: 0.79,
+        reasons: ["视频证据命中关键词：第三人称"],
+      },
+      platformMetadata: {
+        playbackUrl: "/api/video/local-media?videoId=local%3A71715603a0c1",
+        sourceId: "local:71715603a0c1",
+        mimeType: "video/mp4",
+        source: "local",
+      },
+      visualSummary: "第三人称游戏角色在中世纪城堡区域探索。",
+    });
+
+    expect(candidates.map((candidate) => candidate.label)).not.toEqual(
+      expect.arrayContaining([
+        "/api/video/local-media?videoId=local%3A71715603a0c1",
+        "local:71715603a0c1",
+        "video/mp4",
+        "local",
+      ]),
+    );
+  });
 });

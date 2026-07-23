@@ -257,11 +257,25 @@ function finalizeUnderstanding(
   context: EvidenceRecord[] = [],
 ) {
   const signals = dedupeSignals([...bundle.signals, ...transcriptSignals(bundle)]);
+  const visualText = [
+    bundle.visualSummary,
+    bundle.globalUnderstanding?.theme,
+    ...(bundle.globalUnderstanding?.contentStructure ?? []),
+    ...(bundle.localEventObservations ?? []).flatMap((event) => [
+      event.subject,
+      event.action,
+      event.result,
+      ...(event.contentTags ?? []),
+      ...(event.eventTags ?? []),
+    ]),
+  ].filter(Boolean).join("\n");
   const detected = classifyVideoContent({
     title: bundle.metadata.title,
-    description: [bundle.metadata.description, ...context.map((record) => record.text)].filter(Boolean).join("\n"),
+    description: bundle.metadata.description,
     transcriptText: bundle.transcriptText,
     ocrText: bundle.ocrText,
+    visualText,
+    supportingContextText: context.map((record) => record.text).filter(Boolean).join("\n"),
   });
   const classification = asset.contentType
     ? {
@@ -704,6 +718,7 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
           if (eventPipeline.provider || eventPipeline.providerVersion) {
             providerVersions.event_understanding = [eventPipeline.provider, eventPipeline.providerVersion].filter(Boolean).join("@");
           }
+          bundle = finalizeUnderstanding(bundle, asset, analysisContext);
         }
         const semantic = await (async () => {
           if (eventPipeline) {

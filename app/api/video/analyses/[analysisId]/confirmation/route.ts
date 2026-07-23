@@ -120,12 +120,13 @@ function analysisInformation(bundle: StoredVideoAnalysisBundle) {
   const degradedReason = typeof bundle.technicalMetadata.semanticUnderstandingDegradedReason === "string"
     ? bundle.technicalMetadata.semanticUnderstandingDegradedReason
     : undefined;
-  const visualObservations = bundle.signals.filter((signal) =>
+  const visualSignalCount = bundle.signals.filter((signal) =>
     signal.kind === "frameOcr" || signal.evidence?.source === "visual_model"
   ).length;
+  const visualObservations = bundle.localEventObservations?.length || visualSignalCount;
 
   return {
-    summary: semanticSummary || bundle.visualSummary?.trim() || bundle.transcriptText?.trim().slice(0, 500) || bundle.metadata.title || "暂无可确认的视频摘要",
+    summary: bundle.globalUnderstanding?.theme.trim() || semanticSummary || bundle.visualSummary?.trim() || bundle.transcriptText?.trim().slice(0, 500) || bundle.metadata.title || "暂无可确认的视频摘要",
     transcriptSegments: bundle.transcriptSegments.length,
     visualObservations,
     supportingContext: Array.isArray(contextSnapshot) ? contextSnapshot.length : 0,
