@@ -10,14 +10,30 @@ import {
 } from "./store";
 import type { CreateCreativeBriefRequest } from "./types";
 
-const SUGGESTION_VERSION = 2;
+const SUGGESTION_VERSION = 3;
+
+const NEGATED_EVIDENCE = /(?:没有|未见|未出现|未发生|无法|不能|不适合|避免|缺少|不足|无明确|而非|并非|not\b|without\b|no\s+(?:clear|verified|verifiable))/i;
+
+function positiveEvidenceText(values: string[]) {
+  return values
+    .flatMap((value) => value.split(/[。！？；\n]+/))
+    .map((value) => value.trim())
+    .filter((value) => value && !NEGATED_EVIDENCE.test(value))
+    .join(" ")
+    .toLowerCase();
+}
+
+function keywordScore(text: string, pattern: RegExp) {
+  return text.match(pattern)?.length ?? 0;
+}
 
 function suggestedAudience(portrait: VideoPortrait) {
   const entity = portrait.contentIdentity.entityName;
   const contentType = portrait.contentIdentity.contentType;
-  const evidenceText = [
+  const evidenceText = positiveEvidenceText([
     portrait.summary,
     ...(portrait.operationalAssessment?.suitableUses ?? []),
+    ...portrait.structure,
     ...portrait.timelineUnits.flatMap((unit) => [
       unit.summary,
       ...(unit.contentTags ?? []),
@@ -25,12 +41,14 @@ function suggestedAudience(portrait: VideoPortrait) {
       ...(unit.emotionTags ?? []),
       ...unit.valueDimensions,
     ]),
-  ].join(" ").toLowerCase();
+  ]);
   if (contentType === "game") {
-    if (/(战斗|击杀|反杀|boss|受击|combat|kill|victory)/i.test(evidenceText)) {
+    const combatScore = keywordScore(evidenceText, /(战斗|击杀|反杀|boss|受击|交战|combat|kill|victory)/gi);
+    const explorationScore = keywordScore(evidenceText, /(探索|环境|场景|世界观|城堡|路线|空间|氛围|跑图|explor|environment|world)/gi);
+    if (combatScore > 0 && combatScore * 1.5 > explorationScore) {
       return `${entity}玩家及关注实机战斗、关键操作内容的受众`;
     }
-    if (/(探索|环境|场景|世界观|城堡|路线|空间|氛围|explor|environment|world)/i.test(evidenceText)) {
+    if (explorationScore > 0) {
       return `${entity}玩家及关注世界探索、场景氛围内容的受众`;
     }
     return `${entity}玩家及关注本段实机内容的受众`;

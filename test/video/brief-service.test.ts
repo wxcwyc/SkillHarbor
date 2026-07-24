@@ -149,7 +149,9 @@ describe("creative brief service", () => {
   });
 
   test("upgrades legacy system suggestions without overwriting user strategies", () => {
-    const input = portraitInput("中世纪城堡与海边栈道之间的环境探索");
+    const input = portraitInput(
+      "角色在中世纪城堡与海边栈道之间持续探索。没有可验证的战斗、任务完成或结果反馈，因此不适合战斗高光。",
+    );
     input.timelineUnits[0] = {
       ...input.timelineUnits[0]!,
       role: "transition",
