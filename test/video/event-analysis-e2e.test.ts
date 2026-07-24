@@ -232,13 +232,15 @@ describe("low-cost event analysis end to end", () => {
       structure: ["危机", "反杀", "结果"],
     });
     expect(analyzed.bundle.semanticSegments.length).toBeGreaterThan(1);
-    expect(portrait.timelineUnits).toHaveLength(1);
-    expect(portrait.timelineUnits[0]).toMatchObject({
-      semanticSegmentIds: analyzed.bundle.semanticSegments.map((segment) => segment.id),
-      eventType: "combat_clutch",
-      outcome: "完成残局反杀",
-      valueDimensions: ["skill", "emotion"],
-      recommendedUses: ["hook", "payoff"],
-    });
+    expect(portrait.timelineUnits).toHaveLength(analyzed.bundle.semanticSegments.length);
+    expect(portrait.timelineUnits.map((unit) => unit.semanticSegmentIds)).toEqual(
+      analyzed.bundle.semanticSegments.map((segment) => [segment.id]),
+    );
+    expect(portrait.timelineUnits.every((unit) =>
+      unit.eventType === "combat_clutch" &&
+      unit.outcome === "完成残局反杀" &&
+      unit.valueDimensions.includes("skill") &&
+      unit.recommendedUses?.includes("hook")
+    )).toBe(true);
   });
 });

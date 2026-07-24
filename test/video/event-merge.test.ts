@@ -48,7 +48,25 @@ describe("event merge", () => {
     expect(merged).toHaveLength(2);
   });
 
-  test("merges short-gap continuous movement by the same generic subject", () => {
+  test("keeps same-partition overlapping events even when they share context evidence", () => {
+    const merged = mergeLocalEventObservations([
+      observation("turn", {
+        action: "角色转向台阶",
+        result: "镜头朝广场方向展开",
+      }),
+      observation("descent", {
+        startMs: 12_000,
+        endMs: 16_000,
+        action: "角色沿台阶进入广场",
+        result: "角色到达广场平地",
+      }),
+    ]);
+
+    expect(merged).toHaveLength(2);
+    expect(merged.map((event) => event.id)).toEqual(["turn", "descent"]);
+  });
+
+  test("keeps short-gap continuous movement as separate atomic events", () => {
     const merged = mergeLocalEventObservations([
       observation("indoors", {
         startMs: 144_000,
@@ -74,17 +92,12 @@ describe("event merge", () => {
       }),
     ]);
 
-    expect(merged).toHaveLength(1);
-    expect(merged[0]).toMatchObject({
-      startMs: 144_000,
-      endMs: 155_000,
-      result: "角色到达开阔广场",
-    });
-    expect(merged[0]?.action).toContain("随后");
-    expect(merged[0]?.evidenceIds).toEqual(["frame_indoor", "frame_plaza"]);
+    expect(merged).toHaveLength(2);
+    expect(merged.map((event) => event.id)).toEqual(["indoors", "plaza"]);
+    expect(merged.map((event) => event.evidenceIds)).toEqual([["frame_indoor"], ["frame_plaza"]]);
   });
 
-  test("merges overlapping scene transitions described with different generic player labels", () => {
+  test("keeps overlapping scene transitions separate when their evidence differs", () => {
     const merged = mergeLocalEventObservations([
       observation("exit", {
         startMs: 145_375,
@@ -124,14 +137,9 @@ describe("event merge", () => {
       }),
     ]);
 
-    expect(merged).toHaveLength(1);
-    expect(merged[0]).toMatchObject({
-      startMs: 145_375,
-      endMs: 155_450,
-      result: "角色到达开阔广场",
-    });
-    expect(merged[0]?.evidenceIds).toEqual(["frame_exit", "frame_stairs", "frame_plaza"]);
-    expect(merged[0]?.confidence).toBe(0.72);
+    expect(merged).toHaveLength(3);
+    expect(merged.map((event) => event.id)).toEqual(["exit", "stairs", "plaza"]);
+    expect(merged.map((event) => event.confidence)).toEqual([0.81, 0.72, 0.89]);
   });
 
   test("does not merge a low-confidence observation into a representative movement chain", () => {

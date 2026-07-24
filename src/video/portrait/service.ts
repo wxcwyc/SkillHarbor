@@ -130,97 +130,6 @@ function recommendedUseText(value: string) {
   return labels[value];
 }
 
-function maxUseScores(left: VideoUseScores, right: VideoUseScores): VideoUseScores {
-  return {
-    highlight: Math.max(left.highlight, right.highlight),
-    hook: Math.max(left.hook, right.hook),
-    proof: Math.max(left.proof, right.proof),
-    payoff: Math.max(left.payoff, right.payoff),
-    conversion: Math.max(left.conversion, right.conversion),
-    context: Math.max(left.context, right.context),
-  };
-}
-
-function semanticFamily(unit: VideoPortraitTimelineUnit) {
-  const value = [
-    unit.eventType,
-    unit.role,
-    ...(unit.contentTags ?? []),
-    ...(unit.eventTags ?? []),
-  ].join(" ");
-  if (/dialog|conversation|对话|交谈|互动/i.test(value)) return "dialogue";
-  if (/combat|battle|fight|kill|战斗|击杀|反杀|受击/i.test(value)) return "combat";
-  if (/result|payoff|victory|完成|结果|胜利|奖励/i.test(value)) return "result";
-  if (/traversal|movement|walking|walk|move|explor|transition|移动|行走|探索|转场|进入|前进/i.test(value)) return "movement";
-  const eventType = unit.eventType?.trim().toLocaleLowerCase();
-  return eventType ? `event:${eventType}` : null;
-}
-
-function sharesUnitEvidence(left: VideoPortraitTimelineUnit, right: VideoPortraitTimelineUnit) {
-  const evidenceIds = new Set(left.evidenceIds);
-  return right.evidenceIds.some((id) => evidenceIds.has(id));
-}
-
-function sharesUnitEntity(left: VideoPortraitTimelineUnit, right: VideoPortraitTimelineUnit) {
-  const entities = new Set((left.entities ?? []).map((entity) => entity.trim().toLocaleLowerCase()).filter(Boolean));
-  return (right.entities ?? []).some((entity) => entities.has(entity.trim().toLocaleLowerCase()));
-}
-
-function hasContinuousUnitProvenance(left: VideoPortraitTimelineUnit, right: VideoPortraitTimelineUnit) {
-  const leftHasEntities = (left.entities?.length ?? 0) > 0;
-  const rightHasEntities = (right.entities?.length ?? 0) > 0;
-  if (leftHasEntities && rightHasEntities) {
-    return sharesUnitEntity(left, right);
-  }
-  return sharesUnitEvidence(left, right);
-}
-
-function mergeCompatibleUnits(units: VideoPortraitTimelineUnit[]) {
-  const merged: VideoPortraitTimelineUnit[] = [];
-  for (const unit of [...units].sort((left, right) => left.startMs - right.startMs)) {
-    const previous = merged.at(-1);
-    const previousFamily = previous ? semanticFamily(previous) : null;
-    const currentFamily = semanticFamily(unit);
-    const hasContinuousProvenance = previous && hasContinuousUnitProvenance(previous, unit);
-    const compatible = previous &&
-      previous.sourceAssetId === unit.sourceAssetId &&
-      previous.analysisBundleId === unit.analysisBundleId &&
-      unit.startMs <= previous.endMs + 1_500 &&
-      Boolean(previousFamily && previousFamily === currentFamily) &&
-      Boolean(hasContinuousProvenance);
-    if (!compatible || !previous) {
-      merged.push(structuredClone(unit));
-      continue;
-    }
-    previous.endMs = Math.max(previous.endMs, unit.endMs);
-    previous.semanticSegmentIds = unique([...previous.semanticSegmentIds, ...unit.semanticSegmentIds]);
-    previous.summary = unique([previous.summary, unit.summary]).join("；").slice(0, 500);
-    previous.evidenceIds = unique([...previous.evidenceIds, ...unit.evidenceIds]);
-    previous.entities = unique([...(previous.entities ?? []), ...(unit.entities ?? [])]);
-    previous.outcome = unique([previous.outcome, unit.outcome]).join("；").slice(0, 240) || undefined;
-    previous.valueDimensions = unique([...previous.valueDimensions, ...unit.valueDimensions]);
-    previous.recommendedUses = unique([
-      ...(previous.recommendedUses ?? []),
-      ...(unit.recommendedUses ?? []),
-    ]) as VideoPortraitTimelineUnit["recommendedUses"];
-    previous.avoidReasons = unique([...(previous.avoidReasons ?? []), ...(unit.avoidReasons ?? [])]);
-    previous.contentTags = unique([...(previous.contentTags ?? []), ...(unit.contentTags ?? [])]);
-    previous.eventTags = unique([...(previous.eventTags ?? []), ...(unit.eventTags ?? [])]);
-    previous.emotionTags = unique([...(previous.emotionTags ?? []), ...(unit.emotionTags ?? [])]);
-    previous.operationalTags = unique([...(previous.operationalTags ?? []), ...(unit.operationalTags ?? [])]);
-    previous.notGoodFor = unique([...(previous.notGoodFor ?? []), ...(unit.notGoodFor ?? [])]);
-    previous.bestUse = unique([previous.bestUse, unit.bestUse]).join("；").slice(0, 320) || undefined;
-    previous.editHint = unique([previous.editHint, unit.editHint]).join("；").slice(0, 320) || undefined;
-    previous.useScores = maxUseScores(
-      previous.useScores ?? deterministicUseScores(previous),
-      unit.useScores ?? deterministicUseScores(unit),
-    );
-    previous.confidence = Math.max(previous.confidence ?? 0, unit.confidence ?? 0);
-    previous.riskFlags = unique([...previous.riskFlags, ...unit.riskFlags]);
-  }
-  return merged;
-}
-
 function fallbackUnitSummary(unit: VideoPortraitTimelineUnit) {
   if (containsChinese(unit.summary)) return unit.summary;
   const value = `${unit.eventType ?? ""} ${unit.role}`;
@@ -372,7 +281,7 @@ export async function generateVideoPortrait(
       }];
     });
   });
-  const timelineUnits = mergeCompatibleUnits(rawTimelineUnits);
+  const timelineUnits = [...rawTimelineUnits].sort((left, right) => left.startMs - right.startMs);
   const risks = [...new Set(storedBundles.flatMap((bundle) => bundle.riskSignals))];
   const aggregate = timelineUnits.length > 0 ? dependencies.aggregate ?? configuredAggregator() : undefined;
   const aggregationResult = aggregate ? await aggregate({

@@ -302,7 +302,7 @@ describe("video portrait service", () => {
     });
   });
 
-  test("merges overlapping continuous units and keeps their scores for later brief selection", async () => {
+  test("keeps overlapping semantic segments as independent portrait units", async () => {
     const arranged = arrangeConfirmedAnalysis([
       {
         id: "semantic_walk_1",
@@ -363,18 +363,22 @@ describe("video portrait service", () => {
       },
     });
 
-    expect(portrait.timelineUnits).toHaveLength(2);
+    expect(portrait.timelineUnits).toHaveLength(3);
     expect(portrait.timelineUnits[0]).toMatchObject({
-      semanticSegmentIds: ["semantic_walk_1", "semantic_walk_2"],
+      semanticSegmentIds: ["semantic_walk_1"],
       useScores: { highlight: 0.2, context: 0.55 },
       bestUse: "仅可作为短暂过渡背景",
       notGoodFor: ["高能开场", "战斗高潮"],
     });
     expect(portrait.timelineUnits[1]).toMatchObject({
+      semanticSegmentIds: ["semantic_walk_2"],
+      eventType: "traversal",
+    });
+    expect(portrait.timelineUnits[2]).toMatchObject({
       semanticSegmentIds: ["semantic_dialogue"],
       eventType: "dialogue",
     });
-    expect(portrait.clipOpportunities).toHaveLength(2);
+    expect(portrait.clipOpportunities).toHaveLength(3);
     expect(portrait.clipOpportunities[0]).toMatchObject({ role: "context", score: 0.55 });
 
     const contextualPortrait = await generateVideoPortrait({ jobId: arranged.job.id }, {
@@ -395,11 +399,11 @@ describe("video portrait service", () => {
       },
     });
 
-    expect(contextualPortrait.clipOpportunities).toHaveLength(2);
+    expect(contextualPortrait.clipOpportunities).toHaveLength(3);
     expect(contextualPortrait.clipOpportunities[0]).toMatchObject({ role: "context", score: 0.82 });
   });
 
-  test("merges nearby units in the same semantic family but keeps distant units separate", async () => {
+  test("keeps nearby and distant semantic units separate", async () => {
     const arranged = arrangeConfirmedAnalysis([
       {
         id: "semantic_walk_1",
@@ -449,13 +453,18 @@ describe("video portrait service", () => {
       }),
     });
 
-    expect(portrait.timelineUnits).toHaveLength(2);
+    expect(portrait.timelineUnits).toHaveLength(3);
     expect(portrait.timelineUnits[0]).toMatchObject({
       startMs: 10_000,
-      endMs: 19_000,
-      semanticSegmentIds: ["semantic_walk_1", "semantic_walk_2"],
+      endMs: 14_000,
+      semanticSegmentIds: ["semantic_walk_1"],
     });
     expect(portrait.timelineUnits[1]).toMatchObject({
+      startMs: 15_000,
+      endMs: 19_000,
+      semanticSegmentIds: ["semantic_walk_2"],
+    });
+    expect(portrait.timelineUnits[2]).toMatchObject({
       startMs: 23_000,
       endMs: 27_000,
       semanticSegmentIds: ["semantic_walk_3"],
