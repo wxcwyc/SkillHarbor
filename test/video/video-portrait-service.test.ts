@@ -462,6 +462,11 @@ describe("video portrait service", () => {
 
     expect(portrait.operationalAssessment?.suitableUses.length).toBeLessThanOrEqual(4);
     expect(portrait.operationalAssessment?.suitableUses).not.toContain("沿道路向城堡推进");
+    expect(portrait.operationalAssessment?.suitableUses).toEqual([
+      "游戏世界观与环境展示",
+      "探索氛围混剪",
+      "场景路线展示",
+    ]);
     expect(portrait.structure).toEqual(["环境建立", "路线推进", "空间转换"]);
     expect(portrait.integrityConstraints).toEqual(expect.arrayContaining([
       "保留进入新区域前后的空间关系",
@@ -502,6 +507,74 @@ describe("video portrait service", () => {
 
     expect(portrait.structure).toContain("探索收束");
     expect(portrait.structure).not.toContain("观景收束");
+  });
+
+  test("normalizes a spatial movement turning point to a transition", async () => {
+    const arranged = arrangeConfirmedAnalysis([{
+      id: "semantic_transition",
+      startMs: 10_000,
+      endMs: 16_000,
+      summary: "角色穿过门口从室内来到室外平台",
+      evidenceIds: ["transcript_1"],
+      eventType: "movement",
+      valueDimensions: ["environment"],
+      recommendedUses: ["transition"],
+      confidence: 0.84,
+      evidenceKinds: ["transcript"],
+    }]);
+
+    const portrait = await generateVideoPortrait({ jobId: arranged.job.id }, {
+      aggregate: async (raw) => {
+        const input = raw as { timelineUnits: Array<{ id: string }> };
+        return {
+          aggregation: {
+            summary: "角色从室内移动到室外。",
+            unitRoles: [{
+              unitId: input.timelineUnits[0]!.id,
+              role: "turning_point",
+              summary: "角色穿过门口来到室外平台，形成空间切换。",
+            }],
+          },
+        };
+      },
+    });
+
+    expect(portrait.timelineUnits[0]?.role).toBe("transition");
+  });
+
+  test("keeps a turning point when movement carries a verified result", async () => {
+    const arranged = arrangeConfirmedAnalysis([{
+      id: "semantic_result",
+      startMs: 10_000,
+      endMs: 16_000,
+      summary: "角色穿过门口进入新的区域",
+      outcome: "剧情进入新的阶段",
+      evidenceIds: ["transcript_1"],
+      eventType: "quest_progress",
+      valueDimensions: ["proof"],
+      recommendedUses: ["proof"],
+      bestUse: "用于证明关键进展",
+      confidence: 0.9,
+      evidenceKinds: ["transcript"],
+    }]);
+
+    const portrait = await generateVideoPortrait({ jobId: arranged.job.id }, {
+      aggregate: async (raw) => {
+        const input = raw as { timelineUnits: Array<{ id: string }> };
+        return {
+          aggregation: {
+            summary: "角色进入新区域并推动剧情进展。",
+            unitRoles: [{
+              unitId: input.timelineUnits[0]!.id,
+              role: "turning_point",
+              summary: "角色穿过门口，剧情由此进入新的阶段。",
+            }],
+          },
+        };
+      },
+    });
+
+    expect(portrait.timelineUnits[0]?.role).toBe("turning_point");
   });
 
   test("keeps nearby and distant semantic units separate", async () => {

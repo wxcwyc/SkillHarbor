@@ -60,9 +60,14 @@ describe("portrait representative selector", () => {
 
     expect(selection.recommendedUnitIds).toHaveLength(5);
     expect(selection.recommendedUnitIds).toContain("opening");
+    expect(selection.recommendedUnitIds).toContain("road");
+    expect(selection.recommendedUnitIds).toContain("square");
+    expect(selection.recommendedUnitIds).toContain("lighthouse");
     expect(selection.recommendedUnitIds).toContain("tower");
+    expect(selection.recommendedUnitIds).not.toContain("arcade");
     expect(selection.recommendedUnitIds).not.toEqual(units.map((item) => item.id));
     expect(Object.keys(selection.reasons)).toEqual(expect.arrayContaining(units.map((item) => item.id)));
+    expect(selection.reasons.arcade).toContain("路线片段内容重复");
   });
 
   test("groups overlapping or continuous same-subject alternatives without merging the units", () => {
@@ -83,6 +88,24 @@ describe("portrait representative selector", () => {
     expect(selection.recommendedUnitIds).not.toContain("balcony");
     expect(selection.reasons.hall).toContain("同一时段候选");
     expect(selection.reasons.balcony).toContain("同一时段候选");
+  });
+
+  test("does not treat nearby movement through different locations as the same route", () => {
+    const units = [
+      unit("market", 40_000, 50_000, "action", 0.4, {
+        summary: "角色穿过市场并观察摊位",
+        eventTags: ["市场探索"],
+      }),
+      unit("forest", 62_000, 76_000, "action", 0.46, {
+        summary: "角色进入树林并沿山路前进",
+        eventTags: ["森林探索"],
+      }),
+      unit("closing", 90_000, 100_000, "payoff", 0.5),
+    ];
+
+    const selection = selectPortraitRepresentatives(units, 120_000);
+
+    expect(selection.reasons.market).not.toContain("路线片段内容重复");
   });
 
   test("does not group adjacent events assigned to different entities", () => {

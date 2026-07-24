@@ -60,6 +60,7 @@ function configuredAggregator(): PortraitServiceDependencies["aggregate"] {
         "普通移动、跑图、菜单和无结果操作不得因为运动或转场信号而获得高分。",
         "structure 必须描述当前视频实际存在的结构，只有出现可验证结果时才能使用“结果呈现”或同义结构。",
         "整段素材用途必须是可用于运营策略的概括，不得把每个时间单元的 bestUse 逐条拼接成整段用途。",
+        "同一来源中明显属于同一玩家控制角色的主体称谓必须保持一致；身份不确定时统一使用“玩家控制角色”或“画面中的角色”，不得擅自改成士兵、骑士或具体人物。",
         "仅返回 summary、structure、unitRoles；unitRoles 必须使用输入提供的 unitId，不能修改时间、来源或证据。",
         "unitRoles 可返回 role、summary、valueDimensions、opportunityReason、contentTags、eventTags、emotionTags、operationalTags、useScores、bestUse、notGoodFor、editHint。",
       ].join("\n"),
@@ -146,12 +147,38 @@ function opportunityScore(unit: VideoPortraitTimelineUnit) {
   return Math.max(...Object.values(unit.useScores ?? deterministicUseScores(unit)));
 }
 
+function normalizedRole(
+  proposedRole: unknown,
+  unit: VideoPortraitTimelineUnit,
+  proposedSummary: string | undefined,
+) {
+  const role = typeof proposedRole === "string" && proposedRole.trim()
+    ? proposedRole.trim().slice(0, 80)
+    : unit.role;
+  if (!/turning_point|turning point|转折/i.test(role)) return role;
+  const content = `${unit.eventType ?? ""} ${proposedSummary ?? unit.summary} ${unit.outcome ?? ""}`;
+  const spatialMovement = /traversal|movement|walk|move|移动|行走|穿过|进入|来到|空间切换/i.test(content);
+  const structuredResult = /quest|objective|narrative|unlock|reward|任务|剧情|解锁|奖励/i.test(unit.eventType ?? "") ||
+    [...(unit.recommendedUses ?? []), unit.bestUse ?? "", ...(unit.valueDimensions ?? [])]
+      .some((value) => /proof|payoff|result|证明|结果/i.test(value));
+  const meaningfulChange = structuredResult ||
+    /胜利|失败|完成任务|发现|揭示|反转|击杀|获得|触发|冲突结果/i.test(content);
+  return spatialMovement && !meaningfulChange ? "transition" : role;
+}
+
 function movementDominant(units: VideoPortraitTimelineUnit[]) {
   if (units.length === 0) return false;
   const movementUnits = units.filter((unit) =>
     /traversal|movement|walking|walk|move|explor|移动|行走|探索|推进/i.test(`${unit.eventType ?? ""} ${unit.role}`)
   );
   return movementUnits.length / units.length >= 0.6;
+}
+
+function wholeVideoSuitableUses(contentType: string, units: VideoPortraitTimelineUnit[], fallback: string[]) {
+  if (!movementDominant(units)) return fallback.slice(0, 4);
+  return contentType === "game"
+    ? ["游戏世界观与环境展示", "探索氛围混剪", "场景路线展示"]
+    : ["环境与空间展示", "探索氛围混剪", "场景路线展示"];
 }
 
 function movementStructure(units: VideoPortraitTimelineUnit[]) {
@@ -349,10 +376,11 @@ export async function generateVideoPortrait(
   const enrichedUnits = timelineUnits.map((unit) => {
     const item = unitAggregation.get(unit.id);
     const suggestedDimensions = cleanStrings(item?.valueDimensions).filter((dimension) => unit.valueDimensions.includes(dimension));
+    const proposedSummary = containsChinese(cleanText(item?.summary, 500)) ? cleanText(item?.summary, 500)! : fallbackUnitSummary(unit);
     return {
       ...unit,
-      role: typeof item?.role === "string" && item.role.trim() ? item.role.trim().slice(0, 80) : unit.role,
-      summary: containsChinese(cleanText(item?.summary, 500)) ? cleanText(item?.summary, 500)! : fallbackUnitSummary(unit),
+      role: normalizedRole(item?.role, unit, proposedSummary),
+      summary: proposedSummary,
       valueDimensions: suggestedDimensions.length > 0 ? suggestedDimensions : unit.valueDimensions,
       contentTags: cleanStrings(item?.contentTags, 8).length ? cleanStrings(item?.contentTags, 8) : unit.contentTags,
       eventTags: cleanStrings(item?.eventTags, 8).length ? cleanStrings(item?.eventTags, 8) : unit.eventTags,
@@ -390,11 +418,12 @@ export async function generateVideoPortrait(
       evidenceIds: [...new Set(matching.flatMap((unit) => unit.evidenceIds))],
     };
   });
-  const suitableUses = unique([
+  const suitableUseCandidates = unique([
     ...storedBundles.flatMap((bundle) => bundle.globalUnderstanding?.valueOpportunities ?? []),
     ...enrichedUnits.flatMap((unit) => unit.operationalTags ?? []),
     ...enrichedUnits.flatMap((unit) => (unit.recommendedUses ?? []).map(recommendedUseText)),
   ]).filter(containsChinese).slice(0, 4);
+  const suitableUses = wholeVideoSuitableUses(primaryClassification.contentType, enrichedUnits, suitableUseCandidates);
   const unsuitableUses = unique([
     ...enrichedUnits.flatMap((unit) => unit.notGoodFor ?? []),
     ...enrichedUnits.flatMap((unit) => unit.avoidReasons ?? []),

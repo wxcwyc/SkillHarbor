@@ -119,6 +119,38 @@ function similarityPenalty(unit: VideoPortraitTimelineUnit, selected: VideoPortr
   return mostShared * 0.08;
 }
 
+function strongerSequenceAlternatives(
+  units: VideoPortraitTimelineUnit[],
+  scores: Record<string, number>,
+) {
+  const alternatives = new Map<string, string>();
+  for (const unit of units) {
+    if (eventFamily(unit) !== "movement") continue;
+    const unitText = `${unit.summary} ${(unit.eventTags ?? []).join(" ")}`;
+    if (!/接近|前往|朝向|转向|引入|为后续|准备进入|通道入口/.test(unitText)) continue;
+    const stronger = units
+      .filter((candidate) => {
+        if (
+          candidate.id === unit.id ||
+          candidate.sourceAssetId !== unit.sourceAssetId ||
+          eventFamily(candidate) !== "movement" ||
+          candidate.startMs < unit.endMs ||
+          disjointEntities(unit, candidate)
+        ) return false;
+        const candidateText = `${candidate.summary} ${(candidate.eventTags ?? []).join(" ")}`;
+        if (!/进入|穿过|到达|转入|沿.+(?:前进|移动)|经过|继续向前/.test(candidateText)) return false;
+        const gap = candidate.startMs - unit.endMs;
+        if (gap < 8_000 || gap > 30_000) return false;
+        const moreComplete = candidate.endMs - candidate.startMs > unit.endMs - unit.startMs ||
+          candidate.evidenceIds.length > unit.evidenceIds.length;
+        return moreComplete && scores[candidate.id]! >= scores[unit.id]! + 0.02;
+      })
+      .sort((left, right) => scores[right.id]! - scores[left.id]!)[0];
+    if (stronger) alternatives.set(unit.id, stronger.id);
+  }
+  return alternatives;
+}
+
 export function selectPortraitRepresentatives(
   units: VideoPortraitTimelineUnit[],
   totalDurationMs: number,
@@ -161,6 +193,7 @@ export function selectPortraitRepresentatives(
     group.unitIds.filter((id) => id !== group.recommendedUnitId)
   ));
   const candidates = ordered.filter((unit) => !groupedAlternatives.has(unit.id));
+  const sequenceAlternatives = strongerSequenceAlternatives(candidates, scores);
   const limit = recommendationLimit(totalDurationMs, candidates.length);
   const selected: VideoPortraitTimelineUnit[] = [];
   const selectedIds = new Set<string>();
@@ -176,6 +209,7 @@ export function selectPortraitRepresentatives(
           scores[unit.id]! +
           (roleFamilies.has(roleFamily(unit)) ? 0 : 0.08) +
           (buckets.has(timeBucket(unit, totalDurationMs)) ? 0 : 0.08) -
+          (sequenceAlternatives.has(unit.id) ? 0.14 : 0) -
           similarityPenalty(unit, selected),
       }))
       .sort((left, right) => right.adjusted - left.adjusted || left.unit.startMs - right.unit.startMs)[0]?.unit;
@@ -189,12 +223,17 @@ export function selectPortraitRepresentatives(
     const group = groups.find((item) => item.unitIds.includes(unit.id));
     if (group && group.recommendedUnitId !== unit.id) {
       reasons[unit.id] = "与已推荐片段属于同一时段候选，默认保留更完整或更具代表性的一段。";
+    } else if (sequenceAlternatives.has(unit.id) && selectedIds.has(sequenceAlternatives.get(unit.id)!)) {
+      reasons[unit.id] = "与已推荐的后续路线片段内容重复，后者包含更完整的场景进入过程。";
     } else if (selectedIds.has(unit.id)) {
       const role = roleFamily(unit);
       const purpose = role === "opening" ? "覆盖内容建立" : role === "closing" ? "提供自然收束" : role === "transition" ? "保留关键转场" : "覆盖主要过程";
       reasons[unit.id] = `系统推荐：${purpose}，并减少与其他片段的内容重复。`;
     } else {
-      reasons[unit.id] = "默认代表片段数量已满足，可按需要手动保留。";
+      const obstructed = /遮挡|模糊|黑屏|过曝|欠曝|重复帧/.test(unit.summary);
+      reasons[unit.id] = obstructed
+        ? "画面可用度低于当前推荐组合，可按需要手动保留。"
+        : "代表性和信息增量低于当前推荐组合，可按需要手动保留。";
     }
   }
 
