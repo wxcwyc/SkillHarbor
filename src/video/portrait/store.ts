@@ -66,10 +66,20 @@ function normalizeTimelineUnits(units: VideoPortrait["timelineUnits"]): VideoPor
   }));
 }
 
+function normalizedStringList(value: unknown) {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
 function normalizeStoredPortrait(portrait: VideoPortrait): VideoPortrait {
   return {
     ...portrait,
     guidance: portrait.guidance ?? emptyGuidance(),
+    operationalAssessment: {
+      suitableUses: normalizedStringList(portrait.operationalAssessment?.suitableUses),
+      unsuitableUses: normalizedStringList(portrait.operationalAssessment?.unsuitableUses),
+    },
     timelineUnits: normalizeTimelineUnits(portrait.timelineUnits),
   };
 }
@@ -94,6 +104,10 @@ function normalize(input: CreateVideoPortraitInput, version: number): VideoPortr
   const portrait: VideoPortrait = {
     ...structuredClone(input),
     guidance: structuredClone(input.guidance ?? emptyGuidance()),
+    operationalAssessment: {
+      suitableUses: normalizedStringList(input.operationalAssessment?.suitableUses),
+      unsuitableUses: normalizedStringList(input.operationalAssessment?.unsuitableUses),
+    },
     timelineUnits: normalizeTimelineUnits(structuredClone(input.timelineUnits)),
     id: makeId(),
     version,

@@ -30,17 +30,51 @@ type Payload = {
   information?: {
     summary: string;
     transcriptSegments: number;
-    visualObservations: number;
+    meaningfulTranscriptSegments: number;
+    visualCandidates: number;
+    validatedVisualEvents: number;
+    keyEvents: number;
     supportingContext: number;
+    entityReferenceSources: number;
     llmModel?: string;
     needsReview?: boolean;
     degradedReason?: string;
   };
   confirmation?: Confirmation | null;
+  confirmationNeedsReview?: boolean;
 };
 
 const CONTENT_TYPES = ["game", "short_drama", "knowledge", "seeding", "local_life", "tutorial", "product_review", "interview", "vlog", "unknown"];
 const ENTITY_TYPES = ["game", "product", "person", "place", "series", "topic", "brand"];
+const CONTENT_TYPE_LABELS: Record<string, string> = {
+  game: "游戏",
+  short_drama: "短剧",
+  knowledge: "知识",
+  seeding: "种草",
+  local_life: "本地生活",
+  tutorial: "教程",
+  product_review: "产品测评",
+  interview: "访谈",
+  vlog: "生活记录",
+  unknown: "其他",
+};
+const ENTITY_TYPE_LABELS: Record<string, string> = {
+  game: "游戏",
+  product: "产品",
+  person: "人物",
+  place: "地点",
+  series: "系列",
+  topic: "主题",
+  brand: "品牌",
+};
+const SOURCE_KIND_LABELS: Record<string, string> = {
+  title: "标题",
+  platform_metadata: "平台信息",
+  transcript: "字幕",
+  ocr: "画面文字",
+  visual_summary: "画面理解",
+  supporting_context: "补充资料",
+};
 
 export function AnalysisConfirmationPanel({
   analysisId,
@@ -71,7 +105,7 @@ export function AnalysisConfirmationPanel({
       .then(async (response) => response.ok ? response.json() : Promise.reject(new Error("分析确认信息加载失败")))
       .then((body: Payload) => {
         if (cancelled) return;
-        const first = body.candidates[0];
+        const first = body.candidates.find((candidate) => candidate.confidence >= 0.75);
         setPayload(body);
         setContentType(body.classification.contentType);
         setCandidateId(first?.candidateId ?? "");
@@ -142,12 +176,16 @@ export function AnalysisConfirmationPanel({
               <p>{payload.information.summary}</p>
               <small>
                 {payload.information.llmModel ? `LLM ${payload.information.llmModel}` : "LLM 未记录"}
-                {` · 字幕 ${payload.information.transcriptSegments} · 视觉 ${payload.information.visualObservations} · 补充资料 ${payload.information.supportingContext}`}
+                {` · 字幕片段 ${payload.information.transcriptSegments} 段 · 有效语义 ${payload.information.meaningfulTranscriptSegments} 段`}
+                {` · 视觉候选 ${payload.information.visualCandidates} 个 · 有效事件 ${payload.information.validatedVisualEvents} 个 · 关键事件 ${payload.information.keyEvents} 个 · 分析资料 ${payload.information.supportingContext} 条 · 实体参考 ${payload.information.entityReferenceSources} 条`}
               </small>
               {payload.information.needsReview ? (
                 <span style={s.reviewWarning}>
                   部分结果需要人工复核{payload.information.degradedReason ? `：${payload.information.degradedReason}` : ""}
                 </span>
+              ) : null}
+              {payload.confirmationNeedsReview ? (
+                <span style={s.reviewWarning}>历史对象名称包含无效内容，请重新选择或填写后确认。</span>
               ) : null}
             </div>
           ) : null}
@@ -158,6 +196,12 @@ export function AnalysisConfirmationPanel({
                 <span>{Math.round(globalUnderstanding.confidence * 100)}%</span>
               </div>
               <div style={s.structure}>{globalUnderstanding.contentStructure.map((item) => <span key={item}>{item}</span>)}</div>
+              {globalUnderstanding.valueOpportunities.length > 0 ? (
+                <div style={s.valueSummary}>
+                  <small>素材价值</small>
+                  <span>{globalUnderstanding.valueOpportunities.map((item) => <strong key={item}>{item}</strong>)}</span>
+                </div>
+              ) : null}
               <div style={s.events}>
                 {orderedEvents.slice(0, 8).map((event) => (
                   <article key={event.id} style={s.event}>
@@ -174,7 +218,7 @@ export function AnalysisConfirmationPanel({
           ) : null}
           <label style={s.field}>内容类型（可修正）
             <select aria-label="内容分类" style={s.control} value={contentType} onChange={(event) => setContentType(event.target.value)}>
-              {CONTENT_TYPES.map((value) => <option key={value} value={value}>{value}</option>)}
+              {CONTENT_TYPES.map((value) => <option key={value} value={value}>{CONTENT_TYPE_LABELS[value] ?? value}</option>)}
             </select>
           </label>
           <div style={s.reasons}>
@@ -185,7 +229,7 @@ export function AnalysisConfirmationPanel({
               {payload.candidates.map((candidate) => (
                 <label key={candidate.candidateId} style={s.candidate}>
                   <input type="radio" name={`entity-${analysisId}`} checked={candidateId === candidate.candidateId} onChange={() => selectCandidate(candidate.candidateId)} />
-                  <span><strong>{candidate.label}</strong><small>{Math.round(candidate.confidence * 100)}% · {candidate.sourceKinds.join(" + ")}</small></span>
+                  <span><strong>{candidate.label}</strong><small>{Math.round(candidate.confidence * 100)}% · {candidate.sourceKinds.map((kind) => SOURCE_KIND_LABELS[kind] ?? kind).join(" + ")}</small></span>
                 </label>
               ))}
             </div>
@@ -195,7 +239,7 @@ export function AnalysisConfirmationPanel({
           </label>
           <label style={s.field}>对象类型（可修正）
             <select aria-label="对象类型" style={s.control} value={entityType} onChange={(event) => { setEntityType(event.target.value); setCandidateId(""); }}>
-              {ENTITY_TYPES.map((value) => <option key={value} value={value}>{value}</option>)}
+              {ENTITY_TYPES.map((value) => <option key={value} value={value}>{ENTITY_TYPE_LABELS[value] ?? value}</option>)}
             </select>
           </label>
           <button type="button" style={s.button} disabled={busy || !label.trim()} onClick={() => void confirm()}>
@@ -221,6 +265,7 @@ const s: Record<string, React.CSSProperties> = {
   understanding: { display: "grid", gap: 8, padding: "4px 0 8px", borderBottom: "1px solid rgba(255,255,255,0.08)" },
   understandingHeading: { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, color: "rgba(255,255,255,0.8)" },
   structure: { display: "flex", flexWrap: "wrap", gap: 5, fontSize: 10, color: "rgba(255,255,255,0.55)" },
+  valueSummary: { display: "grid", gap: 4, fontSize: 10, color: "rgba(255,255,255,0.52)" },
   events: { display: "grid", gap: 6 },
   event: { display: "grid", gap: 3, padding: "7px 0 7px 9px", borderLeft: "2px solid rgba(75,196,212,0.6)", fontSize: 11, color: "rgba(255,255,255,0.66)" },
   eventHeading: { display: "flex", justifyContent: "space-between", gap: 8, color: "rgba(255,255,255,0.84)" },

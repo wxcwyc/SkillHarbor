@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 
 import { getStoredVideoAnalysisBundle } from "../../../../../../src/video/analysis-store";
 import { resolveContentProfile } from "../../../../../../src/video/content-profiles";
-import { buildEntityCandidatesFromAnalysis } from "../../../../../../src/video/entities/resolver";
+import {
+  buildEntityCandidatesFromAnalysis,
+  isEligibleSupportingEntitySource,
+  isReliableEntityLabel,
+} from "../../../../../../src/video/entities/resolver";
 import { confirmAnalysisEntity, getVideoAnalysisConfirmation } from "../../../../../../src/video/entities/store";
 import type { EntityProfileType } from "../../../../../../src/video/entities/types";
 import { getVideoAsset } from "../../../../../../src/video/asset-store";
@@ -10,6 +14,8 @@ import type { StoredVideoAnalysisBundle, VideoClassification, VideoContentType, 
 import { isSafePublicHttpsUrl } from "../../../../../../src/video/research/registry";
 import { markVideoPortraitsStaleForAssociation } from "../../../../../../src/video/portrait/staleness";
 import { recordVideoAuditEventSafe } from "../../../../../../src/video/audit/store";
+import { listEvidenceRecords } from "../../../../../../src/video/evidence/store";
+import type { EvidenceRecord } from "../../../../../../src/video/evidence/types";
 
 export const runtime = "nodejs";
 
@@ -97,6 +103,24 @@ function resolveAnalysis(analysisId: string) {
   const bundle = getStoredVideoAnalysisBundle(decodeURIComponent(analysisId).trim());
   if (!bundle) return null;
   const asset = getVideoAsset(bundle.assetId);
+  const analysisJobId = typeof bundle.technicalMetadata.analysisJobId === "string"
+    ? bundle.technicalMetadata.analysisJobId
+    : undefined;
+  const supportingEvidence = listEvidenceRecords().filter((record) =>
+    record.isActive &&
+    record.adoptionState !== "rejected" &&
+    (!record.assetId || record.assetId === bundle.assetId) &&
+    (!record.analysisBundleId || record.analysisBundleId === bundle.id) &&
+    (!record.jobId || record.jobId === analysisJobId) &&
+    (record.assetId === bundle.assetId || record.analysisBundleId === bundle.id)
+  );
+  const entitySupportingSources = supportingEvidence
+    .map((record: EvidenceRecord) => ({
+      entityName: record.entityName,
+      sourceTitle: record.sourceTitle,
+      sourceUrl: record.sourceUrl,
+    }))
+    .filter(isEligibleSupportingEntitySource);
   const candidates = buildEntityCandidatesFromAnalysis({
     analysisId: bundle.id,
     classification: bundle.classification,
@@ -105,11 +129,12 @@ function resolveAnalysis(analysisId: string) {
     transcriptText: bundle.transcriptText,
     ocrText: bundle.ocrText,
     visualSummary: bundle.visualSummary,
+    supportingSources: entitySupportingSources,
   });
-  return { bundle, candidates };
+  return { bundle, candidates, entitySupportingSources };
 }
 
-function analysisInformation(bundle: StoredVideoAnalysisBundle) {
+function analysisInformation(bundle: StoredVideoAnalysisBundle, entityReferenceSources: number) {
   const semanticSummary = bundle.semanticSegments
     .map((segment) => segment.summary?.trim())
     .filter((value): value is string => Boolean(value))
@@ -123,13 +148,22 @@ function analysisInformation(bundle: StoredVideoAnalysisBundle) {
   const visualSignalCount = bundle.signals.filter((signal) =>
     signal.kind === "frameOcr" || signal.evidence?.source === "visual_model"
   ).length;
-  const visualObservations = bundle.localEventObservations?.length || visualSignalCount;
+  const validatedVisualEvents = bundle.localEventObservations?.length ?? 0;
+  const meaningfulTranscriptSegments = bundle.transcriptSegments.filter((segment) =>
+    segment.text.replace(/[.\s…，。！？!?、:：;；'"“”‘’()[\]{}_-]+/g, "").length >= 2
+  ).length;
 
   return {
     summary: bundle.globalUnderstanding?.theme.trim() || semanticSummary || bundle.visualSummary?.trim() || bundle.transcriptText?.trim().slice(0, 500) || bundle.metadata.title || "暂无可确认的视频摘要",
     transcriptSegments: bundle.transcriptSegments.length,
-    visualObservations,
+    meaningfulTranscriptSegments,
+    transcriptQuality: bundle.transcriptQuality?.label,
+    visualCandidates: bundle.eventCandidates?.length ?? visualSignalCount,
+    validatedVisualEvents,
+    keyEvents: bundle.globalUnderstanding?.keyEventIds.length ?? validatedVisualEvents,
+    visualObservations: validatedVisualEvents || visualSignalCount,
     supportingContext: Array.isArray(contextSnapshot) ? contextSnapshot.length : 0,
+    entityReferenceSources,
     llmModel: bundle.providerVersions.semantic_understanding,
     needsReview,
     degradedReason,
@@ -145,12 +179,17 @@ export async function GET(
   if (!resolved) {
     return NextResponse.json({ error: "Video analysis not found" }, { status: 404 });
   }
+  const storedConfirmation = getVideoAnalysisConfirmation(resolved.bundle.id);
+  const confirmationNeedsReview = Boolean(
+    storedConfirmation && !isReliableEntityLabel(storedConfirmation.entity.label)
+  );
   return NextResponse.json({
     analysisId: resolved.bundle.id,
     classification: resolved.bundle.classification,
     candidates: resolved.candidates,
-    information: analysisInformation(resolved.bundle),
-    confirmation: getVideoAnalysisConfirmation(resolved.bundle.id),
+    information: analysisInformation(resolved.bundle, resolved.entitySupportingSources.length),
+    confirmation: confirmationNeedsReview ? null : storedConfirmation,
+    confirmationNeedsReview,
   });
 }
 

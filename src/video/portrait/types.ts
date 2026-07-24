@@ -60,6 +60,11 @@ export type VideoPortraitQuality = {
   timedEvidenceCoverage: number;
 };
 
+export type VideoPortraitOperationalAssessment = {
+  suitableUses: string[];
+  unsuitableUses: string[];
+};
+
 export type VideoPortrait = {
   id: string;
   jobId: string;
@@ -77,6 +82,7 @@ export type VideoPortrait = {
   };
   summary: string;
   structure: string[];
+  operationalAssessment?: VideoPortraitOperationalAssessment;
   guidance: VideoPortraitGuidance;
   timelineUnits: VideoPortraitTimelineUnit[];
   valueMap: VideoPortraitValue[];

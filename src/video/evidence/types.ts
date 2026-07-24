@@ -34,6 +34,7 @@ export type EvidenceRecord = {
   kind: EvidenceSourceKind;
   sourceUrl?: string;
   sourceTitle?: string;
+  entityName?: string;
   text: string;
   startMs?: number;
   endMs?: number;
@@ -55,6 +56,7 @@ export type CreateEvidenceRecordInput = {
   kind: EvidenceSourceKind;
   sourceUrl?: string;
   sourceTitle?: string;
+  entityName?: string;
   text: string;
   startMs?: number;
   endMs?: number;

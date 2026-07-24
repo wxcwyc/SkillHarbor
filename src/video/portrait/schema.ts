@@ -10,6 +10,10 @@ export function assertValidVideoPortrait(input: CreateVideoPortraitInput | Video
   if (input.guidance && Object.values(input.guidance).some((items) => !Array.isArray(items) || items.some((item) => typeof item !== "string"))) {
     throw new Error("Video portrait guidance must contain string lists");
   }
+  if (input.operationalAssessment && Object.values(input.operationalAssessment)
+    .some((items) => !Array.isArray(items) || items.some((item) => typeof item !== "string"))) {
+    throw new Error("Video portrait operational assessment must contain string lists");
+  }
   const sourceAssets = new Set(input.sourceAssetIds);
   const analysisBundles = new Set(input.analysisBundleIds);
   const evidenceIds = new Set(input.evidenceIds);

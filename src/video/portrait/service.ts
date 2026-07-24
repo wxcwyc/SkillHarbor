@@ -119,6 +119,17 @@ function unique(values: Array<string | undefined>) {
   return [...new Set(values.filter((value): value is string => Boolean(value)))];
 }
 
+function recommendedUseText(value: string) {
+  const labels: Record<string, string> = {
+    hook: "强开场",
+    context: "背景介绍",
+    proof: "内容证明",
+    payoff: "结果收束",
+    transition: "转场衔接",
+  };
+  return labels[value];
+}
+
 function maxUseScores(left: VideoUseScores, right: VideoUseScores): VideoUseScores {
   return {
     highlight: Math.max(left.highlight, right.highlight),
@@ -145,17 +156,38 @@ function semanticFamily(unit: VideoPortraitTimelineUnit) {
   return eventType ? `event:${eventType}` : null;
 }
 
+function sharesUnitEvidence(left: VideoPortraitTimelineUnit, right: VideoPortraitTimelineUnit) {
+  const evidenceIds = new Set(left.evidenceIds);
+  return right.evidenceIds.some((id) => evidenceIds.has(id));
+}
+
+function sharesUnitEntity(left: VideoPortraitTimelineUnit, right: VideoPortraitTimelineUnit) {
+  const entities = new Set((left.entities ?? []).map((entity) => entity.trim().toLocaleLowerCase()).filter(Boolean));
+  return (right.entities ?? []).some((entity) => entities.has(entity.trim().toLocaleLowerCase()));
+}
+
+function hasContinuousUnitProvenance(left: VideoPortraitTimelineUnit, right: VideoPortraitTimelineUnit) {
+  const leftHasEntities = (left.entities?.length ?? 0) > 0;
+  const rightHasEntities = (right.entities?.length ?? 0) > 0;
+  if (leftHasEntities && rightHasEntities) {
+    return sharesUnitEntity(left, right);
+  }
+  return sharesUnitEvidence(left, right);
+}
+
 function mergeCompatibleUnits(units: VideoPortraitTimelineUnit[]) {
   const merged: VideoPortraitTimelineUnit[] = [];
   for (const unit of [...units].sort((left, right) => left.startMs - right.startMs)) {
     const previous = merged.at(-1);
     const previousFamily = previous ? semanticFamily(previous) : null;
     const currentFamily = semanticFamily(unit);
+    const hasContinuousProvenance = previous && hasContinuousUnitProvenance(previous, unit);
     const compatible = previous &&
       previous.sourceAssetId === unit.sourceAssetId &&
       previous.analysisBundleId === unit.analysisBundleId &&
       unit.startMs <= previous.endMs + 1_500 &&
-      Boolean(previousFamily && previousFamily === currentFamily);
+      Boolean(previousFamily && previousFamily === currentFamily) &&
+      Boolean(hasContinuousProvenance);
     if (!compatible || !previous) {
       merged.push(structuredClone(unit));
       continue;
@@ -177,6 +209,8 @@ function mergeCompatibleUnits(units: VideoPortraitTimelineUnit[]) {
     previous.emotionTags = unique([...(previous.emotionTags ?? []), ...(unit.emotionTags ?? [])]);
     previous.operationalTags = unique([...(previous.operationalTags ?? []), ...(unit.operationalTags ?? [])]);
     previous.notGoodFor = unique([...(previous.notGoodFor ?? []), ...(unit.notGoodFor ?? [])]);
+    previous.bestUse = unique([previous.bestUse, unit.bestUse]).join("；").slice(0, 320) || undefined;
+    previous.editHint = unique([previous.editHint, unit.editHint]).join("；").slice(0, 320) || undefined;
     previous.useScores = maxUseScores(
       previous.useScores ?? deterministicUseScores(previous),
       unit.useScores ?? deterministicUseScores(unit),
@@ -418,6 +452,16 @@ export async function generateVideoPortrait(
       evidenceIds: [...new Set(matching.flatMap((unit) => unit.evidenceIds))],
     };
   });
+  const suitableUses = unique([
+    ...storedBundles.flatMap((bundle) => bundle.globalUnderstanding?.valueOpportunities ?? []),
+    ...enrichedUnits.map((unit) => unit.bestUse),
+    ...enrichedUnits.flatMap((unit) => unit.operationalTags ?? []),
+    ...enrichedUnits.flatMap((unit) => (unit.recommendedUses ?? []).map(recommendedUseText)),
+  ]).filter(containsChinese).slice(0, 8);
+  const unsuitableUses = unique([
+    ...enrichedUnits.flatMap((unit) => unit.notGoodFor ?? []),
+    ...enrichedUnits.flatMap((unit) => unit.avoidReasons ?? []),
+  ]).filter(containsChinese).slice(0, 8);
   const portraitInput: CreateVideoPortraitInput = {
     jobId: job.id,
     sourceAssetIds,
@@ -437,6 +481,10 @@ export async function generateVideoPortrait(
       : storedBundles.flatMap((bundle) => bundle.globalUnderstanding?.contentStructure ?? []).filter(containsChinese).slice(0, 12).length > 0
         ? storedBundles.flatMap((bundle) => bundle.globalUnderstanding?.contentStructure ?? []).filter(containsChinese).slice(0, 12)
         : ["内容建立", "关键过程", "结果呈现"],
+    operationalAssessment: {
+      suitableUses,
+      unsuitableUses,
+    },
     guidance: {
       recommendedRecognition: contentProfile.portrait.recommendedRecognition,
       disabledRecognition: contentProfile.portrait.disabledRecognition,

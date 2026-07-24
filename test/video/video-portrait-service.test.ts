@@ -126,6 +126,10 @@ describe("video portrait service", () => {
     });
     expect(portrait.valueMap.map((value) => value.dimension)).toEqual(["skill", "emotion"]);
     expect(portrait.summary).toContain("残局反杀");
+    expect(portrait.operationalAssessment).toMatchObject({
+      suitableUses: expect.arrayContaining(["强开场", "结果收束"]),
+      unsuitableUses: expect.arrayContaining(["不能剪掉交战起因"]),
+    });
     expect(portrait.integrityConstraints.length).toBeGreaterThan(0);
     expect(portrait.degradedReasons).toContain("llm_unavailable_deterministic_portrait");
     expect(getVideoOpsJob(arranged.job.id)).toMatchObject({
@@ -400,5 +404,39 @@ describe("video portrait service", () => {
       endMs: 27_000,
       semanticSegmentIds: ["semantic_walk_3"],
     });
+  });
+
+  test("does not merge nearby movement assigned to different entities", async () => {
+    const arranged = arrangeConfirmedAnalysis([
+      {
+        id: "semantic_knight",
+        startMs: 10_000,
+        endMs: 15_000,
+        summary: "骑士离开大厅",
+        evidenceIds: ["transcript_1"],
+        eventType: "movement",
+        entities: ["骑士"],
+        confidence: 0.75,
+        evidenceKinds: ["transcript"],
+      },
+      {
+        id: "semantic_merchant",
+        startMs: 15_500,
+        endMs: 19_000,
+        summary: "商人进入大厅",
+        evidenceIds: ["transcript_1"],
+        eventType: "movement",
+        entities: ["商人"],
+        confidence: 0.75,
+        evidenceKinds: ["transcript"],
+      },
+    ]);
+
+    const portrait = await generateVideoPortrait(
+      { jobId: arranged.job.id },
+      { aggregate: async () => null },
+    );
+
+    expect(portrait.timelineUnits).toHaveLength(2);
   });
 });

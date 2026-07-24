@@ -48,6 +48,7 @@ export type UrlEvidenceImportResult = {
   sourceUrl: string;
   finalUrl: string;
   sourceTitle: string;
+  entityName?: string;
   rawText: string;
   text: string;
   model: string;
@@ -206,6 +207,7 @@ export function createUrlEvidenceImporter(dependencies: {
       sourceUrl: source.sourceUrl,
       finalUrl: source.finalUrl,
       sourceTitle: source.title,
+      entityName: distilled.entityName || undefined,
       rawText: source.rawText,
       text: renderEvidence(distilled),
       model: response.model ?? connection.model,

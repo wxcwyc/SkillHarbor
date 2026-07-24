@@ -14,6 +14,10 @@ function portrait(status: "needs_review" | "needs_confirmation" | "confirmed" = 
     status,
     summary: "视频讲解了关键操作并展示结果。",
     structure: ["问题", "操作", "结果"],
+    operationalAssessment: {
+      suitableUses: ["操作证明", "结果展示"],
+      unsuitableUses: ["纯情绪混剪"],
+    },
     timelineUnits: [
       {
         id: "unit_1",
@@ -93,6 +97,8 @@ describe("VideoPortraitPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "生成视频画像" }));
     expect(await screen.findByDisplayValue("视频讲解了关键操作并展示结果。")).toBeInTheDocument();
     expect(screen.getByText("证明 · 0:02-0:08")).toBeInTheDocument();
+    expect(screen.getByText("操作证明")).toBeInTheDocument();
+    expect(screen.getByText(/不适合：纯情绪混剪/)).toBeInTheDocument();
     expect(screen.getByText("核心候选")).toBeInTheDocument();
     expect(screen.getByText("备选")).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "保留 关键操作" })).toBeChecked();

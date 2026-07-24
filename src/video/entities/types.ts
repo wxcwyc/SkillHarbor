@@ -18,6 +18,7 @@ export const ENTITY_CANDIDATE_SOURCE_KINDS = [
   "transcript",
   "ocr",
   "visual_summary",
+  "supporting_context",
 ] as const;
 
 export type EntityCandidateSourceKind = (typeof ENTITY_CANDIDATE_SOURCE_KINDS)[number];
@@ -46,6 +47,11 @@ export type BuildEntityCandidatesInput = {
   transcriptText?: string;
   ocrText?: string[];
   visualSummary?: string;
+  supportingSources?: Array<{
+    entityName?: string;
+    sourceTitle?: string;
+    sourceUrl?: string;
+  }>;
 };
 
 export type EntityProfile = {

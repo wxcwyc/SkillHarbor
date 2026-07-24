@@ -164,6 +164,7 @@ export async function POST(request: Request) {
       kind: "user" as const,
       sourceUrl,
       sourceTitle,
+      entityName: importedSource?.entityName,
       text,
       capturedAt,
       factKind,

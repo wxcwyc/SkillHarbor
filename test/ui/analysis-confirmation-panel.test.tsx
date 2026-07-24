@@ -36,8 +36,12 @@ describe("AnalysisConfirmationPanel", () => {
       information: {
         summary: "Valorant 排位赛中展示残局处理与关键击杀。",
         transcriptSegments: 4,
-        visualObservations: 6,
+        meaningfulTranscriptSegments: 3,
+        visualCandidates: 6,
+        validatedVisualEvents: 1,
+        keyEvents: 1,
         supportingContext: 1,
+        entityReferenceSources: 1,
         llmModel: "gpt-5.4",
         needsReview: true,
         degradedReason: "llm_output_partially_validated",
@@ -94,10 +98,16 @@ describe("AnalysisConfirmationPanel", () => {
     expect(await screen.findByText("标题和画面出现 Valorant")).toBeInTheDocument();
     expect(screen.getByText("Valorant 排位赛中展示残局处理与关键击杀。")).toBeInTheDocument();
     expect(screen.getByText(/LLM gpt-5.4/)).toBeInTheDocument();
-    expect(screen.getByText(/补充资料 1/)).toBeInTheDocument();
+    expect(screen.getByText(/字幕片段 4 段/)).toBeInTheDocument();
+    expect(screen.getByText(/有效语义 3 段/)).toBeInTheDocument();
+    expect(screen.getByText(/视觉候选 6 个/)).toBeInTheDocument();
+    expect(screen.getByText(/有效事件 1 个/)).toBeInTheDocument();
+    expect(screen.getByText(/分析资料 1 条/)).toBeInTheDocument();
+    expect(screen.getByText(/实体参考 1 条/)).toBeInTheDocument();
     expect(screen.getByText(/部分结果需要人工复核/)).toBeInTheDocument();
-    expect(screen.getByText(/title.*ocr/)).toBeInTheDocument();
+    expect(screen.getByText(/标题.*画面文字/)).toBeInTheDocument();
     expect(screen.getByText("残局反杀与结果展示")).toBeInTheDocument();
+    expect(screen.getByText("高冲突开场")).toBeInTheDocument();
     expect(screen.getByText(/在低血量时连续反击/)).toBeInTheDocument();
     expect(screen.getByText("结果：完成三连击杀")).toBeInTheDocument();
     expect(screen.getByText(/无法确认对手段位/)).toBeInTheDocument();
@@ -147,5 +157,30 @@ describe("AnalysisConfirmationPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "确认视频信息" }));
 
     expect(await screen.findByText("已确认 王者荣耀")).toBeInTheDocument();
+  });
+
+  test("shows a supporting-source-only candidate without selecting it by default", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+      analysisId: "analysis_3",
+      classification: {
+        contentType: "game",
+        confidence: 0.8,
+        reasons: ["游戏画面"],
+      },
+      candidates: [{
+        candidateId: "candidate:bellwright",
+        label: "Bellwright",
+        entityType: "game",
+        confidence: 0.74,
+        sourceKinds: ["supporting_context"],
+      }],
+      confirmation: null,
+    }), { status: 200, headers: { "content-type": "application/json" } }));
+
+    render(<AnalysisConfirmationPanel analysisId="analysis_3" />);
+
+    expect(await screen.findByText("Bellwright")).toBeInTheDocument();
+    expect(screen.getByLabelText("对象名称")).toHaveValue("");
+    expect(screen.getByRole("radio")).not.toBeChecked();
   });
 });

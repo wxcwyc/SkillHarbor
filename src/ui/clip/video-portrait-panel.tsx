@@ -10,6 +10,10 @@ export type VideoPortraitPanelValue = {
   staleReason?: string;
   summary: string;
   structure: string[];
+  operationalAssessment?: {
+    suitableUses: string[];
+    unsuitableUses: string[];
+  };
   timelineUnits: Array<{
     id: string;
     sourceAssetId: string;
@@ -293,6 +297,15 @@ export function VideoPortraitPanel({
             <span>质量 {Math.round(portrait.quality.score * 100)}%</span>
             <span>{portrait.generation.mode === "llm" ? `AI ${portrait.generation.model ?? ""}` : "确定性降级"}</span>
           </div>
+          {portrait.operationalAssessment?.suitableUses.length ? (
+            <div style={s.assessment}>
+              <small>整段素材适合</small>
+              <span style={s.assessmentUses}>{portrait.operationalAssessment.suitableUses.map((item) => <strong key={item}>{item}</strong>)}</span>
+              {portrait.operationalAssessment.unsuitableUses.length
+                ? <small>不适合：{portrait.operationalAssessment.unsuitableUses.join("、")}</small>
+                : null}
+            </div>
+          ) : null}
           <div style={s.tags}>{portrait.structure.map((item) => <span key={item}>{item}</span>)}</div>
           <div style={s.units}>
             {portrait.timelineUnits.length === 0 ? <p style={s.hint}>暂无可确认的时间轴事件</p> : portrait.timelineUnits.map((unit) => {
@@ -377,6 +390,8 @@ const s: Record<string, React.CSSProperties> = {
   primary: { minHeight: 30, border: 0, borderRadius: 4, background: "#bf5a36", color: "white", fontWeight: 600, fontSize: 11, cursor: "pointer" },
   secondary: { minHeight: 30, border: "1px solid rgba(255,255,255,0.12)", borderRadius: 4, background: "rgba(255,255,255,0.06)", color: "inherit", fontSize: 11, cursor: "pointer" },
   meta: { display: "flex", justifyContent: "space-between", fontSize: 10, color: "rgba(255,255,255,0.42)" },
+  assessment: { display: "grid", gap: 5, padding: 8, borderLeft: "2px solid rgba(75,196,212,0.6)", background: "rgba(75,196,212,0.05)", fontSize: 10, color: "rgba(255,255,255,0.58)" },
+  assessmentUses: { display: "flex", flexWrap: "wrap", gap: 6, color: "rgba(255,255,255,0.82)" },
   tags: { display: "flex", flexWrap: "wrap", gap: 4, fontSize: 10, color: "rgba(255,255,255,0.6)" },
   units: { display: "grid", gap: 4 },
   unit: { display: "grid", gap: 7, width: "100%", textAlign: "left", border: "1px solid rgba(255,255,255,0.09)", borderRadius: 4, background: "rgba(255,255,255,0.035)", color: "inherit", padding: 9 },

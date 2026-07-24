@@ -80,6 +80,7 @@ describe("URL evidence import", () => {
       sourceUrl: "https://store.steampowered.com/app/1812450/",
       finalUrl: "https://store.steampowered.com/app/1812450/",
       sourceTitle: "Bellwright",
+      entityName: "Bellwright",
       rawText: expect.stringContaining("Bellwright"),
       model: "gpt-5.4",
     });
@@ -121,6 +122,7 @@ describe("URL evidence import", () => {
       sourceUrl: "https://example.com/product",
       finalUrl: "https://example.com/product",
       sourceTitle: "产品官方页",
+      entityName: "示例产品",
       rawText: "产品具有三档模式，并支持离线运行。",
     });
   });

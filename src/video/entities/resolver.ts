@@ -13,6 +13,7 @@ const SOURCE_WEIGHTS: Record<EntityCandidateSourceKind, number> = {
   transcript: 2,
   ocr: 3,
   visual_summary: 2,
+  supporting_context: 5,
 };
 
 const GENERIC_PHRASES = new Set([
@@ -35,6 +36,11 @@ const GENERIC_PHRASES = new Set([
   "talking head",
   "messaging",
   "cadence",
+  "steam",
+  "youtube",
+  "官方资料页",
+  "产品官方页",
+  "资料页",
 ]);
 
 const TECHNICAL_METADATA_VALUES = new Set([
@@ -74,7 +80,14 @@ function slug(value: string) {
 function isUsefulPhrase(value: string) {
   const normalized = normalizeWhitespace(value);
   const key = canonicalKey(normalized);
-  if (!normalized || normalized.length < 3 || key.length < 3) {
+  if (!normalized || normalized.length < 3 || normalized.length > 80 || key.length < 3) {
+    return false;
+  }
+  if (/(?:\.{3,}|…{2,})/.test(normalized)) {
+    return false;
+  }
+  const punctuationCount = (normalized.match(/[.,!?;，。！？；：]/g) ?? []).length;
+  if (punctuationCount >= 3 || punctuationCount / normalized.length > 0.12) {
     return false;
   }
   if (GENERIC_PHRASES.has(key)) {
@@ -86,6 +99,10 @@ function isUsefulPhrase(value: string) {
   return true;
 }
 
+export function isReliableEntityLabel(value: string) {
+  return isUsefulPhrase(value);
+}
+
 function isTechnicalMetadataValue(value: string) {
   const normalized = normalizeWhitespace(value);
   const key = canonicalKey(normalized);
@@ -95,6 +112,15 @@ function isTechnicalMetadataValue(value: string) {
     /[?&][^=\s]+=/i.test(normalized) ||
     /^[a-z][a-z0-9.+-]*\/[a-z0-9.+-]+$/i.test(normalized) ||
     /^(?:local|video_asset|video_analysis|videoops_job)[:_-][a-z0-9%_-]+$/i.test(normalized);
+}
+
+export function isEligibleSupportingEntitySource(source: {
+  entityName?: string;
+  sourceTitle?: string;
+  sourceUrl?: string;
+}) {
+  const label = source.entityName?.trim() || (source.sourceUrl ? source.sourceTitle?.trim() : undefined);
+  return Boolean(label && isReliableEntityLabel(label) && !isTechnicalMetadataValue(label));
 }
 
 function preferredSurface(value: string) {
@@ -208,14 +234,17 @@ function addEvidence(
     accumulator.mentions.add(label.toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase()));
   }
   accumulator.sourceKinds.add(kind);
-  accumulator.evidence.push({
+  const evidence: EntityCandidateEvidence = {
     kind,
     text: preferredSurface(evidenceText).slice(0, 160),
     weight: SOURCE_WEIGHTS[kind],
-  });
-  accumulator.score += SOURCE_WEIGHTS[kind];
-  if (kind === "platform_metadata" && /title|name|game|brand|series/i.test(evidenceText)) {
-    accumulator.score += 1;
+  };
+  if (!accumulator.evidence.some((item) => item.kind === evidence.kind && item.text === evidence.text)) {
+    accumulator.evidence.push(evidence);
+    accumulator.score += SOURCE_WEIGHTS[kind];
+    if (kind === "platform_metadata" && /title|name|game|brand|series/i.test(evidenceText)) {
+      accumulator.score += 1;
+    }
   }
   bucket.set(key, accumulator);
 }
@@ -275,6 +304,20 @@ function buildCandidatesFromSources(
     }
   }
 
+  for (const source of input.supportingSources ?? []) {
+    const label = source.entityName?.trim() || (source.sourceUrl ? source.sourceTitle?.trim() : undefined);
+    if (!label || !isEligibleSupportingEntitySource(source)) {
+      continue;
+    }
+    addEvidence(
+      bucket,
+      entityType,
+      label,
+      "supporting_context",
+      source.sourceUrl ? `${label} · ${source.sourceUrl}` : label,
+    );
+  }
+
   return bucket;
 }
 
@@ -290,46 +333,56 @@ export function buildEntityCandidatesFromAnalysis(input: BuildEntityCandidatesIn
       key,
       ...value,
     }))
-    .filter((candidate) => candidate.sourceKinds.size > 0)
+    .filter((candidate) =>
+      candidate.sourceKinds.size > 0 &&
+      !(candidate.sourceKinds.size === 1 && candidate.sourceKinds.has("transcript"))
+    )
     .sort((left, right) => {
       if (right.score !== left.score) {
         return right.score - left.score;
       }
-      return right.label.length - left.label.length;
+      return left.label.length - right.label.length;
     });
 
   if (ranked.length === 0) {
-    const topicLabel =
-      extractTopicPhrase(input.title ?? "") ??
-      extractTopicPhrase(input.transcriptText ?? "") ??
-      extractTopicPhrase(input.visualSummary ?? "");
-    if (!topicLabel) {
+    const fallbackSources: Array<{ kind: EntityCandidateSourceKind; text?: string }> = [
+      { kind: "title", text: input.title },
+      ...(entityType === "topic" ? [{ kind: "visual_summary" as const, text: input.visualSummary }] : []),
+    ];
+    const fallback = fallbackSources
+      .map((source) => ({ ...source, label: extractTopicPhrase(source.text ?? "") }))
+      .find((source) => source.label);
+    if (!fallback?.label) {
       return [];
     }
     return [{
-      candidateId: `candidate:${slug(input.analysisId)}:0:${slug(topicLabel)}`,
-      label: topicLabel,
+      candidateId: `candidate:${slug(input.analysisId)}:0:${slug(fallback.label)}`,
+      label: fallback.label,
       entityType: "topic",
       confidence: Math.max(0.55, Number((input.classification.confidence * 0.8).toFixed(2))),
-      mentions: [topicLabel],
-      sourceKinds: [
-        input.title ? "title" : input.transcriptText ? "transcript" : "visual_summary",
-      ],
+      mentions: [fallback.label],
+      sourceKinds: [fallback.kind],
       evidence: [{
-        kind: input.title ? "title" : input.transcriptText ? "transcript" : "visual_summary",
-        text: input.title ?? input.transcriptText ?? input.visualSummary ?? topicLabel,
+        kind: fallback.kind,
+        text: fallback.text ?? fallback.label,
         weight: 1,
       }],
     }];
   }
 
-  return ranked.slice(0, 8).map((candidate, index) => ({
-    candidateId: `candidate:${slug(input.analysisId)}:${index}:${slug(candidate.label)}`,
-    label: candidate.label,
-    entityType: candidate.entityType,
-    confidence: toConfidence(candidate.score, input.classification.confidence),
-    mentions: [...candidate.mentions],
-    sourceKinds: [...candidate.sourceKinds],
-    evidence: candidate.evidence,
-  }));
+  return ranked.slice(0, 8).map((candidate, index) => {
+    const sourceKinds = [...candidate.sourceKinds];
+    const confidence = toConfidence(candidate.score, input.classification.confidence);
+    return {
+      candidateId: `candidate:${slug(input.analysisId)}:${index}:${slug(candidate.label)}`,
+      label: candidate.label,
+      entityType: candidate.entityType,
+      confidence: sourceKinds.every((kind) => kind === "supporting_context")
+        ? Math.min(0.74, confidence)
+        : confidence,
+      mentions: [...candidate.mentions],
+      sourceKinds,
+      evidence: candidate.evidence,
+    };
+  });
 }

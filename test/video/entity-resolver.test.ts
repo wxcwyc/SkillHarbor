@@ -90,4 +90,45 @@ describe("entity resolver", () => {
       ]),
     );
   });
+
+  test("does not turn sparse ASR dialogue into an entity when the file title is not useful", () => {
+    const candidates = buildEntityCandidatesFromAnalysis({
+      analysisId: "video_analysis_sparse_asr",
+      classification: {
+        contentType: "game",
+        confidence: 0.9,
+        reasons: ["第三人称游戏画面"],
+      },
+      title: "6",
+      transcriptText: "... ... ... I've met more clever fools than clever minds today. ... ... ...",
+      visualSummary: "第三人称角色在中世纪城堡区域持续移动。",
+    });
+
+    expect(candidates).toEqual([]);
+  });
+
+  test("uses a structured supporting source as a reviewable entity candidate", () => {
+    const candidates = buildEntityCandidatesFromAnalysis({
+      analysisId: "video_analysis_supporting_source",
+      classification: {
+        contentType: "game",
+        confidence: 0.82,
+        reasons: ["第三人称游戏画面"],
+      },
+      title: "6",
+      transcriptText: "...",
+      supportingSources: [{
+        entityName: "Bellwright",
+        sourceTitle: "Bellwright",
+        sourceUrl: "https://store.steampowered.com/app/1812450/",
+      }],
+    });
+
+    expect(candidates[0]).toMatchObject({
+      label: "Bellwright",
+      entityType: "game",
+      sourceKinds: ["supporting_context"],
+    });
+    expect(candidates[0]?.confidence).toBeLessThan(0.75);
+  });
 });

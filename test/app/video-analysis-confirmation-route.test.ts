@@ -5,12 +5,14 @@ import { __resetVideoAssetStoreForTests, createVideoAsset } from "../../src/vide
 import {
   __resetEntityProfileStoreForTests,
   __resetVideoAnalysisConfirmationStoreForTests,
+  confirmAnalysisEntity,
   getEntityProfile,
   getVideoAnalysisConfirmation,
 } from "../../src/video/entities/store";
 import { buildEntityCandidatesFromAnalysis } from "../../src/video/entities/resolver";
 import { __resetVideoOpsJobStoreForTests } from "../../src/video/job-store";
 import type { VideoAnalysisBundle } from "../../src/video/types";
+import { __resetEvidenceStoreForTests, createEvidenceRecord } from "../../src/video/evidence/store";
 
 beforeEach(() => {
   __resetVideoAssetStoreForTests();
@@ -18,6 +20,7 @@ beforeEach(() => {
   __resetVideoOpsJobStoreForTests();
   __resetEntityProfileStoreForTests();
   __resetVideoAnalysisConfirmationStoreForTests();
+  __resetEvidenceStoreForTests();
 });
 
 function makeBundle(assetId: string, overrides: Partial<VideoAnalysisBundle> = {}): VideoAnalysisBundle {
@@ -258,7 +261,7 @@ describe("video analysis confirmation api", () => {
     expect(body.confirmation.reuseScope).toBe("asset");
   });
 
-  test("counts validated local visual events as visual observations", async () => {
+  test("reports candidate, validated, and key-event counts separately", async () => {
     const asset = createVideoAsset({
       source: "local",
       inputType: "upload",
@@ -267,6 +270,17 @@ describe("video analysis confirmation api", () => {
     });
     const bundle = saveVideoAnalysisBundle(makeBundle(asset.id, {
       signals: [],
+      eventCandidates: [{
+        id: "candidate_1",
+        partitionId: "partition_1",
+        startMs: 1_000,
+        peakMs: 2_000,
+        endMs: 3_000,
+        score: 0.8,
+        signalScores: { scene: 0.8 },
+        reasons: ["scene"],
+        evidenceIds: ["frame_1"],
+      }],
       localEventObservations: [{
         id: "local_event_1",
         eventCandidateId: "candidate_1",
@@ -285,6 +299,18 @@ describe("video analysis confirmation api", () => {
         confidence: 0.86,
         uncertainty: [],
       }],
+      globalUnderstanding: {
+        status: "completed",
+        theme: "角色进入城堡区域",
+        contentStructure: ["移动", "到达"],
+        entities: ["玩家角色"],
+        keyEventIds: ["local_event_1"],
+        valueOpportunities: ["环境展示"],
+        missingContext: [],
+        risks: [],
+        evidenceIds: ["frame_1"],
+        confidence: 0.8,
+      },
     }));
     const { GET } = await import("../../app/api/video/analyses/[analysisId]/confirmation/route");
 
@@ -294,7 +320,142 @@ describe("video analysis confirmation api", () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    expect(body.information.visualObservations).toBe(1);
+    expect(body.information).toMatchObject({
+      visualCandidates: 1,
+      validatedVisualEvents: 1,
+      keyEvents: 1,
+    });
+  });
+
+  test("uses an associated supporting source title as an entity candidate", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "6",
+    });
+    const bundle = saveVideoAnalysisBundle(makeBundle(asset.id, {
+      metadata: { title: "6", durationMs: 60_000, source: "local" },
+      transcriptText: "... I've met more clever fools than clever minds today. ...",
+      ocrText: [],
+      visualSummary: "第三人称角色在中世纪城堡区域探索。",
+    }));
+    createEvidenceRecord({
+      assetId: asset.id,
+      kind: "user",
+      sourceTitle: "Bellwright",
+      sourceUrl: "https://store.steampowered.com/app/1812450/",
+      text: "资料摘要\n这是一款中世纪角色扮演游戏。",
+      capturedAt: "2026-07-23T00:00:00.000Z",
+      factKind: "context",
+    });
+    createEvidenceRecord({
+      assetId: asset.id,
+      kind: "user",
+      entityName: "local:technical-id",
+      sourceTitle: "local:technical-id",
+      sourceUrl: "https://example.com/technical",
+      text: "内部技术标识不能作为实体。",
+      capturedAt: "2026-07-23T00:00:00.000Z",
+      factKind: "context",
+    });
+    const { GET } = await import("../../app/api/video/analyses/[analysisId]/confirmation/route");
+
+    const response = await GET(new Request("http://localhost/api/video/analyses/confirmation"), {
+      params: Promise.resolve({ analysisId: bundle.id }),
+    });
+    const body = await response.json();
+
+    expect(body.candidates[0]).toMatchObject({
+      label: "Bellwright",
+      entityType: "game",
+      sourceKinds: ["supporting_context"],
+    });
+  });
+
+  test("does not use job-only evidence as an entity candidate for every asset in the job", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "6",
+    });
+    const bundle = saveVideoAnalysisBundle(makeBundle(asset.id, {
+      metadata: { title: "6", durationMs: 60_000, source: "local" },
+      transcriptText: "...",
+      ocrText: [],
+      visualSummary: "第三人称角色在场景中移动。",
+      technicalMetadata: { analysisJobId: "job_shared" },
+    }));
+    createEvidenceRecord({
+      jobId: "job_shared",
+      kind: "user",
+      entityName: "Unrelated Product",
+      sourceTitle: "Unrelated Product",
+      sourceUrl: "https://example.com/product",
+      text: "另一个素材的产品资料。",
+      capturedAt: "2026-07-23T00:00:00.000Z",
+      factKind: "context",
+    });
+    createEvidenceRecord({
+      assetId: asset.id,
+      kind: "user",
+      sourceTitle: "notes.txt",
+      text: "用户补充的视频背景，不包含结构化对象名称。",
+      capturedAt: "2026-07-23T00:00:00.000Z",
+      factKind: "context",
+    });
+    const { GET } = await import("../../app/api/video/analyses/[analysisId]/confirmation/route");
+
+    const response = await GET(new Request("http://localhost/api/video/analyses/confirmation"), {
+      params: Promise.resolve({ analysisId: bundle.id }),
+    });
+    const body = await response.json();
+
+    expect(body.candidates).toEqual([]);
+    expect(body.information.entityReferenceSources).toBe(0);
+  });
+
+  test("requires reconfirmation when a persisted entity label is ASR noise", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "6",
+    });
+    const bundle = saveVideoAnalysisBundle(makeBundle(asset.id, {
+      metadata: { title: "6", durationMs: 60_000, source: "local" },
+      transcriptText: "...",
+      transcriptSegments: [
+        { id: "noise", startMs: 0, endMs: 1_000, text: "... ...", source: "asr" },
+        { id: "speech", startMs: 2_000, endMs: 3_000, text: "向前走", source: "asr" },
+      ],
+      ocrText: [],
+      visualSummary: "第三人称角色在场景中移动。",
+    }));
+    confirmAnalysisEntity({
+      analysisId: bundle.id,
+      assetId: asset.id,
+      classification: bundle.classification,
+      entity: {
+        label: "... ... ... I've met more clever fools than clever minds today. ... ... ...",
+        entityType: "game",
+        confidence: 0.72,
+      },
+    });
+    const { GET } = await import("../../app/api/video/analyses/[analysisId]/confirmation/route");
+
+    const response = await GET(new Request("http://localhost/api/video/analyses/confirmation"), {
+      params: Promise.resolve({ analysisId: bundle.id }),
+    });
+    const body = await response.json();
+
+    expect(body.confirmation).toBeNull();
+    expect(body.confirmationNeedsReview).toBe(true);
+    expect(body.information.meaningfulTranscriptSegments).toBe(1);
   });
 
   test("uses the global video theme instead of concatenated event descriptions for the confirmation summary", async () => {
