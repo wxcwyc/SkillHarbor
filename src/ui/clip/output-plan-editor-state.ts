@@ -4,6 +4,26 @@ function clone(timeline: OutputTimelineV1) {
   return structuredClone(timeline);
 }
 
+function retimeBoundTracks(timeline: OutputTimelineV1) {
+  let cursorMs = 0;
+  const bounds = new Map<string, { startMs: number; endMs: number }>();
+  for (const clip of timeline.clips) {
+    if (!clip.enabled) continue;
+    const startMs = cursorMs;
+    cursorMs += Math.max(0, clip.endMs - clip.startMs);
+    bounds.set(clip.id, { startMs, endMs: cursorMs });
+  }
+  timeline.subtitles = timeline.subtitles.map((item) => {
+    const range = item.clipId ? bounds.get(item.clipId) : null;
+    return range ? { ...item, ...range } : item;
+  });
+  timeline.narration = timeline.narration.map((item) => {
+    const range = item.clipId ? bounds.get(item.clipId) : null;
+    return range ? { ...item, ...range } : item;
+  });
+  return timeline;
+}
+
 export function reorderClip(timeline: OutputTimelineV1, clipId: string, targetId: string) {
   const next = clone(timeline);
   const from = next.clips.findIndex((clip) => clip.id === clipId);
@@ -11,7 +31,7 @@ export function reorderClip(timeline: OutputTimelineV1, clipId: string, targetId
   if (from < 0 || to < 0 || from === to) return next;
   const [clip] = next.clips.splice(from, 1);
   next.clips.splice(to, 0, clip!);
-  return next;
+  return retimeBoundTracks(next);
 }
 
 export function trimClip(timeline: OutputTimelineV1, clipId: string, update: { startMs?: number; endMs?: number }) {
@@ -23,7 +43,7 @@ export function trimClip(timeline: OutputTimelineV1, clipId: string, update: { s
   if (endMs - startMs < 500) return next;
   clip.startMs = startMs;
   clip.endMs = endMs;
-  return next;
+  return retimeBoundTracks(next);
 }
 
 export function splitClip(timeline: OutputTimelineV1, clipId: string, atMs: number) {
@@ -37,20 +57,25 @@ export function splitClip(timeline: OutputTimelineV1, clipId: string, atMs: numb
     { ...clip, id: `${clip.id}_a_${suffix}`, endMs: atMs, title: `${clip.title} A` },
     { ...clip, id: `${clip.id}_b_${suffix}`, startMs: atMs, title: `${clip.title} B` },
   );
-  return next;
+  const firstId = next.clips[index]!.id;
+  next.subtitles = next.subtitles.map((item) => item.clipId === clipId ? { ...item, clipId: firstId } : item);
+  next.narration = next.narration.map((item) => item.clipId === clipId ? { ...item, clipId: firstId } : item);
+  return retimeBoundTracks(next);
 }
 
 export function deleteClip(timeline: OutputTimelineV1, clipId: string) {
   const next = clone(timeline);
   next.clips = next.clips.filter((clip) => clip.id !== clipId);
-  return next;
+  next.subtitles = next.subtitles.filter((item) => item.clipId !== clipId);
+  next.narration = next.narration.filter((item) => item.clipId !== clipId);
+  return retimeBoundTracks(next);
 }
 
 export function toggleClipEnabled(timeline: OutputTimelineV1, clipId: string) {
   const next = clone(timeline);
   const clip = next.clips.find((item) => item.id === clipId);
   if (clip) clip.enabled = !clip.enabled;
-  return next;
+  return retimeBoundTracks(next);
 }
 
 export function addSubtitle(timeline: OutputTimelineV1, subtitle: Omit<OutputSubtitle, "id">) {
@@ -106,6 +131,7 @@ export function updateAudio(timeline: OutputTimelineV1, update: Partial<OutputAu
   next.audio = {
     originalVolume: update.originalVolume ?? next.audio.originalVolume,
     voiceoverVolume: update.voiceoverVolume ?? next.audio.voiceoverVolume,
+    voice: update.voice === undefined ? next.audio.voice : structuredClone(update.voice),
     bgm: update.bgm === undefined ? next.audio.bgm : structuredClone(update.bgm),
   };
   return next;

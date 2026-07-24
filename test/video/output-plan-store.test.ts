@@ -23,6 +23,7 @@ function campaign(): CampaignPlan {
     outputs: [{
       id: "campaign_1_output_1", angle: "操作视角", hypothesis: "提高关注", targetPlatform: "douyin", durationTargetMs: 10_000,
       timeline: [{ candidateId: "candidate_1", sourceAssetId: "asset_1", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_1"], evidenceIds: ["evidence_1"], startMs: 1_000, endMs: 11_000, role: "hook", title: "关键操作", reason: "冲突强", riskFlags: [] }],
+      narration: [{ candidateId: "candidate_1", text: "关键操作出现，局面从这里发生变化。" }],
       hook: "先看结果", storyline: ["hook"], caption: "关键操作", cta: "关注复盘", riskNotes: [], diversityNotes: [],
     }],
     createdAt: "2026-07-16T00:00:00.000Z", updatedAt: "2026-07-16T00:00:00.000Z",
@@ -36,7 +37,22 @@ describe("output plan store", () => {
     const [plan] = createOutputPlansForCampaign(campaign());
     expect(plan).toMatchObject({ id: "campaign_1_output_1", campaignId: "campaign_1", revision: 1, schemaVersion: 1 });
     expect(plan?.timeline.clips[0]).toMatchObject({ id: "candidate_1", sourceAssetId: "asset_1", enabled: true });
-    expect(plan?.timeline).toMatchObject({ subtitles: [], narration: [], audio: { originalVolume: 1, voiceoverVolume: 1, bgm: null } });
+    expect(plan?.timeline).toMatchObject({
+      subtitles: [{ startMs: 0, endMs: 10_000, text: "关键操作出现，局面从这里发生变化。", stylePreset: "clean" }],
+      narration: [{ startMs: 0, endMs: 10_000, text: "关键操作出现，局面从这里发生变化。", evidenceIds: ["evidence_1"], voiceover: { status: "pending" } }],
+      audio: {
+        originalVolume: 1,
+        voiceoverVolume: 1,
+        voice: { language: "zh-CN", voice: "alloy", speed: 1 },
+        bgm: null,
+      },
+      subtitleStyle: {
+        preset: "clean",
+        fontColor: "#FFFFFF",
+        backgroundColor: "#000000",
+        position: "bottom",
+      },
+    });
     expect(plan?.delivery).toMatchObject({ title: "关键操作", aspectRatio: "9:16", subtitleMode: "burn_in" });
     expect(getOutputPlan(plan!.id)?.timeline.clips[0]?.evidenceIds).toEqual(["evidence_1"]);
   });

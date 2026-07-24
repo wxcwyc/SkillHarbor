@@ -38,6 +38,32 @@ describe("output plan editor state", () => {
     expect(deleteClip(next, "clip_1").clips.map((clip) => clip.id)).toEqual(["clip_2"]);
   });
 
+  test("keeps generated narration and subtitles aligned to their clip after timeline edits", () => {
+    const value = timeline();
+    value.subtitles = [
+      { id: "subtitle_1", clipId: "clip_1", startMs: 0, endMs: 7_000, text: "片段一", stylePreset: "clean" },
+      { id: "subtitle_2", clipId: "clip_2", startMs: 7_000, endMs: 15_000, text: "片段二", stylePreset: "clean" },
+    ];
+    value.narration = [
+      { id: "narration_1", clipId: "clip_1", startMs: 0, endMs: 7_000, text: "片段一", evidenceIds: ["evidence_1"] },
+      { id: "narration_2", clipId: "clip_2", startMs: 7_000, endMs: 15_000, text: "片段二", evidenceIds: ["evidence_2"] },
+    ];
+
+    let next = reorderClip(value, "clip_2", "clip_1");
+    expect(next.subtitles).toEqual([
+      expect.objectContaining({ clipId: "clip_1", startMs: 8_000, endMs: 15_000 }),
+      expect.objectContaining({ clipId: "clip_2", startMs: 0, endMs: 8_000 }),
+    ]);
+    expect(next.narration).toEqual([
+      expect.objectContaining({ clipId: "clip_1", startMs: 8_000, endMs: 15_000 }),
+      expect.objectContaining({ clipId: "clip_2", startMs: 0, endMs: 8_000 }),
+    ]);
+
+    next = trimClip(next, "clip_2", { endMs: 14_000 });
+    expect(next.subtitles.find((item) => item.clipId === "clip_1")).toMatchObject({ startMs: 6_000, endMs: 13_000 });
+    expect(deleteClip(next, "clip_2").subtitles.map((item) => item.clipId)).toEqual(["clip_1"]);
+  });
+
   test("splits a clip at the playhead while preserving its source references", () => {
     const next = splitClip(timeline(), "clip_1", 4_000);
     expect(next.clips).toHaveLength(3);

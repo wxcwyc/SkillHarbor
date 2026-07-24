@@ -18,6 +18,7 @@ export type OutputTimelineClip = {
 
 export type OutputSubtitle = {
   id: string;
+  clipId?: string;
   startMs: number;
   endMs: number;
   text: string;
@@ -26,6 +27,7 @@ export type OutputSubtitle = {
 
 export type NarrationItem = {
   id: string;
+  clipId?: string;
   startMs: number;
   endMs: number;
   text: string;
@@ -41,6 +43,11 @@ export type NarrationItem = {
 export type OutputAudioSettings = {
   originalVolume: number;
   voiceoverVolume: number;
+  voice?: {
+    language: "zh-CN" | "en-US";
+    voice: string;
+    speed: number;
+  };
   bgm: null | {
     url: string;
     volume: number;
@@ -57,6 +64,12 @@ export type OutputTimelineV1 = {
   subtitles: OutputSubtitle[];
   narration: NarrationItem[];
   audio: OutputAudioSettings;
+  subtitleStyle?: {
+    preset: "clean" | "emphasis" | "minimal";
+    fontColor: string;
+    backgroundColor: string;
+    position: "top" | "center" | "bottom";
+  };
 };
 
 export type OutputDeliveryMetadata = {

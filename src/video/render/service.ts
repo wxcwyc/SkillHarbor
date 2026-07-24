@@ -109,8 +109,10 @@ async function executeJob(renderId: string, deps: RenderServiceDeps) {
     if (outputPlan.timeline.audio.bgm) await assertSafeBgmSource(outputPlan.timeline.audio.bgm.url);
     let voiceoverArtifacts: VoiceoverArtifact[] = [];
     let renderOutputPlan = outputPlan;
-    if (outputPlan.timeline.narration.length > 0) {
-      const voiceover = await synthesizeNarrationVoiceover({ outputPlan, narration: outputPlan.timeline.narration, workDir }, deps.voiceoverAdapter);
+    const enabledClipIds = new Set(outputPlan.timeline.clips.filter((clip) => clip.enabled).map((clip) => clip.id));
+    const activeNarration = outputPlan.timeline.narration.filter((item) => !item.clipId || enabledClipIds.has(item.clipId));
+    if (activeNarration.length > 0) {
+      const voiceover = await synthesizeNarrationVoiceover({ outputPlan, narration: activeNarration, workDir }, deps.voiceoverAdapter);
       voiceoverArtifacts = voiceover.artifacts;
       renderOutputPlan = { ...outputPlan, timeline: { ...outputPlan.timeline, narration: voiceover.items } };
       const statuses = voiceover.items.map((item) => item.voiceover?.status);
@@ -125,7 +127,8 @@ async function executeJob(renderId: string, deps: RenderServiceDeps) {
     updateRenderJob(renderId, { stage: "inspect", progress: 0.9 });
     const info = await (deps.inspectArtifact ?? defaultInspectArtifact)(rendered.outputPath);
     const subtitlePath = join(workDir, "subtitles.srt");
-    const subtitleInfo = job.subtitleMode === "sidecar" && outputPlan.timeline.subtitles.length
+    const activeSubtitleCount = outputPlan.timeline.subtitles.filter((item) => !item.clipId || enabledClipIds.has(item.clipId)).length;
+    const subtitleInfo = job.subtitleMode === "sidecar" && activeSubtitleCount
       ? await stat(subtitlePath)
       : null;
     await mkdir(workDir, { recursive: true });

@@ -74,6 +74,9 @@ describe("campaign planner", () => {
     expect(campaign.outputs[0]?.timeline[0]?.candidateId).not.toBe(campaign.outputs[1]?.timeline[0]?.candidateId);
     for (const output of campaign.outputs) {
       expect(output.timeline.length).toBeGreaterThan(0);
+      expect(output.narration).toHaveLength(output.timeline.length);
+      expect(output.narration!.every((item) => output.timeline.some((clip) => clip.candidateId === item.candidateId))).toBe(true);
+      expect(output.narration!.every((item) => /[\u4e00-\u9fff]/.test(item.text))).toBe(true);
       expect(output.timeline[0]).toMatchObject({
         sourceAssetId: "video_asset_1",
         videoPortraitId: portrait.id,
@@ -95,12 +98,20 @@ describe("campaign planner", () => {
           angle: "残局决策拆解", hypothesis: "决策解释能提高收藏率", targetPlatform: "douyin",
           candidateIds: [candidates[1]!.id, candidates[2]!.id], hook: "这一步决定了残局结果",
           storyline: ["关键决策", "操作证明", "结果"], caption: "残局不是只看枪法", cta: "收藏后复盘",
+          narration: [
+            { candidateId: candidates[1]!.id, text: "先看这个关键决策。" },
+            { candidateId: candidates[2]!.id, text: "随后用操作完成结果证明。" },
+          ],
         }],
       }),
     });
 
     expect(campaign.generation).toEqual({ mode: "llm", provider: "test", model: "strategy-model" });
     expect(campaign.outputs[0]).toMatchObject({ angle: "残局决策拆解", caption: "残局不是只看枪法" });
+    expect(campaign.outputs[0]!.narration).toEqual([
+      { candidateId: campaign.outputs[0]!.timeline[0]!.candidateId, text: "先看这个关键决策。" },
+      { candidateId: campaign.outputs[0]!.timeline[1]!.candidateId, text: "随后用操作完成结果证明。" },
+    ]);
     expect(campaign.outputs[0]!.timeline[0]!.sourceAssetId).toBe("video_asset_1");
   });
 

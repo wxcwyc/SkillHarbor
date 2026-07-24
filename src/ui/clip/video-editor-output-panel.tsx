@@ -30,6 +30,8 @@ type Props = {
   onUpdateNarration: (id: string, text: string) => void;
   onDeleteNarration: (id: string) => void;
   onVoiceoverVolumeChange: (value: number) => void;
+  onVoiceSettingsChange: (value: NonNullable<OutputPlan["timeline"]["audio"]["voice"]>) => void;
+  onSubtitleAppearanceChange: (value: NonNullable<OutputPlan["timeline"]["subtitleStyle"]>) => void;
   onBgmUrlChange: (value: string) => void;
   onApplyBgm: () => void;
   onRemoveBgm: () => void;
@@ -54,11 +56,24 @@ export function VideoEditorOutputPanel(props: Props) {
   const { plan } = props;
   if (!plan && props.tab !== "音乐") return <EmptyPlan />;
 
-  if (props.tab === "字幕") return <section className="videoops-property-panel" aria-label="字幕编辑">
+  if (props.tab === "字幕") {
+    const appearance = plan!.timeline.subtitleStyle ?? {
+      preset: "clean" as const,
+      fontColor: "#FFFFFF",
+      backgroundColor: "#000000",
+      position: "bottom" as const,
+    };
+    return <section className="videoops-property-panel" aria-label="字幕编辑">
     <label>字幕文本<input aria-label="字幕文本" value={props.subtitleText} onChange={(event) => props.onSubtitleTextChange(event.target.value)} placeholder="输入字幕文本" /></label>
     <div className="videoops-property-row"><select aria-label="字幕样式" value={props.subtitleStyle} onChange={(event) => props.onSubtitleStyleChange(event.target.value as Props["subtitleStyle"])}><option value="clean">清晰</option><option value="emphasis">强调</option><option value="minimal">极简</option></select><button type="button" disabled={!props.subtitleText.trim()} onClick={props.onAddSubtitle}>添加字幕</button></div>
+    <div className="videoops-property-row">
+      <label>字幕颜色<input aria-label="字幕颜色" type="color" value={appearance.fontColor} onChange={(event) => props.onSubtitleAppearanceChange({ ...appearance, fontColor: event.target.value.toUpperCase() })} /></label>
+      <label>背景颜色<input aria-label="字幕背景颜色" type="color" value={appearance.backgroundColor} onChange={(event) => props.onSubtitleAppearanceChange({ ...appearance, backgroundColor: event.target.value.toUpperCase() })} /></label>
+    </div>
+    <label>字幕位置<select aria-label="字幕位置" value={appearance.position} onChange={(event) => props.onSubtitleAppearanceChange({ ...appearance, position: event.target.value as typeof appearance.position })}><option value="top">顶部</option><option value="center">居中</option><option value="bottom">底部</option></select></label>
     {plan!.timeline.subtitles.map((subtitle) => <div key={subtitle.id} className="videoops-property-item"><input aria-label={`编辑字幕 ${subtitle.text}`} value={subtitle.text} onChange={(event) => props.onUpdateSubtitle(subtitle.id, event.target.value)} /><button type="button" onClick={() => props.onDeleteSubtitle(subtitle.id)}>删除</button></div>)}
   </section>;
+  }
 
   if (props.tab === "解说") return <section className="videoops-property-panel" aria-label="解说编辑">
     <label>证据约束解说<textarea aria-label="解说文本" value={props.narrationText} onChange={(event) => props.onNarrationTextChange(event.target.value)} placeholder="输入与当前片段事实一致的解说" /></label>
@@ -77,8 +92,15 @@ export function VideoEditorOutputPanel(props: Props) {
     {plan ? <><label>原声音量 {Math.round(plan.timeline.audio.originalVolume * 100)}%<input aria-label="原声音量" type="range" min={0} max={1} step={0.05} value={plan.timeline.audio.originalVolume} onChange={(event) => props.onOriginalVolumeChange(Number(event.target.value))} /></label><label>BGM 音量 {Math.round(props.bgmVolume * 100)}%<input aria-label="BGM 音量" type="range" min={0} max={1} step={0.05} value={props.bgmVolume} onChange={(event) => props.onBgmVolumeChange(Number(event.target.value))} /></label></> : null}
   </section>;
 
-  if (props.tab === "音频") return <section className="videoops-property-panel" aria-label="音频设置">
+  if (props.tab === "音频") {
+    const voice = plan!.timeline.audio.voice ?? { language: "zh-CN" as const, voice: "alloy", speed: 1 };
+    return <section className="videoops-property-panel" aria-label="音频设置">
     <strong>配音</strong>
+    <div className="videoops-property-row">
+      <label>语言<select aria-label="配音语言" value={voice.language} onChange={(event) => props.onVoiceSettingsChange({ ...voice, language: event.target.value as typeof voice.language })}><option value="zh-CN">中文</option><option value="en-US">English</option></select></label>
+      <label>音色<select aria-label="配音音色" value={voice.voice} onChange={(event) => props.onVoiceSettingsChange({ ...voice, voice: event.target.value })}><option value="alloy">Alloy</option><option value="nova">Nova</option><option value="coral">Coral</option><option value="sage">Sage</option><option value="verse">Verse</option></select></label>
+    </div>
+    <label>配音速度 {voice.speed.toFixed(2)}x<input aria-label="配音速度" type="range" min={0.5} max={2} step={0.05} value={voice.speed} onChange={(event) => props.onVoiceSettingsChange({ ...voice, speed: Number(event.target.value) })} /></label>
     <label>配音音量 {Math.round(plan!.timeline.audio.voiceoverVolume * 100)}%<input aria-label="配音音量" type="range" min={0} max={1} step={0.05} value={plan!.timeline.audio.voiceoverVolume} onChange={(event) => props.onVoiceoverVolumeChange(Number(event.target.value))} /></label>
     {plan!.timeline.narration.length
       ? plan!.timeline.narration.map((item) => <div key={item.id} className="videoops-property-item is-stacked"><strong>{item.text}</strong><small>{item.voiceover?.status === "ready" ? "配音已就绪" : item.voiceover?.status === "failed" ? "配音失败" : item.voiceover?.status === "degraded" ? "TTS 不可用，导出时保留原声" : "导出时生成配音"}</small></div>)
@@ -89,6 +111,7 @@ export function VideoEditorOutputPanel(props: Props) {
     <label>原声音量 {Math.round(plan!.timeline.audio.originalVolume * 100)}%<input aria-label="原声音量" type="range" min={0} max={1} step={0.05} value={plan!.timeline.audio.originalVolume} onChange={(event) => props.onOriginalVolumeChange(Number(event.target.value))} /></label>
     <label>BGM 音量 {Math.round(props.bgmVolume * 100)}%<input aria-label="BGM 音量" type="range" min={0} max={1} step={0.05} value={props.bgmVolume} onChange={(event) => props.onBgmVolumeChange(Number(event.target.value))} /></label>
   </section>;
+  }
 
   if (props.tab === "画面") return <section className="videoops-property-panel" aria-label="画面设置"><span>画幅比例</span><div className="videoops-property-row">{(["16:9", "9:16", "1:1"] as const).map((ratio) => <button type="button" aria-pressed={props.aspectRatio === ratio} key={ratio} onClick={() => props.onAspectRatioChange(ratio)}>{ratio}</button>)}</div></section>;
 

@@ -56,8 +56,8 @@ function srtTime(ms: number) {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")},${String(millis).padStart(3, "0")}`;
 }
 
-function buildSrt(plan: OutputPlan) {
-  return plan.timeline.subtitles.map((subtitle, index) => [
+function buildSrt(subtitles: OutputPlan["timeline"]["subtitles"]) {
+  return subtitles.map((subtitle, index) => [
     String(index + 1),
     `${srtTime(subtitle.startMs)} --> ${srtTime(subtitle.endMs)}`,
     subtitle.text.replaceAll("\r", ""),
@@ -67,6 +67,37 @@ function buildSrt(plan: OutputPlan) {
 
 function ffmpegFilterPath(path: string) {
   return path.replaceAll("\\", "/").replaceAll(":", "\\:").replaceAll("'", "\\'");
+}
+
+function assColor(hex: string, alpha = "00") {
+  const normalized = /^#[0-9a-f]{6}$/i.test(hex) ? hex.slice(1) : "FFFFFF";
+  const [red, green, blue] = [normalized.slice(0, 2), normalized.slice(2, 4), normalized.slice(4, 6)];
+  return `&H${alpha}${blue}${green}${red}`.toUpperCase();
+}
+
+function subtitleForceStyle(plan: OutputPlan) {
+  const style = plan.timeline.subtitleStyle ?? {
+    preset: plan.timeline.subtitles[0]?.stylePreset ?? "clean",
+    fontColor: "#FFFFFF",
+    backgroundColor: "#000000",
+    position: "bottom" as const,
+  };
+  const preset = style.preset === "emphasis"
+    ? { fontSize: 54, outline: 3, bold: 1 }
+    : style.preset === "minimal"
+      ? { fontSize: 38, outline: 1, bold: 0 }
+      : { fontSize: 46, outline: 2, bold: 0 };
+  const alignment = style.position === "top" ? 8 : style.position === "center" ? 5 : 2;
+  return [
+    `FontSize=${preset.fontSize}`,
+    `Bold=${preset.bold}`,
+    `Outline=${preset.outline}`,
+    "BorderStyle=3",
+    `PrimaryColour=${assColor(style.fontColor)}`,
+    `BackColour=${assColor(style.backgroundColor, "80")}`,
+    `Alignment=${alignment}`,
+    "MarginV=72",
+  ].join(",");
 }
 
 export function buildOutputPlanFfmpegRenderPlan(input: BuildOutputPlanRenderInput): FfmpegRenderPlan {
@@ -99,9 +130,15 @@ export function buildOutputPlanFfmpegRenderPlan(input: BuildOutputPlanRenderInpu
 
   const concatListPath = join(input.workDir, "concat.txt");
   const subtitlePath = join(input.workDir, "subtitles.srt");
-  const hasSubtitles = input.outputPlan.timeline.subtitles.length > 0;
+  const enabledClipIds = new Set(clips.map((clip) => clip.id));
+  const subtitles = input.outputPlan.timeline.subtitles.filter((item) => !item.clipId || enabledClipIds.has(item.clipId));
+  const hasSubtitles = subtitles.length > 0;
   const bgm = input.outputPlan.timeline.audio.bgm;
-  const voiceovers = input.outputPlan.timeline.narration.filter((item) => item.voiceover?.status === "ready" && item.voiceover.storagePath);
+  const voiceovers = input.outputPlan.timeline.narration.filter((item) =>
+    (!item.clipId || enabledClipIds.has(item.clipId)) &&
+    item.voiceover?.status === "ready" &&
+    item.voiceover.storagePath
+  );
   const needsPostProcess = Boolean(bgm || voiceovers.length || (hasSubtitles && input.subtitleMode === "burn_in"));
   const joinedPath = needsPostProcess ? join(input.workDir, "joined.mp4") : input.outputPath;
   commands.push({
@@ -111,7 +148,9 @@ export function buildOutputPlanFfmpegRenderPlan(input: BuildOutputPlanRenderInpu
 
   if (needsPostProcess) {
     const args = ["-i", joinedPath];
-    const subtitleFilter = hasSubtitles && input.subtitleMode === "burn_in" ? `subtitles='${ffmpegFilterPath(subtitlePath)}'` : null;
+    const subtitleFilter = hasSubtitles && input.subtitleMode === "burn_in"
+      ? `subtitles='${ffmpegFilterPath(subtitlePath)}':force_style='${subtitleForceStyle(input.outputPlan)}'`
+      : null;
     const audioFilters = ["[0:a]anull[a0]"];
     const audioLabels = ["[a0]"];
     let inputIndex = 1;
@@ -149,7 +188,7 @@ export function buildOutputPlanFfmpegRenderPlan(input: BuildOutputPlanRenderInpu
     concatListPath,
     clipPaths,
     outputPath: input.outputPath,
-    generatedFiles: hasSubtitles ? [{ path: subtitlePath, content: buildSrt(input.outputPlan) }] : undefined,
+    generatedFiles: hasSubtitles ? [{ path: subtitlePath, content: buildSrt(subtitles) }] : undefined,
   };
 }
 

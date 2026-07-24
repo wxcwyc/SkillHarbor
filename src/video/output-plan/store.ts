@@ -22,7 +22,24 @@ function unique(values: string[]) {
 }
 
 function defaultTimeline(clips: OutputTimelineClip[] = []): OutputPlan["timeline"] {
-  return { schemaVersion: 1, clips, subtitles: [], narration: [], audio: { originalVolume: 1, voiceoverVolume: 1, bgm: null } };
+  return {
+    schemaVersion: 1,
+    clips,
+    subtitles: [],
+    narration: [],
+    audio: {
+      originalVolume: 1,
+      voiceoverVolume: 1,
+      voice: { language: "zh-CN", voice: "alloy", speed: 1 },
+      bgm: null,
+    },
+    subtitleStyle: {
+      preset: "clean",
+      fontColor: "#FFFFFF",
+      backgroundColor: "#000000",
+      position: "bottom",
+    },
+  };
 }
 
 function defaultDelivery(record: Record<string, unknown>, targetPlatform: OutputPlan["targetPlatform"]): OutputPlan["delivery"] {
@@ -72,6 +89,7 @@ export function migrateOutputPlan(value: unknown): OutputPlan {
     const value = item && typeof item === "object" ? item as Record<string, unknown> : {};
     return {
       id: String(value.id ?? `narration_${index + 1}`),
+      clipId: typeof value.clipId === "string" ? value.clipId : undefined,
       startMs: Number(value.startMs ?? 0),
       endMs: Number(value.endMs ?? 0),
       text: String(value.text ?? ""),
@@ -105,9 +123,17 @@ export function migrateOutputPlan(value: unknown): OutputPlan {
       audio: timelineRecord.audio && typeof timelineRecord.audio === "object"
         ? (() => {
           const rawAudio = clone(timelineRecord.audio) as Partial<OutputPlan["timeline"]["audio"]>;
-          return { originalVolume: rawAudio.originalVolume ?? 1, voiceoverVolume: rawAudio.voiceoverVolume ?? 1, bgm: rawAudio.bgm ?? null };
+          return {
+            originalVolume: rawAudio.originalVolume ?? 1,
+            voiceoverVolume: rawAudio.voiceoverVolume ?? 1,
+            voice: rawAudio.voice ?? { language: "zh-CN", voice: "alloy", speed: 1 },
+            bgm: rawAudio.bgm ?? null,
+          };
         })()
-        : { originalVolume: 1, voiceoverVolume: 1, bgm: null },
+        : { originalVolume: 1, voiceoverVolume: 1, voice: { language: "zh-CN", voice: "alloy", speed: 1 }, bgm: null },
+      subtitleStyle: timelineRecord.subtitleStyle && typeof timelineRecord.subtitleStyle === "object"
+        ? clone(timelineRecord.subtitleStyle) as OutputPlan["timeline"]["subtitleStyle"]
+        : { preset: "clean", fontColor: "#FFFFFF", backgroundColor: "#000000", position: "bottom" },
     } : defaultTimeline(clips),
     delivery: defaultDelivery(record, targetPlatform),
     createdAt: typeof record.createdAt === "string" ? record.createdAt : timestamp,
@@ -124,15 +150,20 @@ function validate(plan: OutputPlan) {
   }
   for (const subtitle of plan.timeline.subtitles) {
     if (!subtitle.text.trim() || subtitle.startMs < 0 || subtitle.endMs <= subtitle.startMs) throw new Error("Output subtitle is invalid");
+    if (subtitle.clipId && !plan.timeline.clips.some((clip) => clip.id === subtitle.clipId)) throw new Error("Output subtitle clip is outside the plan boundary");
   }
   const allowedEvidenceIds = new Set(plan.timeline.clips.flatMap((clip) => clip.evidenceIds));
   for (const narration of plan.timeline.narration) {
     if (!narration.text.trim() || narration.startMs < 0 || narration.endMs <= narration.startMs) throw new Error("Output narration is invalid");
+    if (narration.clipId && !plan.timeline.clips.some((clip) => clip.id === narration.clipId)) throw new Error("Output narration clip is outside the plan boundary");
     if (!narration.evidenceIds.length || narration.evidenceIds.some((id) => !allowedEvidenceIds.has(id))) throw new Error("Output narration evidence is outside the plan boundary");
   }
   const audio = plan.timeline.audio;
   if (audio.originalVolume < 0 || audio.originalVolume > 1) throw new Error("Original volume must be between 0 and 1");
   if (audio.voiceoverVolume < 0 || audio.voiceoverVolume > 1) throw new Error("Voiceover volume must be between 0 and 1");
+  if (audio.voice && (!["zh-CN", "en-US"].includes(audio.voice.language) || !audio.voice.voice.trim() || audio.voice.speed < 0.5 || audio.voice.speed > 2)) {
+    throw new Error("Voiceover settings are invalid");
+  }
   if (audio.bgm && (audio.bgm.volume < 0 || audio.bgm.volume > 1 || audio.bgm.endMs <= audio.bgm.startMs)) throw new Error("BGM settings are invalid");
   if (!plan.delivery.title.trim() || !["16:9", "9:16", "1:1"].includes(plan.delivery.aspectRatio) || !["burn_in", "sidecar"].includes(plan.delivery.subtitleMode)) throw new Error("Output delivery metadata is invalid");
 }
@@ -159,6 +190,36 @@ export function createOutputPlansForCampaign(campaign: CampaignPlan) {
     const clips = output.timeline.map((clip): OutputTimelineClip => ({
       ...clone(clip), id: clip.candidateId, enabled: true,
     }));
+    const draftByCandidate = new Map((output.narration ?? []).map((item) => [item.candidateId, item.text.trim()]));
+    let outputCursorMs = 0;
+    const narration: OutputPlan["timeline"]["narration"] = [];
+    const subtitles: OutputPlan["timeline"]["subtitles"] = [];
+    for (const clip of clips) {
+      const startMs = outputCursorMs;
+      const endMs = startMs + Math.max(0, clip.endMs - clip.startMs);
+      outputCursorMs = endMs;
+      const text = draftByCandidate.get(clip.candidateId) || clip.title;
+      narration.push({
+        id: `narration_${clip.id}`,
+        clipId: clip.id,
+        startMs,
+        endMs,
+        text,
+        evidenceIds: [...clip.evidenceIds],
+        voiceover: { status: "pending" },
+      });
+      subtitles.push({
+        id: `subtitle_${clip.id}`,
+        clipId: clip.id,
+        startMs,
+        endMs,
+        text,
+        stylePreset: "clean",
+      });
+    }
+    const timeline = defaultTimeline(clips);
+    timeline.narration = narration;
+    timeline.subtitles = subtitles;
     const plan: OutputPlan = {
       id: output.id,
       campaignId: campaign.id,
@@ -177,7 +238,7 @@ export function createOutputPlansForCampaign(campaign: CampaignPlan) {
       cta: output.cta,
       riskNotes: [...output.riskNotes],
       diversityNotes: [...output.diversityNotes],
-      timeline: defaultTimeline(clips),
+      timeline,
       delivery: defaultDelivery({ caption: output.caption, hook: output.hook }, output.targetPlatform),
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -261,7 +322,7 @@ export function updateOutputPlan(id: string, expectedRevision: number, update: U
     const existingNarration = new Map(existing.timeline.narration.map((item) => [item.id, item]));
     timeline.narration = timeline.narration.map((item) => {
       const previous = existingNarration.get(item.id);
-      const unchanged = previous && previous.text === item.text && previous.startMs === item.startMs && previous.endMs === item.endMs && previous.evidenceIds.join("\0") === item.evidenceIds.join("\0");
+      const unchanged = previous && previous.clipId === item.clipId && previous.text === item.text && previous.startMs === item.startMs && previous.endMs === item.endMs && previous.evidenceIds.join("\0") === item.evidenceIds.join("\0");
       return { ...item, voiceover: unchanged ? clone(previous.voiceover ?? { status: "pending" }) : { status: "pending" } };
     });
   }

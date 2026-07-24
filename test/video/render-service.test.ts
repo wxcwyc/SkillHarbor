@@ -203,7 +203,7 @@ describe("render service", () => {
 
   test("does not reuse a completed render whose artifact file is missing", () => {
     const plan = arrangeOutputPlan();
-    const fingerprint = [plan.id, plan.revision, "16:9", "burn_in", "none"].join(":");
+    const fingerprint = [plan.id, plan.revision, "16:9", "burn_in", "unavailable"].join(":");
     const completed = createRenderJob({ outputPlanId: plan.id, outputPlanRevision: plan.revision, jobId: plan.jobId, fingerprint, aspectRatio: "16:9", subtitleMode: "burn_in", status: "completed", stage: "completed", progress: 1, retryable: false });
     const artifact = createRenderArtifact({ kind: "video", renderId: completed.id, outputPlanId: plan.id, outputPlanRevision: plan.revision, storagePath: "/missing/render.mp4", mimeType: "video/mp4", sizeBytes: 42, durationMs: 5_000, width: 1920, height: 1080 });
     updateRenderJob(completed.id, { artifactId: artifact.id, artifactIds: [artifact.id] });
@@ -217,7 +217,7 @@ describe("render service", () => {
 
   test("does not reuse a sidecar render when its subtitle artifact is missing", async () => {
     const plan = arrangeOutputPlan();
-    const fingerprint = [plan.id, plan.revision, "16:9", "sidecar", "none"].join(":");
+    const fingerprint = [plan.id, plan.revision, "16:9", "sidecar", "unavailable"].join(":");
     const completed = createRenderJob({ outputPlanId: plan.id, outputPlanRevision: plan.revision, jobId: plan.jobId, fingerprint, aspectRatio: "16:9", subtitleMode: "sidecar", status: "completed", stage: "completed", progress: 1, retryable: false });
     const workDir = join(process.cwd(), ".data", "videoops", "test-artifacts", completed.id);
     const videoPath = join(workDir, "output.mp4");

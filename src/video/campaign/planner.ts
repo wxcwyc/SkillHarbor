@@ -21,6 +21,10 @@ export type CampaignStrategyOutput = {
   candidateIds: string[];
   hook: string;
   storyline: string[];
+  narration?: Array<{
+    candidateId: string;
+    text: string;
+  }>;
   caption: string;
   cta: string;
 };
@@ -74,7 +78,8 @@ function configuredStrategist(): CampaignPlannerDependencies["strategize"] {
       connection,
       systemPrompt: [
         "你是视频运营策略规划器。只可使用输入中提供的 candidate id、平台和事实。",
-        "输出 JSON {outputs:[{angle,hypothesis,targetPlatform,candidateIds,hook,storyline,caption,cta}]}。",
+        "输出 JSON {outputs:[{angle,hypothesis,targetPlatform,candidateIds,hook,storyline,narration:[{candidateId,text}],caption,cta}]}。",
+        "narration 必须为中文，并为每个 candidate 生成一条基于视频证据的简短解说。",
         "不得创造时间、来源资产、证据或视频中未发生的事实。输出数量必须等于 Brief.outputCount。",
       ].join("\n"),
       usageSource: "llm.video_campaign",
@@ -118,6 +123,15 @@ function riskNotes(candidates: CampaignCandidate[], brief: CreativeBrief) {
   return unique([...brief.forbiddenExpressions, ...candidates.flatMap((candidate) => candidate.riskFlags)]);
 }
 
+function deterministicNarration(candidates: CampaignCandidate[]) {
+  return candidates.map((candidate, index) => ({
+    candidateId: candidate.id,
+    text: index === 0
+      ? `先看${candidate.title}，${candidate.reason || "建立本段内容的关键信息"}。`
+      : `${candidate.title}继续推进，${candidate.reason || "补充可验证的视频内容"}。`,
+  }));
+}
+
 function deterministicOutputs(candidates: CampaignCandidate[], brief: CreativeBrief): CampaignOutputPlan[] {
   const sorted = [...candidates].sort((left, right) => (right.objectiveScore - right.riskScore * 0.25) - (left.objectiveScore - left.riskScore * 0.25));
   if (sorted.length === 0) return [];
@@ -146,6 +160,7 @@ function deterministicOutputs(candidates: CampaignCandidate[], brief: CreativeBr
       timeline: selected.map(toTimeline),
       hook: `${selected[0]!.title}：从${angleBase}切入`,
       storyline: selected.map((candidate) => candidate.role),
+      narration: deterministicNarration(selected),
       caption: `${angleBase}决定了这段内容的价值`,
       cta: brief.cta,
       riskNotes: riskNotes(selected, brief),
@@ -169,6 +184,17 @@ function validateStrategy(
     const ids = unique(output.candidateIds);
     if (ids.length !== output.candidateIds.length || ids.some((id) => !byId.has(id))) return null;
     const selected = ids.map((id) => byId.get(id)!);
+    const narration = Array.isArray(output.narration)
+      ? output.narration.map((item) => ({
+        candidateId: typeof item?.candidateId === "string" ? item.candidateId : "",
+        text: typeof item?.text === "string" ? item.text.trim() : "",
+      }))
+      : deterministicNarration(selected);
+    if (
+      narration.length !== selected.length ||
+      narration.some((item) => !ids.includes(item.candidateId) || !item.text || !/[\u3400-\u9fff]/.test(item.text)) ||
+      new Set(narration.map((item) => item.candidateId)).size !== ids.length
+    ) return null;
     const selectedDuration = duration(selected);
     if (selectedDuration < brief.durationRangeMs.min || selectedDuration > brief.durationRangeMs.max) return null;
     const currentSet = new Set(ids);
@@ -187,6 +213,7 @@ function validateStrategy(
       timeline: selected.map(toTimeline),
       hook: output.hook.trim(),
       storyline: Array.isArray(output.storyline) ? output.storyline.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim()) : [],
+      narration,
       caption: output.caption.trim(),
       cta: output.cta.trim(),
       riskNotes: riskNotes(selected, brief),

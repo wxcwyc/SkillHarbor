@@ -811,6 +811,7 @@ describe("VideoEditor", () => {
     expect(screen.getByRole("tab", { name: "片段" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("region", { name: "片段设置" })).toHaveTextContent("残局反杀");
     expect(screen.getByRole("region", { name: "片段设置" })).toHaveTextContent("0:00 - 0:12");
+    expect(screen.getByRole("button", { name: "从头预览" })).toBeInTheDocument();
     const preview = screen.getByLabelText("视频预览");
     Object.defineProperty(preview, "currentTime", { configurable: true, value: 6 });
     fireEvent.timeUpdate(preview);

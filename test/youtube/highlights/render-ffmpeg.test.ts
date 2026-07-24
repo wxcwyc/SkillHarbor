@@ -63,7 +63,8 @@ describe("buildFfmpegRenderPlan", () => {
         { id: "clip_b", candidateId: "candidate_b", sourceAssetId: "asset_b", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_b"], evidenceIds: ["evidence_b"], startMs: 8_000, endMs: 12_000, role: "proof", title: "B", reason: "", riskFlags: [], enabled: true },
       ], subtitles: [{ id: "subtitle_1", startMs: 500, endMs: 2_000, text: "关键时刻", stylePreset: "emphasis" }], narration: [
         { id: "narration_1", startMs: 500, endMs: 2_500, text: "关键操作", evidenceIds: ["evidence_a"], voiceover: { status: "ready", artifactId: "voice_1", storagePath: "/voice.mp3" } },
-      ], audio: { originalVolume: 0.8, voiceoverVolume: 0.9, bgm: { url: "/music.mp3", volume: 0.25, startMs: 1_000, endMs: 6_000, fadeInMs: 500, fadeOutMs: 800 } } },
+      ], audio: { originalVolume: 0.8, voiceoverVolume: 0.9, bgm: { url: "/music.mp3", volume: 0.25, startMs: 1_000, endMs: 6_000, fadeInMs: 500, fadeOutMs: 800 } },
+      subtitleStyle: { preset: "emphasis", fontColor: "#FFE066", backgroundColor: "#101010", position: "bottom" } },
       delivery: { title: "文案", description: "文案", tags: [], aspectRatio: "9:16", subtitleMode: "burn_in", publicationChecklist: [] },
       createdAt: "2026-07-16T00:00:00.000Z", updatedAt: "2026-07-16T00:00:00.000Z",
     } satisfies OutputPlan;
@@ -81,6 +82,8 @@ describe("buildFfmpegRenderPlan", () => {
     expect(postProcessArgs).toContain("atrim=start=0:end=5");
     expect(postProcessArgs).toContain("adelay=1000|1000");
     expect(renderPlan.commands.at(-1)?.args.join(" ")).toContain("subtitles=");
+    expect(renderPlan.commands.at(-1)?.args.join(" ")).toContain("force_style=");
+    expect(renderPlan.commands.at(-1)?.args.join(" ")).toContain("PrimaryColour=&H0066E0FF");
     expect(renderPlan.generatedFiles?.[0]).toMatchObject({ path: "/render/subtitles.srt" });
     expect(renderPlan.generatedFiles?.[0]?.content).toContain("关键时刻");
   });

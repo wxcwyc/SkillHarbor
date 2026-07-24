@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EditorTimeline, type BgmTrack, type TimelineClip } from "./editor-timeline";
 import { SourceSliceTimeline } from "./source-slice-timeline";
 import { VideoPreview } from "./video-preview";
@@ -17,6 +17,12 @@ import { VideoEditorToolbar } from "./video-editor-toolbar";
 import type { VideoOpsStage } from "./video-ops-process-panel";
 import type { VideoAnalysisBundle } from "../../video/types";
 import type { OutputPlan, OutputPlanVersion, OutputTimelineV1 } from "../../video/output-plan/types";
+import {
+  buildCompositionSegments,
+  compositionPositionToSource,
+  sourcePositionToComposition,
+  type OutputCompositionSegment,
+} from "../../video/output-plan/composition";
 import { platformLabel } from "../../video/brief/presentation";
 import {
   addSubtitle,
@@ -205,6 +211,7 @@ export function VideoEditor({
   const analysisProgressStopRef = useRef<(() => void) | null>(null);
   const analysisRunRef = useRef(0);
   const sourceSliceSaveSequenceRef = useRef<Record<string, number>>({});
+  const compositionPlaybackRef = useRef<{ segments: OutputCompositionSegment[]; index: number } | null>(null);
 
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
@@ -271,6 +278,13 @@ export function VideoEditor({
   const [aspectRatio, setAspectRatio] = useState<"16:9" | "9:16" | "1:1">("16:9");
   const [subtitleMode, setSubtitleMode] = useState<"burn_in" | "sidecar">("burn_in");
   const [exportTarget, setExportTarget] = useState<"local" | "youtube" | "tiktok">("local");
+  const [compositionCurrentMs, setCompositionCurrentMs] = useState(0);
+  const [compositionPlaying, setCompositionPlaying] = useState(false);
+  const compositionSegments = useMemo(
+    () => buildCompositionSegments(activeOutputPlan?.timeline.clips ?? []),
+    [activeOutputPlan?.timeline.clips],
+  );
+  const compositionDurationMs = compositionSegments.at(-1)?.outputEndMs ?? 0;
 
   // Load YouTube IFrame API
   useEffect(() => {
@@ -697,6 +711,12 @@ export function VideoEditor({
   const applyOutputTimeline = useCallback((timeline: OutputTimelineV1, recordHistory = true) => {
     const current = outputPlanRef.current;
     if (!current) return;
+    if (clipStopRef.current) {
+      clearInterval(clipStopRef.current);
+      clipStopRef.current = null;
+    }
+    compositionPlaybackRef.current = null;
+    setCompositionPlaying(false);
     if (recordHistory) {
       undoRef.current.push(structuredClone(current.timeline));
       if (undoRef.current.length > 50) undoRef.current.shift();
@@ -749,6 +769,9 @@ export function VideoEditor({
     setNarrationText("");
     setAspectRatio("16:9");
     setSubtitleMode("burn_in");
+    setCompositionCurrentMs(0);
+    setCompositionPlaying(false);
+    compositionPlaybackRef.current = null;
   }, []);
 
   const hydrateOutputPlan = useCallback((plan: OutputPlan, preserveVersions = false) => {
@@ -782,6 +805,9 @@ export function VideoEditor({
     setNarrationText("");
     setAspectRatio(plan.delivery.aspectRatio);
     setSubtitleMode(plan.delivery.subtitleMode);
+    setCompositionCurrentMs(0);
+    setCompositionPlaying(false);
+    compositionPlaybackRef.current = null;
     setOutputSaveState("idle");
     setRenderState("idle");
     setRenderMessage(null);
@@ -986,7 +1012,84 @@ export function VideoEditor({
     }
   }, []);
 
+  const seekSource = useCallback((ms: number, play = false) => {
+    setCurrentMs(ms);
+    if (playerRef.current) {
+      playerRef.current.seekTo(ms / 1000, true);
+      if (play) playerRef.current.playVideo();
+      return;
+    }
+    if (videoRef.current) {
+      videoRef.current.currentTime = ms / 1000;
+      if (play) void videoRef.current.play().catch(() => {});
+    }
+  }, []);
+
+  const stopCompositionPreview = useCallback(() => {
+    compositionPlaybackRef.current = null;
+    setCompositionPlaying(false);
+    playerRef.current?.pauseVideo();
+    videoRef.current?.pause();
+    if (clipStopRef.current) {
+      clearInterval(clipStopRef.current);
+      clipStopRef.current = null;
+    }
+  }, []);
+
+  const startCompositionPreview = useCallback((fromOutputMs = 0) => {
+    if (!compositionSegments.length) return;
+    if (new Set(compositionSegments.map((segment) => segment.sourceAssetId)).size > 1) {
+      setGenerateError("当前方案包含多个源视频，虚拟连播暂不支持；仍可导出完整成片。");
+      return;
+    }
+    const mapped = compositionPositionToSource(compositionSegments, fromOutputMs);
+    if (!mapped) return;
+    if (clipStopRef.current) clearInterval(clipStopRef.current);
+    compositionPlaybackRef.current = { segments: compositionSegments, index: mapped.segmentIndex };
+    setCompositionCurrentMs(mapped.outputMs);
+    setSelectedClipId(mapped.clipId);
+    setCompositionPlaying(true);
+    seekSource(mapped.sourceMs, true);
+    clipStopRef.current = setInterval(() => {
+      const playback = compositionPlaybackRef.current;
+      if (!playback) return;
+      const segment = playback.segments[playback.index];
+      if (!segment) return;
+      const sourceMs = Math.round(
+        playerRef.current
+          ? (playerRef.current.getCurrentTime() ?? 0) * 1000
+          : (videoRef.current?.currentTime ?? 0) * 1000,
+      );
+      setCurrentMs(sourceMs);
+      setCompositionCurrentMs(sourcePositionToComposition(playback.segments, segment.clipId, sourceMs) ?? segment.outputStartMs);
+      if (sourceMs < segment.sourceEndMs) return;
+      const next = playback.segments[playback.index + 1];
+      if (!next) {
+        playerRef.current?.pauseVideo();
+        videoRef.current?.pause();
+        setCompositionCurrentMs(segment.outputEndMs);
+        stopCompositionPreview();
+        return;
+      }
+      playback.index += 1;
+      setSelectedClipId(next.clipId);
+      setCompositionCurrentMs(next.outputStartMs);
+      seekSource(next.sourceStartMs, true);
+    }, 120);
+  }, [compositionSegments, seekSource, stopCompositionPreview]);
+
+  const handleCompositionSeek = useCallback((outputMs: number) => {
+    const mapped = compositionPositionToSource(compositionSegments, outputMs);
+    if (!mapped) return;
+    stopCompositionPreview();
+    setCompositionCurrentMs(mapped.outputMs);
+    setSelectedClipId(mapped.clipId);
+    seekSource(mapped.sourceMs);
+  }, [compositionSegments, seekSource, stopCompositionPreview]);
+
   const handleSelectClip = useCallback((clip: TimelineClip) => {
+    compositionPlaybackRef.current = null;
+    setCompositionPlaying(false);
     setSelectedClipId(clip.id);
     setCurrentMs(clip.startMs);
     if (clipStopRef.current) {
@@ -1041,6 +1144,17 @@ export function VideoEditor({
     }));
   }, [applyOutputTimeline, durationMs]);
 
+  const updateCompositionClipRange = useCallback((clipId: string, update: { startMs?: number; endMs?: number }) => {
+    const outputPlan = outputPlanRef.current;
+    const segment = compositionSegments.find((item) => item.clipId === clipId);
+    const clip = outputPlan?.timeline.clips.find((item) => item.id === clipId);
+    if (!outputPlan || !segment || !clip) return;
+    applyOutputTimeline(trimClip(outputPlan.timeline, clipId, {
+      startMs: update.startMs === undefined ? undefined : clip.startMs + update.startMs - segment.outputStartMs,
+      endMs: update.endMs === undefined ? undefined : clip.endMs + update.endMs - segment.outputEndMs,
+    }));
+  }, [applyOutputTimeline, compositionSegments]);
+
   const updateSourceSliceRange = useCallback((sliceId: string, update: { startMs?: number; endMs?: number }) => {
     setSourceSlices((current) => current.map((slice) => {
       if (slice.id !== sliceId) return slice;
@@ -1084,7 +1198,7 @@ export function VideoEditor({
       applyOutputTimeline(updateAudio(outputPlan.timeline, { bgm: {
         ...bgm,
         startMs: Math.max(0, update.startMs ?? bgm.startMs),
-        endMs: Math.min(durationMs || Number.MAX_SAFE_INTEGER, update.endMs ?? bgm.endMs),
+        endMs: Math.min(compositionDurationMs || durationMs || Number.MAX_SAFE_INTEGER, update.endMs ?? bgm.endMs),
       } }));
       return;
     }
@@ -1095,19 +1209,20 @@ export function VideoEditor({
       if (nextEnd - nextStart < 500) return current;
       return { ...current, startMs: nextStart, endMs: nextEnd };
     });
-  }, [applyOutputTimeline, durationMs]);
+  }, [applyOutputTimeline, compositionDurationMs, durationMs]);
 
   const applyBgm = useCallback(() => {
-    if (!bgmUrl.trim() || !durationMs) return;
+    const targetDurationMs = outputPlanRef.current ? compositionDurationMs : durationMs;
+    if (!bgmUrl.trim() || !targetDurationMs) return;
     if (outputPlanRef.current) {
       applyOutputTimeline(updateAudio(outputPlanRef.current.timeline, { bgm: {
-        url: bgmUrl.trim(), volume: bgmVolume, startMs: 0, endMs: durationMs,
+        url: bgmUrl.trim(), volume: bgmVolume, startMs: 0, endMs: targetDurationMs,
         fadeInMs: bgmFadeInMs, fadeOutMs: bgmFadeOutMs,
       } }));
       return;
     }
     setBgmTrack({ url: bgmUrl.trim(), startMs: 0, endMs: durationMs });
-  }, [applyOutputTimeline, bgmFadeInMs, bgmFadeOutMs, bgmUrl, bgmVolume, durationMs]);
+  }, [applyOutputTimeline, bgmFadeInMs, bgmFadeOutMs, bgmUrl, bgmVolume, compositionDurationMs, durationMs]);
 
   const removeBgm = useCallback(() => {
     if (outputPlanRef.current) {
@@ -1158,28 +1273,31 @@ export function VideoEditor({
     const outputPlan = outputPlanRef.current;
     if (!outputPlan || !subtitleText.trim()) return;
     const clip = outputPlan.timeline.clips.find((item) => item.id === selectedClipId);
-    const startMs = clip?.startMs ?? currentMs;
-    const endMs = clip?.endMs ?? Math.min(durationMs, currentMs + 3_000);
-    applyOutputTimeline(addSubtitle(outputPlan.timeline, { startMs, endMs, text: subtitleText, stylePreset: subtitleStyle }));
+    const segment = compositionSegments.find((item) => item.clipId === clip?.id);
+    const startMs = segment?.outputStartMs ?? compositionCurrentMs;
+    const endMs = segment?.outputEndMs ?? Math.min(compositionDurationMs, compositionCurrentMs + 3_000);
+    applyOutputTimeline(addSubtitle(outputPlan.timeline, { clipId: clip?.id, startMs, endMs, text: subtitleText, stylePreset: subtitleStyle }));
     setSubtitleText("");
-  }, [applyOutputTimeline, currentMs, durationMs, selectedClipId, subtitleStyle, subtitleText]);
+  }, [applyOutputTimeline, compositionCurrentMs, compositionDurationMs, compositionSegments, selectedClipId, subtitleStyle, subtitleText]);
 
   const addOutputNarration = useCallback(() => {
     const outputPlan = outputPlanRef.current;
     if (!outputPlan || !narrationText.trim()) return;
     const clip = outputPlan.timeline.clips.find((item) => item.id === selectedClipId) ?? outputPlan.timeline.clips.find((item) => item.enabled);
+    const segment = compositionSegments.find((item) => item.clipId === clip?.id);
     if (!clip?.evidenceIds.length) {
       setGenerateError("当前片段没有可引用的视频证据，不能生成解说");
       return;
     }
     applyOutputTimeline(addNarration(outputPlan.timeline, {
-      startMs: clip.startMs,
-      endMs: clip.endMs,
+      startMs: segment?.outputStartMs ?? 0,
+      endMs: segment?.outputEndMs ?? Math.max(500, clip.endMs - clip.startMs),
+      clipId: clip.id,
       text: narrationText,
       evidenceIds: clip.evidenceIds,
     }));
     setNarrationText("");
-  }, [applyOutputTimeline, narrationText, selectedClipId]);
+  }, [applyOutputTimeline, compositionSegments, narrationText, selectedClipId]);
 
   const handleConfirmationChange = useCallback((confirmation: unknown) => {
     setEntityConfirmed(Boolean(confirmation));
@@ -1369,7 +1487,24 @@ export function VideoEditor({
     enabled: slice.enabled !== false,
   }));
   const isSourceSliceTimeline = usesStagedWorkflow && workflowStage === "slices";
-  const timelineClips = isSourceSliceTimeline ? sourceTimelineClips : clips;
+  const compositionTimelineClips = compositionSegments.map((segment, index): TimelineClip => {
+    const clip = activeOutputPlan?.timeline.clips.find((item) => item.id === segment.clipId);
+    const visual = clips.find((item) => item.id === segment.clipId);
+    return {
+      id: segment.clipId,
+      title: clip?.title ?? visual?.title ?? `片段 ${index + 1}`,
+      startMs: segment.outputStartMs,
+      endMs: segment.outputEndMs,
+      score: visual?.score ?? 0,
+      color: visual?.color ?? CLIP_PALETTE[index % CLIP_PALETTE.length],
+      enabled: true,
+    };
+  });
+  const timelineClips = isSourceSliceTimeline
+    ? sourceTimelineClips
+    : activeOutputPlan
+      ? compositionTimelineClips
+      : clips;
   const sourceEnabledClips = sourceTimelineClips.filter((clip) => clip.enabled);
   const visibleCampaignOutputs = activeCampaign?.outputs.filter((output) => !deletedOutputIds.includes(output.id)) ?? [];
   const visibleExtraOutputs = extraOutputPlans.filter((output) => !deletedOutputIds.includes(output.id));
@@ -1649,10 +1784,17 @@ export function VideoEditor({
               <strong style={s.previewTitle}>{selectedClip?.title ?? "未选择片段"}</strong>
             </div>
             <div style={s.previewTime}>
-              {selectedClip ? `${fmtMs(selectedClip.startMs)} - ${fmtMs(selectedClip.endMs)}` : fmtMs(currentMs)}
+              {activeOutputPlan
+                ? `成片 ${fmtMs(compositionCurrentMs)} / ${fmtMs(compositionDurationMs)}`
+                : selectedClip
+                  ? `${fmtMs(selectedClip.startMs)} - ${fmtMs(selectedClip.endMs)}`
+                  : fmtMs(currentMs)}
             </div>
             {activeOutputPlan ? (
               <div style={s.editActions}>
+                <button type="button" style={s.miniBtn} onClick={() => startCompositionPreview(0)}>
+                  {compositionPlaying ? "重新预览" : "从头预览"}
+                </button>
                 <button type="button" style={s.miniBtn} disabled={!undoRef.current.length} onClick={undoOutputEdit}>撤销</button>
                 <button type="button" style={s.miniBtn} disabled={!redoRef.current.length} onClick={redoOutputEdit}>重做</button>
                 <span style={s.saveIndicator}>{outputSaveState === "saving" ? "自动保存中" : outputSaveState === "saved" ? "已自动保存" : outputSaveState === "error" ? "保存失败" : `r${activeOutputPlan.revision}`}</span>
@@ -1678,7 +1820,22 @@ export function VideoEditor({
             renderMessage={renderMessage}
             artifacts={renderArtifacts}
             onSubtitleTextChange={setSubtitleText}
-            onSubtitleStyleChange={setSubtitleStyle}
+            onSubtitleStyleChange={(value) => {
+              setSubtitleStyle(value);
+              if (outputPlanRef.current) {
+                applyOutputTimeline({
+                  ...outputPlanRef.current.timeline,
+                  subtitleStyle: {
+                    ...(outputPlanRef.current.timeline.subtitleStyle ?? {
+                      fontColor: "#FFFFFF",
+                      backgroundColor: "#000000",
+                      position: "bottom" as const,
+                    }),
+                    preset: value,
+                  },
+                });
+              }
+            }}
             onAddSubtitle={addOutputSubtitle}
             onUpdateSubtitle={(id, text) => applyOutputTimeline(updateSubtitle(outputPlanRef.current!.timeline, id, { text }))}
             onDeleteSubtitle={(id) => applyOutputTimeline(deleteSubtitle(outputPlanRef.current!.timeline, id))}
@@ -1687,6 +1844,8 @@ export function VideoEditor({
             onUpdateNarration={(id, text) => applyOutputTimeline(updateNarration(outputPlanRef.current!.timeline, id, { text }))}
             onDeleteNarration={(id) => applyOutputTimeline(deleteNarration(outputPlanRef.current!.timeline, id))}
             onVoiceoverVolumeChange={(value) => applyOutputTimeline(updateAudio(outputPlanRef.current!.timeline, { voiceoverVolume: value }))}
+            onVoiceSettingsChange={(value) => applyOutputTimeline(updateAudio(outputPlanRef.current!.timeline, { voice: value }))}
+            onSubtitleAppearanceChange={(value) => applyOutputTimeline({ ...outputPlanRef.current!.timeline, subtitleStyle: value })}
             onBgmUrlChange={setBgmUrl}
             onApplyBgm={applyBgm}
             onRemoveBgm={removeBgm}
@@ -1963,8 +2122,8 @@ export function VideoEditor({
       ) : showTimeline ? (
         <section className="videoops-editor-timeline" aria-label="多轨时间轴" style={{ height: timelineH, flexShrink: 0 }}>
           <EditorTimeline
-            durationMs={durationMs}
-            currentMs={currentMs}
+            durationMs={activeOutputPlan ? compositionDurationMs : durationMs}
+            currentMs={activeOutputPlan ? compositionCurrentMs : currentMs}
             clips={timelineClips}
             bgm={bgmTrack}
             subtitles={activeOutputPlan?.timeline.subtitles}
@@ -1972,9 +2131,9 @@ export function VideoEditor({
             selectedClipId={selectedClipId}
             zoom={timelineZoom}
             onZoomChange={setTimelineZoom}
-            onSeek={handleSeek}
-            onSelectClip={handleSelectClip}
-            onUpdateClip={updateClipRange}
+            onSeek={activeOutputPlan ? handleCompositionSeek : handleSeek}
+            onSelectClip={activeOutputPlan ? (clip) => startCompositionPreview(clip.startMs) : handleSelectClip}
+            onUpdateClip={activeOutputPlan ? updateCompositionClipRange : updateClipRange}
             onUpdateBgm={updateBgmRange}
           />
         </section>

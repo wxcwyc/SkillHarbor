@@ -23,6 +23,10 @@ export type CampaignOutputPlan = {
   timeline: CampaignTimelineClip[];
   hook: string;
   storyline: string[];
+  narration?: Array<{
+    candidateId: string;
+    text: string;
+  }>;
   caption: string;
   cta: string;
   riskNotes: string[];

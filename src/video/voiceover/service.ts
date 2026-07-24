@@ -22,6 +22,9 @@ export type VoiceoverAdapter = {
     narrationId: string;
     outputPlanId: string;
     jobId: string;
+    language: "zh-CN" | "en-US";
+    voice: string;
+    speed: number;
   }): Promise<Omit<VoiceoverArtifact, "id" | "jobId" | "outputPlanId" | "narrationId">>;
 };
 
@@ -30,14 +33,20 @@ export function configuredVoiceoverAdapter(): VoiceoverAdapter | undefined {
   if (!apiKey) return undefined;
   const endpoint = process.env.SKILLHARBOR_TTS_BASE_URL ?? "https://api.openai.com/v1/audio/speech";
   const model = process.env.SKILLHARBOR_TTS_MODEL ?? "gpt-4o-mini-tts";
-  const voice = process.env.SKILLHARBOR_TTS_VOICE ?? "alloy";
   return {
-    id: `openai:${model}:${voice}`,
+    id: `openai:${model}`,
     async synthesize(input) {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model, voice, input: input.text, response_format: "mp3" }),
+        body: JSON.stringify({
+          model,
+          voice: input.voice,
+          speed: input.speed,
+          input: input.text,
+          instructions: input.language === "en-US" ? "Use natural English pronunciation." : "使用自然、清晰的普通话。",
+          response_format: "mp3",
+        }),
       });
       if (!response.ok) {
         const detail = await response.text().catch(() => "");
@@ -52,7 +61,7 @@ export function configuredVoiceoverAdapter(): VoiceoverAdapter | undefined {
 }
 
 type Input = {
-  outputPlan: Pick<OutputPlan, "id" | "jobId">;
+  outputPlan: Pick<OutputPlan, "id" | "jobId" | "timeline">;
   narration: NarrationItem[];
   workDir: string;
 };
@@ -71,6 +80,11 @@ export async function synthesizeNarrationVoiceover(input: Input, adapter?: Voice
 
   const items: NarrationItem[] = [];
   const artifacts: VoiceoverArtifact[] = [];
+  const voice = input.outputPlan.timeline.audio.voice ?? {
+    language: "zh-CN" as const,
+    voice: process.env.SKILLHARBOR_TTS_VOICE ?? "alloy",
+    speed: 1,
+  };
   for (const item of input.narration) {
     try {
       const generated = await adapter.synthesize({
@@ -79,6 +93,9 @@ export async function synthesizeNarrationVoiceover(input: Input, adapter?: Voice
         narrationId: item.id,
         outputPlanId: input.outputPlan.id,
         jobId: input.outputPlan.jobId,
+        language: voice.language,
+        voice: voice.voice,
+        speed: voice.speed,
       });
       const artifact: VoiceoverArtifact = {
         id: `voiceover_${Math.random().toString(36).slice(2, 10)}`,
