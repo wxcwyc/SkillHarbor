@@ -36,6 +36,20 @@ const KEYWORDS: Array<{ contentType: VideoContentType; terms: string[] }> = [
   { contentType: "vlog", terms: ["vlog", "日常", "记录", "旅行"] },
 ];
 
+const AMBIGUOUS_TERMS = new Set([
+  "适合",
+  "结论",
+  "环境",
+  "推荐",
+  "操作",
+  "新手",
+  "对比",
+  "测试",
+  "观点",
+  "日常",
+  "记录",
+]);
+
 export function classifyVideoContent(input: ClassifierInput): VideoClassification {
   const directEvidence = [
     input.title,
@@ -51,13 +65,11 @@ export function classifyVideoContent(input: ClassifierInput): VideoClassificatio
 
   let best: {
     contentType: VideoContentType;
-    evidencePriority: number;
     score: number;
     directTerms: string[];
     supportingTerms: string[];
   } = {
     contentType: "unknown",
-    evidencePriority: 0,
     score: 0,
     directTerms: [],
     supportingTerms: [],
@@ -66,30 +78,27 @@ export function classifyVideoContent(input: ClassifierInput): VideoClassificatio
   for (const entry of KEYWORDS) {
     const directTerms = entry.terms.filter((term) => directEvidence.includes(term.toLowerCase()));
     const supportingTerms = entry.terms.filter((term) => supportingContext.includes(term.toLowerCase()));
+    const strongDirectTerms = directTerms.filter((term) => !AMBIGUOUS_TERMS.has(term));
     const directIsSufficient = entry.contentType === "short_drama"
       ? directTerms.length >= 2
-      : directTerms.length > 0;
-    const supportingIsSufficient = entry.contentType === "short_drama"
-      ? supportingTerms.length >= 2
-      : supportingTerms.length > 0;
-    const evidencePriority = directIsSufficient ? 2 : supportingIsSufficient ? 1 : 0;
-    const score = evidencePriority > 0 ? directTerms.length + supportingTerms.length * 0.5 : 0;
-    const isBetter = evidencePriority > best.evidencePriority ||
-      (evidencePriority === best.evidencePriority && directTerms.length > best.directTerms.length) ||
-      (
-        evidencePriority === best.evidencePriority &&
-        directTerms.length === best.directTerms.length &&
-        score > best.score
-      );
+      : strongDirectTerms.length > 0;
+    if (!directIsSufficient) {
+      continue;
+    }
+    const score = strongDirectTerms.length * 2 + (directTerms.length - strongDirectTerms.length) * 0.5;
+    const isBetter = score > best.score ||
+      (score === best.score && directTerms.length > best.directTerms.length);
     if (isBetter) {
-      best = { contentType: entry.contentType, evidencePriority, score, directTerms, supportingTerms };
+      best = { contentType: entry.contentType, score, directTerms, supportingTerms };
     }
   }
 
   const profile = resolveContentProfile(best.contentType);
   return {
     contentType: best.contentType,
-    confidence: best.score > 0 ? Math.min(0.95, 0.45 + best.score * 0.15) : 0.1,
+    confidence: best.score > 0
+      ? Math.min(0.95, 0.45 + best.score * 0.15 + Math.min(0.05, best.supportingTerms.length * 0.02))
+      : 0.1,
     selectedProfileId: profile?.id,
     reasons: [
       ...best.directTerms.map((term) => `视频证据命中关键词：${term}`),

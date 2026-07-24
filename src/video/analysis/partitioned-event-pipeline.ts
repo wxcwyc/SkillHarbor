@@ -62,6 +62,10 @@ function fallbackProfile(): ContentProfile {
     ...base,
     id: "content.unknown.event-recall",
     contentType: "unknown",
+    portrait: {
+      ...base.portrait,
+      terminologyHints: [],
+    },
     slicing: {
       ...base.slicing,
       genre: "unknown",

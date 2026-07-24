@@ -5,6 +5,42 @@ import { resolveAnalysisPolicy } from "../../src/video/analysis/policy";
 import type { VideoAnalysisBundle } from "../../src/video/types";
 
 describe("partitioned event pipeline", () => {
+  test("uses neutral recall terms while content type is unknown", async () => {
+    const run = createPartitionedEventPipeline({
+      extractFrames: async ({ timestampsMs }) => timestampsMs.map((timestampMs) => ({
+        timestampMs,
+        image: new Blob([String(timestampMs)]),
+        perceptualHash: `hash_${timestampMs}`,
+      })),
+      understandLocal: async () => ({ observations: [], warnings: [] }),
+      understandGlobal: async (input) => ({ events: input.events, warnings: [] }),
+    });
+
+    const result = await run({
+      assetId: "asset_unknown",
+      videoPath: "/tmp/unknown.mp4",
+      durationMs: 10_000,
+      policy: resolveAnalysisPolicy("standard", 10_000),
+      bundle: {
+        assetId: "asset_unknown",
+        metadata: { durationMs: 10_000, source: "local" },
+        transcriptSegments: [{
+          id: "transcript_1",
+          startMs: 1_000,
+          endMs: 2_000,
+          text: "clutch",
+        }],
+        signals: [],
+        classification: { contentType: "unknown", confidence: 0.1, reasons: [] },
+        riskSignals: [],
+        createdAt: "2026-07-24T00:00:00.000Z",
+      },
+      supportingContext: {},
+    });
+
+    expect(result.eventCandidates.flatMap((candidate) => candidate.reasons)).not.toContain("asr_keyword");
+  });
+
   test("processes multi-hour media sequentially with bounded per-partition samples and events", async () => {
     const durationMs = 3 * 60 * 60 * 1_000;
     let active = 0;

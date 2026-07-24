@@ -60,4 +60,43 @@ describe("classifyVideoContent", () => {
 
     expect(result.contentType).toBe("game");
   });
+
+  test("does not let generic environment wording tie-break explicit gameplay evidence", () => {
+    const result = classifyVideoContent({
+      visualText: [
+        "一名披着深色披风、穿盔甲的游戏角色沿木制坡道前进。",
+        "角色在高处回廊观察周边环境。",
+      ].join("\n"),
+      supportingContextText: "官方资料介绍了游戏世界环境与探索玩法。",
+    });
+
+    expect(result.contentType).toBe("game");
+    expect(result.reasons).toEqual(
+      expect.arrayContaining(["视频证据命中关键词：游戏角色"]),
+    );
+  });
+
+  test("keeps content type unknown when only supporting context contains category keywords", () => {
+    const result = classifyVideoContent({
+      visualText: "人物在室内向前移动。",
+      supportingContextText: "官方资料介绍了游戏角色、NPC、环境与推荐玩法。",
+    });
+
+    expect(result.contentType).toBe("unknown");
+    expect(result.reasons).toEqual([]);
+  });
+
+  test("does not classify from one generic cross-domain video term", () => {
+    expect(classifyVideoContent({ visualText: "镜头展示周边环境。" }).contentType).toBe("unknown");
+    expect(classifyVideoContent({ transcriptText: "下面进行操作。" }).contentType).toBe("unknown");
+    expect(classifyVideoContent({ transcriptText: "这是今天的测试。" }).contentType).toBe("unknown");
+  });
+
+  test("does not turn several generic terms into false certainty", () => {
+    const result = classifyVideoContent({
+      transcriptText: "这里环境不错，适合推荐给新手，下面记录操作和测试过程。",
+    });
+
+    expect(result.contentType).toBe("unknown");
+  });
 });

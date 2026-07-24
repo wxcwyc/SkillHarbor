@@ -949,7 +949,7 @@ describe("AnalysisCoordinator", () => {
     expect(refreshed.cacheHit).toBe(false);
     expect(analyzeBase).toHaveBeenCalledTimes(2);
     expect(runSemanticUnderstanding.mock.calls[0]?.[0]).toMatchObject({ supportingContext: { user: [valid.text], official: [] } });
-    expect(first.bundle.classification.contentType).toBe("seeding");
+    expect(first.bundle.classification.contentType).toBe("unknown");
     expect(first.bundle.technicalMetadata.analysisContextSnapshot).toEqual([
       expect.objectContaining({ id: valid.id, updatedAt: valid.updatedAt }),
     ]);
