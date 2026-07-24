@@ -14,6 +14,7 @@ import {
   markVideoPortraitStale,
 } from "../../src/video/portrait/store";
 import type { CreateVideoPortraitInput } from "../../src/video/portrait/types";
+import { __resetPortraitSliceStoreForTests, replacePortraitSlices } from "../../src/video/slices/store";
 
 function portraitInput(summary = "一局排位中的关键反杀"): CreateVideoPortraitInput {
   return {
@@ -55,6 +56,7 @@ function portraitInput(summary = "一局排位中的关键反杀"): CreateVideoP
 beforeEach(() => {
   __resetCreativeBriefStoreForTests();
   __resetVideoPortraitStoreForTests();
+  __resetPortraitSliceStoreForTests();
 });
 
 describe("creative brief service", () => {
@@ -81,6 +83,67 @@ describe("creative brief service", () => {
     });
     expect(brief.audience.length).toBeGreaterThan(0);
     expect(brief.focusPoints.length).toBeGreaterThan(0);
+  });
+
+  test("uses portrait evidence and selected slice capacity for exploration-oriented game suggestions", () => {
+    const input = portraitInput("中世纪城堡、海边栈道与塔楼之间的连续探索");
+    input.operationalAssessment = {
+      suitableUses: ["游戏世界观与环境展示", "探索氛围混剪"],
+      unsuitableUses: ["战斗高光", "结果证明"],
+    };
+    input.timelineUnits[0] = {
+      ...input.timelineUnits[0]!,
+      role: "transition",
+      summary: "角色从城堡庭院进入海边栈道",
+      valueDimensions: ["environment", "transition"],
+      contentTags: ["中世纪城堡", "海边栈道"],
+      eventTags: ["探索移动", "空间转换"],
+    };
+    input.valueMap = [
+      { dimension: "environment", score: 0.9, evidenceIds: ["evidence_1"] },
+      { dimension: "transition", score: 0.82, evidenceIds: ["evidence_1"] },
+    ];
+    input.clipOpportunities = [{
+      id: "opportunity_1",
+      timelineUnitIds: ["unit_1"],
+      role: "transition",
+      reason: "空间变化明确",
+      evidenceIds: ["evidence_1"],
+      score: 0.88,
+    }];
+    const portrait = createVideoPortrait(input);
+    confirmVideoPortrait(portrait.id);
+    replacePortraitSlices(portrait.id, [4_000, 18_000, 4_000, 12_000, 9_000].map((durationMs, index) => ({
+      jobId: portrait.jobId,
+      videoPortraitId: portrait.id,
+      videoPortraitVersion: portrait.version,
+      sourceAssetId: "video_asset_1",
+      portraitTimelineUnitIds: ["unit_1"],
+      startMs: index * 20_000,
+      endMs: index * 20_000 + durationMs,
+      role: index === 4 ? "payoff" : "transition",
+      semanticSummary: `探索片段 ${index + 1}`,
+      evidenceIds: ["evidence_1"],
+      valueDimensions: ["environment", "transition"],
+      valueScores: [{ dimension: "environment", score: 0.8, evidenceIds: ["evidence_1"] }],
+      suggestedUses: index === 4 ? ["payoff"] : ["transition"],
+      enabled: true,
+      qualityScore: 0.75,
+      integrityRisk: { constraints: [], riskFlags: [], avoidReasons: [] },
+    })));
+
+    const brief = createCreativeBrief({
+      jobId: portrait.jobId,
+      videoPortraitId: portrait.id,
+      objective: "growth",
+      targetPlatforms: ["douyin"],
+    });
+
+    expect(brief.audience).toContain("世界探索");
+    expect(brief.audience).not.toContain("高光操作");
+    expect(brief.outputCount).toBe(2);
+    expect(brief.durationRangeMs).toEqual({ min: 15_000, max: 26_000 });
+    expect(brief.focusPoints).toEqual(expect.arrayContaining(["environment", "transition"]));
   });
 
   test("records user strategy, validates same-source mode and output limits", () => {

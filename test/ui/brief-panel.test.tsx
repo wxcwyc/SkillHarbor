@@ -26,16 +26,90 @@ describe("BriefPanel", () => {
     const onStatusChange = vi.fn();
 
     render(<BriefPanel jobId="job_1" portrait={{ id: "portrait_1", version: 1, status: "confirmed" }} objective="growth" targetPlatform="douyin" onStatusChange={onStatusChange} />);
-    fireEvent.click(await screen.findByRole("button", { name: "生成策略建议" }));
+    fireEvent.click(await screen.findByRole("button", { name: "根据画像生成策略" }));
     expect(await screen.findByDisplayValue("Valorant玩家")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("输出数量"), { target: { value: "2" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存策略" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
     fireEvent.click(screen.getByRole("button", { name: "确认运营策略" }));
 
     await waitFor(() => expect(onStatusChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: "confirmed", outputCount: 2 })));
     const createBody = JSON.parse(fetchMock.mock.calls[1]?.[1]?.body as string);
     expect(createBody).toEqual({ jobId: "job_1", videoPortraitId: "portrait_1", objective: "growth", targetPlatforms: ["douyin"] });
+  });
+
+  test("presents Chinese strategy labels and blocks an infeasible output combination", async () => {
+    const explorationBrief = {
+      ...suggested,
+      audience: "颂钟长鸣玩家及关注世界探索、场景氛围内容的受众",
+      outputCount: 3 as const,
+      focusPoints: ["action", "setup", "payoff", "transition"],
+      strategySource: "user_provided" as const,
+    };
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ briefs: [explorationBrief] }), { status: 200 }),
+    );
+
+    render(
+      <BriefPanel
+        jobId="job_1"
+        portrait={{ id: "portrait_1", version: 1, status: "confirmed" }}
+        objective="growth"
+        targetPlatform="douyin"
+        selectedSliceCount={1}
+        selectedDurationMs={10_000}
+      />,
+    );
+
+    await screen.findByDisplayValue("颂钟长鸣玩家及关注世界探索、场景氛围内容的受众");
+    expect(screen.getAllByText("涨粉引流").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("抖音").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "关键过程" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "内容建立" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "结果呈现" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "空间转换" })).toBeInTheDocument();
+    expect(screen.queryByText("action")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("当前 1 个片段约 10 秒");
+    expect(screen.getByRole("button", { name: "确认运营策略" })).toBeDisabled();
+  });
+
+  test("preserves a legacy non-social platform while editing", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        briefs: [{ ...suggested, targetPlatforms: ["local"], strategySource: "user_provided" }],
+      }), { status: 200 }),
+    );
+
+    render(
+      <BriefPanel
+        jobId="job_1"
+        portrait={{ id: "portrait_1", version: 1, status: "confirmed" }}
+        objective="growth"
+        targetPlatform="local"
+      />,
+    );
+
+    expect(await screen.findByLabelText("目标平台")).toHaveValue("local");
+    expect(screen.getByRole("option", { name: "本地输出" })).toBeInTheDocument();
+  });
+
+  test("allows a backend-valid brief with no explicit focus points to be confirmed", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        briefs: [{ ...suggested, focusPoints: [], strategySource: "user_provided" }],
+      }), { status: 200 }),
+    );
+
+    render(
+      <BriefPanel
+        jobId="job_1"
+        portrait={{ id: "portrait_1", version: 1, status: "confirmed" }}
+        objective="growth"
+        targetPlatform="douyin"
+      />,
+    );
+
+    expect(await screen.findByRole("button", { name: "确认运营策略" })).toBeEnabled();
   });
 });

@@ -2862,6 +2862,265 @@ textarea:focus-visible {
   font-weight: 700;
 }
 
+.videoops-brief-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  color: var(--editor-text);
+  background: #181b1f;
+}
+
+.videoops-brief-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 15px 16px 13px;
+  border-bottom: 1px solid var(--editor-line);
+  background: #1b1f24;
+}
+
+.videoops-brief-heading > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.videoops-brief-heading span {
+  color: #e48a63;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.videoops-brief-heading strong {
+  font-size: 15px;
+}
+
+.videoops-brief-heading p,
+.videoops-brief-section-title p {
+  margin: 0;
+  color: var(--editor-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.videoops-brief-heading b {
+  flex: 0 0 auto;
+  padding: 4px 7px;
+  border: 1px solid rgba(228, 111, 63, 0.3);
+  border-radius: 4px;
+  color: #f0a07c;
+  font-size: 10px;
+}
+
+.videoops-brief-context {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  border-bottom: 1px solid var(--editor-line);
+  background: var(--editor-line);
+}
+
+.videoops-brief-context > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 9px 11px;
+  background: #15181c;
+}
+
+.videoops-brief-context span,
+.videoops-brief-field,
+.videoops-brief-overlap {
+  color: var(--editor-muted);
+  font-size: 10px;
+}
+
+.videoops-brief-context strong {
+  overflow: hidden;
+  color: #e8eaec;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.videoops-brief-loading,
+.videoops-brief-create,
+.videoops-brief-body {
+  padding: 14px;
+}
+
+.videoops-brief-loading {
+  color: var(--editor-muted);
+  font-size: 11px;
+}
+
+.videoops-brief-create,
+.videoops-brief-body {
+  display: grid;
+  align-content: start;
+  gap: 13px;
+}
+
+.videoops-brief-create .videoops-primary-action {
+  min-height: 38px;
+}
+
+.videoops-brief-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.videoops-brief-grid.is-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.videoops-brief-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.videoops-brief-panel input:not([type="range"]),
+.videoops-brief-panel select,
+.videoops-brief-panel textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--editor-line);
+  border-radius: 4px;
+  background: #111418;
+  color: var(--editor-text);
+  font: 11px/1.4 inherit;
+}
+
+.videoops-brief-panel input:not([type="range"]),
+.videoops-brief-panel select {
+  min-height: 32px;
+  padding: 0 8px;
+}
+
+.videoops-brief-panel textarea {
+  min-height: 58px;
+  padding: 8px;
+  resize: vertical;
+}
+
+.videoops-brief-panel :disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
+.videoops-brief-output,
+.videoops-brief-focus {
+  display: grid;
+  gap: 9px;
+  padding-top: 12px;
+  border-top: 1px solid var(--editor-line);
+}
+
+.videoops-brief-section-title {
+  display: grid;
+  gap: 3px;
+}
+
+.videoops-brief-section-title > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.videoops-brief-section-title strong {
+  font-size: 12px;
+}
+
+.videoops-brief-section-title span {
+  color: #e49a78;
+  font-size: 10px;
+}
+
+.videoops-brief-overlap {
+  display: grid;
+  gap: 5px;
+}
+
+.videoops-brief-overlap > span {
+  display: flex;
+  justify-content: space-between;
+}
+
+.videoops-brief-overlap b {
+  color: #e8eaec;
+}
+
+.videoops-brief-overlap input {
+  width: 100%;
+  accent-color: var(--editor-accent);
+}
+
+.videoops-brief-focus-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.videoops-brief-focus-options button {
+  min-height: 29px;
+  padding: 0 9px;
+  border: 1px solid var(--editor-line);
+  border-radius: 4px;
+  background: #121519;
+  color: var(--editor-muted);
+  font: 600 10px/1 inherit;
+  cursor: pointer;
+}
+
+.videoops-brief-focus-options button[aria-pressed="true"] {
+  border-color: rgba(228, 111, 63, 0.52);
+  background: rgba(228, 111, 63, 0.12);
+  color: #f2aa89;
+}
+
+.videoops-brief-warning,
+.videoops-brief-error {
+  margin: 0;
+  padding: 9px 10px;
+  border-left: 2px solid #dc7750;
+  background: rgba(220, 119, 80, 0.09);
+  color: #efb096;
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.videoops-brief-error {
+  border-left-color: #d85e5e;
+  color: #ef9a9a;
+}
+
+.videoops-brief-actions {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr);
+  gap: 7px;
+  margin: 0 -14px -14px;
+  padding: 11px 14px 13px;
+  border-top: 1px solid var(--editor-line);
+  background: #1b1f24;
+}
+
+.videoops-brief-actions button {
+  min-height: 38px;
+  border: 1px solid var(--editor-line);
+  border-radius: 4px;
+  background: #24282d;
+  color: var(--editor-text);
+  font: 600 11px/1 inherit;
+  cursor: pointer;
+}
+
 .videoops-stage-workspace .videoops-analysis-stage {
   display: grid;
   grid-template-columns: 250px minmax(0, 1fr);
@@ -3683,6 +3942,14 @@ textarea:focus-visible {
   .videoops-inspector-tabs { grid-template-columns: repeat(7, minmax(52px, 1fr)); }
   .videoops-source-timeline-header > div:first-child { gap: 8px; }
   .videoops-source-timeline-header span { display: none; }
+  .videoops-brief-context,
+  .videoops-brief-grid,
+  .videoops-brief-grid.is-three {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .videoops-brief-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 

@@ -1,4 +1,5 @@
 import { requestProviderStructuredJson } from "../../llm/provider";
+import { creativeFocusLabel, objectiveLabel } from "../brief/presentation";
 import { refreshCreativeBriefStaleness } from "../brief/service";
 import type { CreativeBrief } from "../brief/types";
 import { generateCampaignCandidates } from "../candidates/service";
@@ -130,7 +131,8 @@ function deterministicOutputs(candidates: CampaignCandidate[], brief: CreativeBr
       if (duration([...selected, candidate]) > brief.durationRangeMs.max && selected.length > 0) continue;
       selected.push(candidate);
     }
-    const angleBase = brief.focusPoints[index % Math.max(brief.focusPoints.length, 1)] ?? selected[0]!.role;
+    const angleKey = brief.focusPoints[index % Math.max(brief.focusPoints.length, 1)] ?? selected[0]!.role;
+    const angleBase = creativeFocusLabel(angleKey);
     const angle = `${angleBase}视角`;
     const reused = selected.filter((candidate) => (used.get(candidate.id) ?? 0) > 0);
     for (const candidate of selected) used.set(candidate.id, (used.get(candidate.id) ?? 0) + 1);
@@ -138,7 +140,7 @@ function deterministicOutputs(candidates: CampaignCandidate[], brief: CreativeBr
     return {
       id: `campaign_output_${index + 1}`,
       angle,
-      hypothesis: `${angle}更容易让${brief.audience}完成${brief.objective}目标`,
+      hypothesis: `${angle}更容易让${brief.audience}完成${objectiveLabel(brief.objective)}目标`,
       targetPlatform: platform,
       durationTargetMs: duration(selected),
       timeline: selected.map(toTimeline),

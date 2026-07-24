@@ -2,6 +2,13 @@
 
 import React, { useEffect, useState } from "react";
 
+import {
+  creativeFocusLabel,
+  OBJECTIVE_LABELS,
+  objectiveLabel,
+  platformLabel,
+} from "../../video/brief/presentation";
+
 export type BriefPanelValue = {
   id: string;
   version: number;
@@ -26,29 +33,86 @@ type Props = {
   portrait: { id: string; version: number; status: string } | null;
   objective: string;
   targetPlatform: string;
+  selectedSliceCount?: number;
+  selectedDurationMs?: number;
   onStatusChange?: (brief: BriefPanelValue | null) => void;
 };
 
-export function BriefPanel({ jobId, portrait, objective, targetPlatform, onStatusChange }: Props) {
+const SOCIAL_PLATFORMS = ["douyin", "xiaohongshu", "bilibili", "youtube", "tiktok"];
+
+function formatDuration(ms: number) {
+  const seconds = Math.round(ms / 1000);
+  return seconds >= 60
+    ? `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`
+    : `${seconds} 秒`;
+}
+
+function recommendedOutputCount(sliceCount: number, durationMs: number): 1 | 2 | 3 {
+  if (sliceCount >= 7 && durationMs >= 75_000) return 3;
+  if (sliceCount >= 4 && durationMs >= 30_000) return 2;
+  return 1;
+}
+
+function feasibilityIssue(input: {
+  selectedSliceCount?: number;
+  selectedDurationMs?: number;
+  outputCount: number;
+  minSeconds: number;
+  overlap: number;
+}) {
+  if (input.selectedSliceCount === undefined || input.selectedDurationMs === undefined) return null;
+  const material = `当前 ${input.selectedSliceCount} 个片段约 ${formatDuration(input.selectedDurationMs)}`;
+  if (input.selectedSliceCount === 0 || input.selectedDurationMs <= 0) {
+    return `${material}，请先返回内容切片选择可用片段。`;
+  }
+  if (input.outputCount > input.selectedSliceCount) {
+    return `${material}，不足以形成 ${input.outputCount} 个彼此独立的输出。`;
+  }
+  const minimumUniqueDurationMs = input.minSeconds * 1000
+    * (1 + Math.max(0, input.outputCount - 1) * (1 - input.overlap));
+  if (input.selectedDurationMs < minimumUniqueDurationMs) {
+    return `${material}，无法在当前重复上限下生成 ${input.outputCount} 个至少 ${input.minSeconds} 秒的输出。`;
+  }
+  return null;
+}
+
+export function BriefPanel({
+  jobId,
+  portrait,
+  objective,
+  targetPlatform,
+  selectedSliceCount,
+  selectedDurationMs,
+  onStatusChange,
+}: Props) {
   const [brief, setBrief] = useState<BriefPanelValue | null>(null);
+  const [selectedObjective, setSelectedObjective] = useState(objective);
+  const [selectedPlatform, setSelectedPlatform] = useState(targetPlatform);
   const [audience, setAudience] = useState("");
   const [outputCount, setOutputCount] = useState<1 | 2 | 3>(1);
   const [minSeconds, setMinSeconds] = useState(15);
   const [maxSeconds, setMaxSeconds] = useState(45);
-  const [focusPoints, setFocusPoints] = useState("");
+  const [focusPoints, setFocusPoints] = useState<string[]>([]);
+  const [availableFocusPoints, setAvailableFocusPoints] = useState<string[]>([]);
+  const [overlap, setOverlap] = useState(0.65);
   const [tone, setTone] = useState("");
   const [cta, setCta] = useState("");
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   function apply(next: BriefPanelValue | null) {
     setBrief(next);
+    setSelectedObjective(next?.objective ?? objective);
+    setSelectedPlatform(next?.targetPlatforms[0] ?? targetPlatform);
     setAudience(next?.audience ?? "");
     setOutputCount(next?.outputCount ?? 1);
     setMinSeconds(Math.round((next?.durationRangeMs.min ?? 15_000) / 1000));
     setMaxSeconds(Math.round((next?.durationRangeMs.max ?? 45_000) / 1000));
-    setFocusPoints(next?.focusPoints.join("、") ?? "");
+    setFocusPoints(next?.focusPoints ?? []);
+    setAvailableFocusPoints(next?.focusPoints ?? []);
+    setOverlap(next?.maxCrossOutputOverlap ?? 0.65);
     setTone(next?.tone ?? "");
     setCta(next?.cta ?? "");
     setDirty(false);
@@ -62,13 +126,21 @@ export function BriefPanel({ jobId, portrait, objective, targetPlatform, onStatu
       return;
     }
     let cancelled = false;
+    setLoading(true);
     void fetch(`/api/video/briefs?jobId=${encodeURIComponent(jobId)}`)
       .then(async (response) => response.ok ? response.json() : Promise.reject(new Error("运营策略加载失败")))
       .then((body: { briefs?: BriefPanelValue[] }) => {
         if (!cancelled) apply(body.briefs?.find((item) => item.videoPortraitId === portrait.id) ?? null);
       })
-      .catch((reason) => { if (!cancelled) setError(reason instanceof Error ? reason.message : "运营策略加载失败"); });
-    return () => { cancelled = true; };
+      .catch((reason) => {
+        if (!cancelled) setError(reason instanceof Error ? reason.message : "运营策略加载失败");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [jobId, portrait?.id, portrait?.status, onStatusChange]);
 
   async function createSuggestion() {
@@ -79,7 +151,12 @@ export function BriefPanel({ jobId, portrait, objective, targetPlatform, onStatu
       const response = await fetch("/api/video/briefs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jobId, videoPortraitId: portrait.id, objective, targetPlatforms: [targetPlatform] }),
+        body: JSON.stringify({
+          jobId,
+          videoPortraitId: portrait.id,
+          objective: selectedObjective,
+          targetPlatforms: [selectedPlatform],
+        }),
       });
       const body = await response.json() as { brief?: BriefPanelValue; message?: string; error?: string };
       if (!response.ok || !body.brief) throw new Error(body.message ?? body.error ?? "运营策略生成失败");
@@ -117,73 +194,213 @@ export function BriefPanel({ jobId, portrait, objective, targetPlatform, onStatu
   }
 
   const editable = brief?.status === "needs_confirmation";
+  const recommendedCount = selectedSliceCount !== undefined && selectedDurationMs !== undefined
+    ? recommendedOutputCount(selectedSliceCount, selectedDurationMs)
+    : null;
+  const platformOptions = SOCIAL_PLATFORMS.includes(selectedPlatform)
+    ? SOCIAL_PLATFORMS
+    : [selectedPlatform, ...SOCIAL_PLATFORMS].filter(Boolean);
+  const issue = feasibilityIssue({
+    selectedSliceCount,
+    selectedDurationMs,
+    outputCount,
+    minSeconds,
+    overlap,
+  });
+  const valid = audience.trim().length > 0
+    && minSeconds > 0
+    && maxSeconds >= minSeconds
+    && !issue;
+
+  function toggleFocus(value: string) {
+    if (!editable) return;
+    change(() => setFocusPoints((current) =>
+      current.includes(value) ? current.filter((item) => item !== value) : [...current, value]
+    ));
+  }
+
   return (
-    <section style={s.root} aria-label="运营策略">
-      <div style={s.heading}>
-        <strong>运营策略</strong>
-        <span>{brief ? brief.status === "confirmed" ? `已确认 v${brief.version}` : brief.status === "stale" ? "已失效" : "待确认" : "未生成"}</span>
+    <section className="videoops-brief-panel" aria-label="运营策略">
+      <header className="videoops-brief-heading">
+        <div>
+          <span>画像与切片驱动</span>
+          <strong>运营策略</strong>
+          <p>确定这批素材要为谁、在哪个平台、以什么角度生成成片。</p>
+        </div>
+        <b>{brief ? brief.status === "confirmed" ? `已确认 v${brief.version}` : brief.status === "stale" ? "已失效" : "待确认" : "未生成"}</b>
+      </header>
+
+      <div className="videoops-brief-context" aria-label="策略上下文">
+        <div><span>运营目标</span><strong>{objectiveLabel(selectedObjective)}</strong></div>
+        <div><span>目标平台</span><strong>{platformLabel(selectedPlatform)}</strong></div>
+        <div>
+          <span>可用素材</span>
+          <strong>{selectedSliceCount ?? 0} 段 · {formatDuration(selectedDurationMs ?? 0)}</strong>
+        </div>
       </div>
-      {!brief ? (
-        <button type="button" style={s.primary} disabled={busy || !jobId || portrait?.status !== "confirmed"} onClick={() => void createSuggestion()}>
-          {busy ? "生成中..." : "生成策略建议"}
-        </button>
-      ) : (
-        <>
-          {brief.status === "stale" ? <p style={s.error}>画像已变化：{brief.staleReason ?? "请重新生成策略"}</p> : null}
-          <label style={s.field}>目标受众
-            <input aria-label="目标受众" style={s.control} disabled={!editable} value={audience} onChange={(event) => change(() => setAudience(event.target.value))} />
-          </label>
-          <div style={s.grid}>
-            <label style={s.field}>输出数量
-              <select aria-label="输出数量" style={s.control} disabled={!editable} value={outputCount} onChange={(event) => change(() => setOutputCount(Number(event.target.value) as 1 | 2 | 3))}>
-                <option value={1}>1 个</option><option value={2}>2 个</option><option value={3}>3 个</option>
+
+      {loading ? <div className="videoops-brief-loading" role="status">正在恢复运营策略...</div> : null}
+
+      {!loading && !brief ? (
+        <div className="videoops-brief-create">
+          <div className="videoops-brief-grid">
+            <label>运营目标
+              <select aria-label="运营目标" value={selectedObjective} onChange={(event) => setSelectedObjective(event.target.value)}>
+                {Object.entries(OBJECTIVE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </label>
-            <label style={s.field}>重复上限
-              <input aria-label="重复上限" style={s.control} disabled value={`${Math.round(brief.maxCrossOutputOverlap * 100)}%`} />
+            <label>目标平台
+              <select aria-label="目标平台" value={selectedPlatform} onChange={(event) => setSelectedPlatform(event.target.value)}>
+                {platformOptions.map((value) => <option key={value} value={value}>{platformLabel(value)}</option>)}
+              </select>
             </label>
           </div>
-          <div style={s.grid}>
-            <label style={s.field}>最短秒数
-              <input aria-label="最短秒数" type="number" min={1} style={s.control} disabled={!editable} value={minSeconds} onChange={(event) => change(() => setMinSeconds(Number(event.target.value)))} />
+          <button
+            type="button"
+            className="videoops-primary-action"
+            disabled={busy || !jobId || portrait?.status !== "confirmed"}
+            onClick={() => void createSuggestion()}
+          >
+            {busy ? "生成中..." : "根据画像生成策略"}
+          </button>
+        </div>
+      ) : null}
+
+      {!loading && brief ? (
+        <div className="videoops-brief-body">
+          {brief.status === "stale" ? <p className="videoops-brief-error">画像已变化：{brief.staleReason ?? "请重新生成策略"}</p> : null}
+
+          <label className="videoops-brief-field">目标受众
+            <textarea
+              aria-label="目标受众"
+              disabled={!editable}
+              value={audience}
+              onChange={(event) => change(() => setAudience(event.target.value))}
+            />
+          </label>
+
+          <div className="videoops-brief-grid">
+            <label className="videoops-brief-field">运营目标
+              <select
+                aria-label="运营目标"
+                disabled={!editable}
+                value={selectedObjective}
+                onChange={(event) => change(() => setSelectedObjective(event.target.value))}
+              >
+                {Object.entries(OBJECTIVE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
             </label>
-            <label style={s.field}>最长秒数
-              <input aria-label="最长秒数" type="number" min={1} style={s.control} disabled={!editable} value={maxSeconds} onChange={(event) => change(() => setMaxSeconds(Number(event.target.value)))} />
+            <label className="videoops-brief-field">目标平台
+              <select
+                aria-label="目标平台"
+                disabled={!editable}
+                value={selectedPlatform}
+                onChange={(event) => change(() => setSelectedPlatform(event.target.value))}
+              >
+                {platformOptions.map((value) => <option key={value} value={value}>{platformLabel(value)}</option>)}
+              </select>
             </label>
           </div>
-          <label style={s.field}>剪辑关注点
-            <input aria-label="剪辑关注点" style={s.control} disabled={!editable} value={focusPoints} onChange={(event) => change(() => setFocusPoints(event.target.value))} />
-          </label>
-          <label style={s.field}>表达语气
-            <input aria-label="表达语气" style={s.control} disabled={!editable} value={tone} onChange={(event) => change(() => setTone(event.target.value))} />
-          </label>
-          <label style={s.field}>行动引导
-            <input aria-label="行动引导" style={s.control} disabled={!editable} value={cta} onChange={(event) => change(() => setCta(event.target.value))} />
-          </label>
-          {editable ? (
-            <div style={s.actions}>
-              <button type="button" style={s.secondary} disabled={busy || !dirty || !audience.trim() || minSeconds > maxSeconds} onClick={() => void patch({
-                audience: audience.trim(), outputCount, durationRangeMs: { min: minSeconds * 1000, max: maxSeconds * 1000 },
-                focusPoints: focusPoints.split(/[，,、]+/).map((item) => item.trim()).filter(Boolean), tone: tone.trim(), cta: cta.trim(),
-              })}>保存策略</button>
-              <button type="button" style={s.primary} disabled={busy || dirty} onClick={() => void patch({ action: "confirm" })}>确认运营策略</button>
+
+          <section className="videoops-brief-output" aria-label="输出结构">
+            <div className="videoops-brief-section-title">
+              <div><strong>输出结构</strong><span>系统建议 {recommendedCount ?? outputCount} 个</span></div>
+              <p>数量越多，越需要足够的独立片段和更低的内容重复。</p>
             </div>
+            <div className="videoops-brief-grid is-three">
+              <label className="videoops-brief-field">输出数量
+                <select aria-label="输出数量" disabled={!editable} value={outputCount} onChange={(event) => change(() => setOutputCount(Number(event.target.value) as 1 | 2 | 3))}>
+                  <option value={1}>1 个</option>
+                  <option value={2}>2 个</option>
+                  <option value={3}>3 个</option>
+                </select>
+              </label>
+              <label className="videoops-brief-field">最短秒数
+                <input aria-label="最短秒数" type="number" min={1} disabled={!editable} value={minSeconds} onChange={(event) => change(() => setMinSeconds(Number(event.target.value)))} />
+              </label>
+              <label className="videoops-brief-field">最长秒数
+                <input aria-label="最长秒数" type="number" min={1} disabled={!editable} value={maxSeconds} onChange={(event) => change(() => setMaxSeconds(Number(event.target.value)))} />
+              </label>
+            </div>
+            <label className="videoops-brief-overlap">
+              <span>跨成片重复上限 <b>{Math.round(overlap * 100)}%</b></span>
+              <input
+                aria-label="重复上限"
+                type="range"
+                min="0"
+                max="0.9"
+                step="0.05"
+                disabled={!editable}
+                value={overlap}
+                onChange={(event) => change(() => setOverlap(Number(event.target.value)))}
+              />
+            </label>
+          </section>
+
+          <section className="videoops-brief-focus" aria-label="剪辑关注点">
+            <div className="videoops-brief-section-title">
+              <div><strong>剪辑关注点</strong><span>可多选</span></div>
+              <p>这些标签会参与候选片段排序，但不会覆盖视频证据。</p>
+            </div>
+            <div className="videoops-brief-focus-options">
+              {availableFocusPoints.map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={focusPoints.includes(value)}
+                  disabled={!editable}
+                  onClick={() => toggleFocus(value)}
+                >
+                  {creativeFocusLabel(value)}
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <div className="videoops-brief-grid">
+            <label className="videoops-brief-field">表达语气
+              <input aria-label="表达语气" disabled={!editable} value={tone} onChange={(event) => change(() => setTone(event.target.value))} />
+            </label>
+            <label className="videoops-brief-field">行动引导
+              <input aria-label="行动引导" disabled={!editable} value={cta} onChange={(event) => change(() => setCta(event.target.value))} />
+            </label>
+          </div>
+
+          {issue ? <p className="videoops-brief-warning" role="alert">{issue}</p> : null}
+
+          {editable ? (
+            <footer className="videoops-brief-actions">
+              <button
+                type="button"
+                disabled={busy || !dirty || !valid}
+                onClick={() => void patch({
+                  audience: audience.trim(),
+                  objective: selectedObjective,
+                  targetPlatforms: [selectedPlatform],
+                  outputCount,
+                  durationRangeMs: { min: minSeconds * 1000, max: maxSeconds * 1000 },
+                  focusPoints,
+                  maxCrossOutputOverlap: overlap,
+                  tone: tone.trim(),
+                  cta: cta.trim(),
+                })}
+              >
+                保存修改
+              </button>
+              <button
+                type="button"
+                className="videoops-primary-action"
+                disabled={busy || dirty || !valid}
+                onClick={() => void patch({ action: "confirm" })}
+              >
+                确认运营策略
+              </button>
+            </footer>
           ) : null}
-        </>
-      )}
-      {error ? <p style={s.error}>{error}</p> : null}
+        </div>
+      ) : null}
+
+      {error ? <p className="videoops-brief-error" role="alert">{error}</p> : null}
     </section>
   );
 }
-
-const s: Record<string, React.CSSProperties> = {
-  root: { display: "flex", flexDirection: "column", gap: 8, padding: 12, borderTop: "1px solid rgba(255,255,255,0.08)" },
-  heading: { display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, color: "rgba(255,255,255,0.72)" },
-  field: { display: "grid", gap: 4, fontSize: 11, color: "rgba(255,255,255,0.48)" },
-  grid: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 },
-  control: { width: "100%", minWidth: 0, height: 30, borderRadius: 4, border: "1px solid rgba(255,255,255,0.12)", background: "#201814", color: "inherit", padding: "0 8px", fontSize: 12 },
-  actions: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 },
-  primary: { minHeight: 30, border: 0, borderRadius: 4, background: "#bf5a36", color: "white", fontWeight: 600, fontSize: 11, cursor: "pointer" },
-  secondary: { minHeight: 30, border: "1px solid rgba(255,255,255,0.12)", borderRadius: 4, background: "rgba(255,255,255,0.06)", color: "inherit", fontSize: 11, cursor: "pointer" },
-  error: { margin: 0, fontSize: 11, color: "#ef8e82" },
-};

@@ -1758,6 +1758,10 @@ export function VideoEditor({
                     portrait={activePortrait}
                     objective={objective}
                     targetPlatform={targetPlatform}
+                    selectedSliceCount={sourceSlices.filter((slice) => slice.enabled !== false).length}
+                    selectedDurationMs={sourceSlices
+                      .filter((slice) => slice.enabled !== false)
+                      .reduce((sum, slice) => sum + Math.max(0, slice.endMs - slice.startMs), 0)}
                     onStatusChange={handleBriefStatusChange}
                   />
                   {activeBrief?.status === "confirmed" ? (
