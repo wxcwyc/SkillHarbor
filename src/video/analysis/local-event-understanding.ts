@@ -10,7 +10,7 @@ import type {
 import { resolveVideoOpsLlmConnection } from "../llm-connection";
 import { eventFrameReferences, type EventFrameGroup } from "./event-frame-groups";
 
-const PROMPT_VERSION = "local-event-v3";
+const PROMPT_VERSION = "local-event-v4";
 const cache = new Map<string, VideoLocalEventObservation>();
 const ALLOWED_USES = new Set(["hook", "context", "proof", "payoff", "transition"]);
 
@@ -74,6 +74,45 @@ function useScores(value: unknown): VideoLocalEventObservation["useScores"] {
 
 function cleanText(value: unknown, limit: number) {
   return typeof value === "string" && value.trim() ? value.trim().slice(0, limit) : undefined;
+}
+
+function trimFieldText(value: string, limit: number) {
+  const cleaned = value.trim().replace(/[。；;]+$/u, "").trim();
+  return cleaned ? cleaned.slice(0, limit) : "";
+}
+
+function normalizeSubject(value: unknown) {
+  const text = cleanText(value, 240) ?? "";
+  return trimFieldText(text.replace(/^(?:主体|subject)\s*[：:]\s*/iu, ""), 120);
+}
+
+function normalizeAction(value: unknown) {
+  const source = cleanText(value, 640) ?? "";
+  if (!source) return "";
+  let action = source;
+  const actionMarker = /(?:^|[；;。])\s*(?:动作中|事件中|动作过程)\s*[：，,:]?\s*/u.exec(action);
+  if (actionMarker) {
+    action = action.slice(actionMarker.index + actionMarker[0].length);
+  } else {
+    action = action
+      .replace(/^(?:动作|action)\s*[：:]\s*/iu, "")
+      .replace(/^(?:事件前|动作前)\s*[：，,:][^；;。]*[；;。]\s*/u, "");
+  }
+  const resultMarkerIndex = action.search(/[；;。]\s*(?:结果|事件后|动作后)\s*[：，,:]?/u);
+  if (resultMarkerIndex >= 0) action = action.slice(0, resultMarkerIndex);
+  return trimFieldText(action, 240);
+}
+
+function normalizeResult(value: unknown) {
+  const text = cleanText(value, 480) ?? "";
+  return trimFieldText(
+    text.replace(/^(?:结果|事件后|动作后|result)\s*[：，,:]?\s*/iu, ""),
+    240,
+  );
+}
+
+function comparableText(value: string) {
+  return value.toLocaleLowerCase().replace(/[\s，。！？!?、:：;；'"“”‘’()[\]{}_-]+/gu, "");
 }
 
 function hasChineseText(value: string | undefined) {
@@ -143,10 +182,16 @@ function validateObservation(input: {
     evidenceIds.some((id) => !allowedEvidenceIds.has(id))
   ) return null;
 
-  const subject = cleanText(raw.subject, 120) ?? "";
-  const action = cleanText(raw.action, 240) ?? "";
-  const result = cleanText(raw.result, 240) ?? "";
-  if (!subject || !action || !result || !hasChineseText(`${subject}${action}${result}`)) return null;
+  const subject = normalizeSubject(raw.subject);
+  const action = normalizeAction(raw.action);
+  const result = normalizeResult(raw.result);
+  if (
+    !subject ||
+    !action ||
+    !result ||
+    comparableText(action) === comparableText(result) ||
+    !hasChineseText(`${subject}${action}${result}`)
+  ) return null;
   const recommendedUses = uniqueStrings(raw.recommendedUses, 5).filter((value) => ALLOWED_USES.has(value));
   return {
     id: `local_${candidate.id}`,
@@ -229,6 +274,10 @@ export function createLocalEventUnderstandingService(dependencies: {
           "只能引用输入提供的证据 ID，事件时间必须位于候选区间内。",
           "明确标注不确定性，不得推断画面中未出现的动作。",
           "所有面向用户的自然语言字段必须使用简体中文；专有名词可保留原文。",
+          "subject 只能填写事件主体，不得包含动作、结果或分析过程。",
+          "action 只能描述核心动作，不得包含动作前的铺垫、动作后的结果，也不得重复 result。",
+          "result 只能描述动作后可验证的状态变化；若没有明确结果，应简洁说明未见明确结果。",
+          "subject、action、result 不得包含“事件前”“动作中”“结果”等分析阶段模板词。",
           "根据可验证内容给出内容、事件、情绪、运营标签，以及高光、开场、证明、收束、转化、上下文六维 0 到 1 评分。",
           "返回 JSON {startMs,endMs,subject,action,result,evidenceIds,confidence,uncertainty,eventType,valueDimensions,recommendedUses,avoidReasons,contentTags,eventTags,emotionTags,operationalTags,useScores,bestUse,notGoodFor,editHint}。",
         ].join("\n"),

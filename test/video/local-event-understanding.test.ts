@@ -89,6 +89,8 @@ describe("local event understanding", () => {
     expect(payload.frameReferences.map((frame: { role: string }) => frame.role)).toEqual(["before", "peak", "after"]);
     expect(options.imageUrls).toHaveLength(3);
     expect(options.systemPrompt).toContain("简体中文");
+    expect(options.systemPrompt).toContain("action 只能描述核心动作");
+    expect(options.systemPrompt).toContain("不得包含“事件前”“动作中”“结果”");
     expect(result.observations[0]).toMatchObject({
       eventCandidateId: "event_1",
       evidenceIds: ["signal_event_1", "transcript_inside"],
@@ -203,5 +205,61 @@ describe("local event understanding", () => {
       "missing_action: invalid_local_event_output",
       "missing_result: invalid_local_event_output",
     ]);
+  });
+
+  test("extracts the core action from phase narration and keeps result separate", async () => {
+    const event = candidate("phase_narration");
+    const understand = createLocalEventUnderstandingService({
+      resolveConnection: () => connection,
+      requestStructuredJson: vi.fn(async () => ({
+        ok: true,
+        data: {
+          subject: "披着斗篷的游戏角色",
+          action: "事件前，角色在石质拱门之间移动；动作中，角色进入靠海的木质栈道并继续朝灯塔方向前进，从一名站立人物身旁经过；结果，角色到达更靠近灯塔的平台通道位置。",
+          result: "结果：角色位置前移并接近灯塔附近区域，未见明确互动。",
+          startMs: 10_000,
+          endMs: 15_000,
+          confidence: 0.84,
+          evidenceIds: ["signal_phase_narration"],
+        },
+      })),
+    });
+
+    const result = await understand({
+      events: [{ candidate: event, frameGroup: frameGroup(event) }],
+      transcriptSegments: [],
+    });
+
+    expect(result.observations[0]).toMatchObject({
+      action: "角色进入靠海的木质栈道并继续朝灯塔方向前进，从一名站立人物身旁经过",
+      result: "角色位置前移并接近灯塔附近区域，未见明确互动",
+    });
+  });
+
+  test("rejects an event when action and result repeat the same statement", async () => {
+    const event = candidate("duplicate_fields");
+    const understand = createLocalEventUnderstandingService({
+      resolveConnection: () => connection,
+      requestStructuredJson: vi.fn(async () => ({
+        ok: true,
+        data: {
+          subject: "游戏角色",
+          action: "角色进入城镇广场",
+          result: "结果：角色进入城镇广场。",
+          startMs: 10_000,
+          endMs: 15_000,
+          confidence: 0.84,
+          evidenceIds: ["signal_duplicate_fields"],
+        },
+      })),
+    });
+
+    const result = await understand({
+      events: [{ candidate: event, frameGroup: frameGroup(event) }],
+      transcriptSegments: [],
+    });
+
+    expect(result.observations).toEqual([]);
+    expect(result.warnings).toContain("duplicate_fields: invalid_local_event_output");
   });
 });
