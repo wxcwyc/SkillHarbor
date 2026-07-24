@@ -164,6 +164,12 @@ function getEditorSourceMode(videoId: string): EditorSourceMode {
   return "youtube";
 }
 
+function getAnalysisDepth(analysisPolicyVersion?: string): "standard" | "deep" | undefined {
+  if (analysisPolicyVersion === "videoops.analysis.deep.v1") return "deep";
+  if (analysisPolicyVersion === "videoops.analysis.standard.v1") return "standard";
+  return undefined;
+}
+
 export function VideoEditor({
   videoId,
   initialKeywords,
@@ -838,13 +844,14 @@ export function VideoEditor({
     keywords?: string;
     fallbackMode?: "uniform_summary";
     researchMode?: "auto" | "off";
+    depth?: "standard" | "deep";
   }) => {
     setGenerating(true);
     setGenerateError(null);
     try {
       if (sourceMode === "video-asset") {
         if (opts?.force) {
-          await analyzeVideoAsset(true, opts.researchMode);
+          await analyzeVideoAsset(true, opts.researchMode, opts.depth);
           return;
         }
         if (!activeAnalysisId) {
@@ -1557,7 +1564,14 @@ export function VideoEditor({
                   <strong>分析进度与日志</strong>
                 </div>
                 {analysisState !== "running" ? (
-                  <button type="button" style={s.miniBtn} onClick={() => void handleGenerateHighlights(activeAnalysisId ? { force: true } : undefined)} disabled={generating}>
+                  <button
+                    type="button"
+                    style={s.miniBtn}
+                    onClick={() => void handleGenerateHighlights(activeAnalysisId
+                      ? { force: true, depth: getAnalysisDepth(analysisBundle?.analysisPolicyVersion) }
+                      : undefined)}
+                    disabled={generating}
+                  >
                     {activeAnalysisId ? "重新分析" : "开始分析"}
                   </button>
                 ) : null}

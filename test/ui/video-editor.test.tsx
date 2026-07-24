@@ -15,6 +15,80 @@ afterEach(() => {
 });
 
 describe("VideoEditor", () => {
+  test("preserves the active analysis depth when rerunning analysis", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url === "/api/video/assets?assetId=video_asset_deep") {
+        return new Response(JSON.stringify({ asset: {
+          id: "video_asset_deep",
+          source: "direct",
+          originalUrl: "https://cdn.example.com/deep.mp4",
+          platformMetadata: { playbackUrl: "https://cdn.example.com/deep.mp4" },
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/clip-assets?assetId=video_asset_deep") return new Response(JSON.stringify({ clipAssets: [] }), { status: 200 });
+      if (url === "/api/video/plans?assetId=video_asset_deep") return new Response(JSON.stringify({ plans: [] }), { status: 200 });
+      if (url === "/api/video/analyses/analysis_deep") {
+        return new Response(JSON.stringify({ bundle: {
+          id: "analysis_deep",
+          assetId: "video_asset_deep",
+          analysisPolicyVersion: "videoops.analysis.deep.v1",
+          metadata: { durationMs: 60_000, source: "local" },
+          signals: [],
+          classification: { contentType: "game", confidence: 0.9, reasons: [] },
+          riskSignals: [],
+          createdAt: "2026-07-24T00:00:00.000Z",
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/analyses/analysis_deep/confirmation") {
+        return new Response(JSON.stringify({ confirmation: null }), { status: 200 });
+      }
+      if (url === "/api/video/portraits?jobId=job_deep") return new Response(JSON.stringify({ portraits: [] }), { status: 200 });
+      if (url === "/api/video/briefs?jobId=job_deep") return new Response(JSON.stringify({ briefs: [] }), { status: 200 });
+      if (url === "/api/video/campaigns?jobId=job_deep") return new Response(JSON.stringify({ campaigns: [] }), { status: 200 });
+      if (url.startsWith("/api/video/analyses/progress?")) return new Response(JSON.stringify({ bundle: null }), { status: 200 });
+      if (url === "/api/video/analyze") {
+        const request = JSON.parse(init?.body as string);
+        return new Response(JSON.stringify({
+          bundle: {
+            id: "analysis_deep_rerun",
+            assetId: "video_asset_deep",
+            analysisPolicyVersion: request.depth === "deep"
+              ? "videoops.analysis.deep.v1"
+              : "videoops.analysis.standard.v1",
+            metadata: { durationMs: 60_000, source: "local" },
+            signals: [],
+            classification: { contentType: "game", confidence: 0.9, reasons: [] },
+            riskSignals: [],
+            createdAt: "2026-07-24T00:01:00.000Z",
+          },
+          job: { id: "job_deep" },
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+    });
+
+    render(
+      <VideoEditor
+        videoId="video_asset_deep"
+        initialJobId="job_deep"
+        initialAnalysisId="analysis_deep"
+        workflowStage="analysis"
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "重新分析" }));
+
+    await waitFor(() => {
+      const analyzeCall = fetchMock.mock.calls.find(([input]) => input.toString() === "/api/video/analyze");
+      expect(JSON.parse(analyzeCall?.[1]?.body as string)).toMatchObject({
+        force: true,
+        depth: "deep",
+      });
+    });
+  });
+
   test("polls persisted analysis checkpoints while the analyze request is pending", async () => {
     const fetchMock = vi.mocked(fetch);
     let resolveAnalyze!: (response: Response) => void;
