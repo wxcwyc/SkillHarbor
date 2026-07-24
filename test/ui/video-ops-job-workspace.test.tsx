@@ -29,6 +29,17 @@ vi.mock("../../src/ui/clip/video-editor", () => ({
         portrait: null,
         entityLabel: "Valorant",
       })}>report-ready</button>
+      <button type="button" onClick={() => onWorkflowStateChange?.(videoId, {
+        analysisReady: true,
+        entityConfirmed: true,
+        portraitConfirmed: true,
+        slicesReady: true,
+        briefConfirmed: true,
+        campaignReady: false,
+        bundle: null,
+        portrait: null,
+        entityLabel: "Valorant",
+      })}>report-empty-output</button>
     </div>
   ),
 }));
@@ -113,7 +124,22 @@ describe("VideoOpsJobWorkspace", () => {
     expect(screen.getByRole("button", { name: "视频画像" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "内容切片" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "运营策略" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "剪辑输出" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "成片编辑" })).toBeEnabled();
+  });
+
+  test("keeps final editing locked when a campaign has no editable output", () => {
+    render(
+      <VideoOpsJobWorkspace
+        initialJob={makeJob()}
+        initialSourceAssets={makeAssets()}
+        initialAnalysisIds={{ video_asset_1: "analysis_1" }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "report-empty-output" }));
+
+    expect(screen.getByRole("button", { name: "运营策略" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "成片编辑" })).toBeDisabled();
   });
 
   test("shows truthful per-source statuses and lets the user switch the active editor source", () => {

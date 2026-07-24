@@ -17,6 +17,7 @@ import { VideoEditorToolbar } from "./video-editor-toolbar";
 import type { VideoOpsStage } from "./video-ops-process-panel";
 import type { VideoAnalysisBundle } from "../../video/types";
 import type { OutputPlan, OutputPlanVersion, OutputTimelineV1 } from "../../video/output-plan/types";
+import { platformLabel } from "../../video/brief/presentation";
 import {
   addSubtitle,
   addNarration,
@@ -721,32 +722,89 @@ export function VideoEditor({
     queueOutputSave(next);
   }, [queueOutputSave]);
 
-  const loadOutputPlan = useCallback(async (output: CampaignOutputPayload | undefined) => {
-    applyCampaignOutput(output);
-    setActiveOutputPlan(null);
+  const resetOutputWorkspace = useCallback(() => {
+    if (outputSaveTimerRef.current) {
+      clearTimeout(outputSaveTimerRef.current);
+      outputSaveTimerRef.current = null;
+    }
+    outputSaveSequenceRef.current += 1;
     outputPlanRef.current = null;
     undoRef.current = [];
     redoRef.current = [];
+    setActiveOutputPlan(null);
+    setSelectedOutputId(null);
+    setSelectedClipId(null);
+    setClips([]);
     setOutputVersions([]);
+    setOutputSaveState("idle");
+    setRenderState("idle");
+    setRenderMessage(null);
+    setRenderArtifacts([]);
+    setBgmTrack(null);
+    setBgmUrl("");
+    setBgmVolume(0.3);
+    setBgmFadeInMs(500);
+    setBgmFadeOutMs(800);
+    setSubtitleText("");
+    setNarrationText("");
+    setAspectRatio("16:9");
+    setSubtitleMode("burn_in");
+  }, []);
+
+  const hydrateOutputPlan = useCallback((plan: OutputPlan, preserveVersions = false) => {
+    if (outputSaveTimerRef.current) {
+      clearTimeout(outputSaveTimerRef.current);
+      outputSaveTimerRef.current = null;
+    }
+    outputSaveSequenceRef.current += 1;
+    outputPlanRef.current = plan;
+    undoRef.current = [];
+    redoRef.current = [];
+    setActiveOutputPlan(plan);
+    setSelectedOutputId(plan.id);
+    setSelectedClipId(plan.timeline.clips.find((clip) => clip.enabled)?.id ?? plan.timeline.clips[0]?.id ?? null);
+    setClips(applyPalette(plan.timeline.clips.map((clip) => ({
+      id: clip.id,
+      title: clip.title,
+      startMs: clip.startMs,
+      endMs: clip.endMs,
+    }))).map((clip) => ({
+      ...clip,
+      enabled: plan.timeline.clips.find((item) => item.id === clip.id)?.enabled ?? true,
+    })));
+    const bgm = plan.timeline.audio.bgm;
+    setBgmTrack(bgm ? { url: bgm.url, startMs: bgm.startMs, endMs: bgm.endMs } : null);
+    setBgmUrl(bgm?.url ?? "");
+    setBgmVolume(bgm?.volume ?? 0.3);
+    setBgmFadeInMs(bgm?.fadeInMs ?? 500);
+    setBgmFadeOutMs(bgm?.fadeOutMs ?? 800);
+    setSubtitleText("");
+    setNarrationText("");
+    setAspectRatio(plan.delivery.aspectRatio);
+    setSubtitleMode(plan.delivery.subtitleMode);
+    setOutputSaveState("idle");
+    setRenderState("idle");
+    setRenderMessage(null);
+    setRenderArtifacts([]);
+    if (!preserveVersions) setOutputVersions([]);
+  }, []);
+
+  const resetCampaignOutputState = useCallback(() => {
+    resetOutputWorkspace();
+    setExtraOutputPlans([]);
+    setDeletedOutputIds([]);
+  }, [resetOutputWorkspace]);
+
+  const loadOutputPlan = useCallback(async (output: CampaignOutputPayload | undefined) => {
+    resetOutputWorkspace();
+    applyCampaignOutput(output);
     if (!output) return;
     try {
       const response = await fetch(`/api/video/output-plans/${encodeURIComponent(output.id)}`);
       if (!response.ok) return;
       const body = await response.json() as { outputPlan?: OutputPlan };
       if (!body.outputPlan) return;
-      outputPlanRef.current = body.outputPlan;
-      setActiveOutputPlan(body.outputPlan);
-      setClips(applyPalette(body.outputPlan.timeline.clips.map((clip) => ({ id: clip.id, title: clip.title, startMs: clip.startMs, endMs: clip.endMs })))
-        .map((clip) => ({ ...clip, enabled: body.outputPlan!.timeline.clips.find((item) => item.id === clip.id)?.enabled ?? true })));
-      const bgm = body.outputPlan.timeline.audio.bgm;
-      setBgmTrack(bgm ? { url: bgm.url, startMs: bgm.startMs, endMs: bgm.endMs } : null);
-      if (bgm) {
-        setBgmVolume(bgm.volume);
-        setBgmFadeInMs(bgm.fadeInMs);
-        setBgmFadeOutMs(bgm.fadeOutMs);
-      }
-      setAspectRatio(body.outputPlan.delivery.aspectRatio);
-      setSubtitleMode(body.outputPlan.delivery.subtitleMode);
+      hydrateOutputPlan(body.outputPlan);
       void fetch(`/api/video/output-plans/${encodeURIComponent(output.id)}/versions`)
         .then(async (result) => result.ok ? result.json() : Promise.reject(new Error("versions unavailable")))
         .then((value: { versions?: OutputPlanVersion[] }) => setOutputVersions(value.versions ?? []))
@@ -754,21 +812,11 @@ export function VideoEditor({
     } catch {
       // Campaign output remains previewable when an older server has no OutputPlan endpoint.
     }
-  }, [applyCampaignOutput]);
+  }, [applyCampaignOutput, hydrateOutputPlan, resetOutputWorkspace]);
 
   const applyLoadedOutputPlan = useCallback((plan: OutputPlan) => {
-    outputPlanRef.current = plan;
-    setActiveOutputPlan(plan);
-    setSelectedOutputId(plan.id);
-    setClips(applyPalette(plan.timeline.clips.map((clip) => ({ id: clip.id, title: clip.title, startMs: clip.startMs, endMs: clip.endMs })))
-      .map((clip) => ({ ...clip, enabled: plan.timeline.clips.find((item) => item.id === clip.id)?.enabled ?? true })));
-    const bgm = plan.timeline.audio.bgm;
-    setBgmTrack(bgm ? { url: bgm.url, startMs: bgm.startMs, endMs: bgm.endMs } : null);
-    setAspectRatio(plan.delivery.aspectRatio);
-    setSubtitleMode(plan.delivery.subtitleMode);
-    undoRef.current = [];
-    redoRef.current = [];
-  }, []);
+    hydrateOutputPlan(plan);
+  }, [hydrateOutputPlan]);
 
   const duplicateActiveOutput = useCallback(async () => {
     if (!activeOutputPlan) return;
@@ -777,8 +825,8 @@ export function VideoEditor({
     if (!response.ok || !body.outputPlan) throw new Error(body.error ?? "复制输出方案失败");
     setExtraOutputPlans((current) => [...current.filter((plan) => plan.id !== body.outputPlan!.id), body.outputPlan!]);
     setOutputVersions([]);
-    applyLoadedOutputPlan(body.outputPlan);
-  }, [activeOutputPlan, applyLoadedOutputPlan]);
+    hydrateOutputPlan(body.outputPlan, true);
+  }, [activeOutputPlan, hydrateOutputPlan]);
 
   const deleteActiveOutput = useCallback(async () => {
     if (!activeOutputPlan) return;
@@ -813,15 +861,16 @@ export function VideoEditor({
     applyLoadedOutputPlan(body.outputPlan);
   }, [activeOutputPlan, applyLoadedOutputPlan]);
 
-  const generateVideoAssetCampaign = useCallback(async () => {
-    if (!activeJobId || !activePortrait || !activeBrief) throw new Error("请先完成运营策略确认");
+  const generateVideoAssetCampaign = useCallback(async (briefOverride?: BriefPanelValue) => {
+    const brief = briefOverride ?? activeBrief;
+    if (!activeJobId || !activePortrait || !brief) throw new Error("请先完成运营策略确认");
     const response = await fetch("/api/video/campaigns", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         jobId: activeJobId,
         videoPortraitId: activePortrait.id,
-        creativeBriefId: activeBrief.id,
+        creativeBriefId: brief.id,
       })
     });
     const body = await response.json() as {
@@ -830,13 +879,34 @@ export function VideoEditor({
       message?: string;
     };
     if (!response.ok || !body.campaign) throw new Error(body.message ?? body.error ?? "运营方案生成失败");
+    resetCampaignOutputState();
     setActiveCampaign(body.campaign);
     setCampaigns((current) => [body.campaign!, ...current.filter((campaign) => campaign.id !== body.campaign!.id)]);
-    void loadOutputPlan(body.campaign.outputs[0]);
+    if (body.campaign.outputs[0]) await loadOutputPlan(body.campaign.outputs[0]);
     if (body.campaign.status === "needs_review") {
       setGenerateError("当前画像没有足够的可定位候选，请补充字幕、可信资料或重新分析后再生成。");
+      return;
     }
-  }, [activeBrief, activeJobId, activePortrait, loadOutputPlan]);
+    if (!body.campaign.outputs[0]) {
+      setGenerateError("未生成可编辑输出，请调整运营策略或补充可用片段后重试。");
+      return;
+    }
+    onWorkflowStageRequest?.("edit");
+  }, [activeBrief, activeJobId, activePortrait, loadOutputPlan, onWorkflowStageRequest, resetCampaignOutputState]);
+
+  const generateConfirmedCampaign = useCallback(async (brief: BriefPanelValue) => {
+    setGenerating(true);
+    setGenerateError(null);
+    try {
+      await generateVideoAssetCampaign(brief);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "剪辑方案生成失败";
+      setGenerateError(message);
+      throw error;
+    } finally {
+      setGenerating(false);
+    }
+  }, [generateVideoAssetCampaign]);
 
   useEffect(() => {
     if (!isGenericAsset || !activeJobId) return;
@@ -847,13 +917,14 @@ export function VideoEditor({
         if (cancelled) return;
         const restored = body.campaigns ?? [];
         const current = restored.find((campaign) => campaign.status !== "stale") ?? null;
+        resetCampaignOutputState();
         setCampaigns(restored);
         setActiveCampaign(current);
         void loadOutputPlan(current?.outputs[0]);
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [activeJobId, isGenericAsset, loadOutputPlan]);
+  }, [activeJobId, isGenericAsset, loadOutputPlan, resetCampaignOutputState]);
 
   const handleGenerateHighlights = useCallback(async (opts?: {
     force?: boolean;
@@ -1050,7 +1121,9 @@ export function VideoEditor({
     const outputPlan = outputPlanRef.current;
     if (!outputPlan || !selectedClipId) return;
     try {
-      applyOutputTimeline(splitClip(outputPlan.timeline, selectedClipId, currentMs));
+      const next = splitClip(outputPlan.timeline, selectedClipId, currentMs);
+      setSelectedClipId(next.clips.find((clip) => clip.id.startsWith(`${selectedClipId}_a_`))?.id ?? null);
+      applyOutputTimeline(next);
     } catch (error) {
       setGenerateError(error instanceof Error ? error.message : "切分失败");
     }
@@ -1059,8 +1132,10 @@ export function VideoEditor({
   const deleteSelectedClip = useCallback(() => {
     const outputPlan = outputPlanRef.current;
     if (!outputPlan || !selectedClipId) return;
-    applyOutputTimeline(deleteOutputClip(outputPlan.timeline, selectedClipId));
-    setSelectedClipId(null);
+    const selectedIndex = outputPlan.timeline.clips.findIndex((clip) => clip.id === selectedClipId);
+    const next = deleteOutputClip(outputPlan.timeline, selectedClipId);
+    setSelectedClipId(next.clips[Math.min(Math.max(0, selectedIndex), next.clips.length - 1)]?.id ?? null);
+    applyOutputTimeline(next);
   }, [applyOutputTimeline, selectedClipId]);
 
   const undoOutputEdit = useCallback(() => {
@@ -1134,7 +1209,10 @@ export function VideoEditor({
       portraitConfirmed: activePortrait?.status === "confirmed",
       slicesReady,
       briefConfirmed: activeBrief?.status === "confirmed",
-      campaignReady: Boolean(activeCampaign),
+      campaignReady: activeCampaign?.status === "ready" && (
+        activeCampaign.outputs.some((output) => !deletedOutputIds.includes(output.id)) ||
+        extraOutputPlans.some((output) => !deletedOutputIds.includes(output.id))
+      ),
       bundle: analysisBundle,
       portrait: activePortrait,
       entityLabel: confirmedEntityLabel,
@@ -1147,7 +1225,9 @@ export function VideoEditor({
     analysisBundle,
     analysisState,
     confirmedEntityLabel,
+    deletedOutputIds,
     entityConfirmed,
+    extraOutputPlans,
     onWorkflowStateChange,
     slicesReady,
     videoId,
@@ -1307,18 +1387,17 @@ export function VideoEditor({
     timelineClips.find((clip) => clip.enabled) ??
     timelineClips[0] ??
     null;
+  const activePlanClip = activeOutputPlan?.timeline.clips.find((clip) => clip.id === selectedClipId) ??
+    activeOutputPlan?.timeline.clips.find((clip) => clip.enabled) ??
+    activeOutputPlan?.timeline.clips[0] ??
+    null;
+  const canSplitActivePlanClip = Boolean(
+    activePlanClip &&
+    currentMs - activePlanClip.startMs >= 500 &&
+    activePlanClip.endMs - currentMs >= 500,
+  );
   const timelineH = 28 + 52 * 5;
-  const generateLabel = isGenericAsset
-    ? !activeAnalysisId
-      ? "分析视频"
-      : !entityConfirmed
-        ? "确认分类后继续"
-        : activePortrait?.status !== "confirmed"
-          ? "确认画像后继续"
-          : activeBrief?.status !== "confirmed"
-            ? "确认策略后继续"
-            : "生成运营方案"
-    : "生成高光";
+  const generateLabel = "生成高光";
   const regenerateLabel = isGenericAsset ? "重新分析" : "重新生成高光";
   const showsStage = (target: VideoOpsStage) => !usesStagedWorkflow || workflowStage === target;
   const showEditingTools = !usesStagedWorkflow || workflowStage === "edit";
@@ -1329,7 +1408,7 @@ export function VideoEditor({
       <VideoEditorToolbar
         title={videoId}
         metadata={`${contentType} / ${objective} / ${targetPlatform} / ${toolbarEnabledCount} 个启用片段 / ${toolbarEnabledSec}s`}
-        primaryAction={!usesStagedWorkflow || workflowStage === "edit" ? <button
+        primaryAction={!isGenericAsset && (!usesStagedWorkflow || workflowStage === "edit") ? <button
           style={{
             ...s.generateBtn,
             opacity: generating ? 0.55 : 1,
@@ -1358,7 +1437,7 @@ export function VideoEditor({
             {regenerateLabel}
           </button>
         ) : null}
-        {showEditingTools ? <button
+        {!isGenericAsset && showEditingTools ? <button
           style={{
             ...s.headerSecondaryBtn,
             opacity: enabledClips.length && saveState === "idle" ? 1 : 0.45,
@@ -1369,7 +1448,7 @@ export function VideoEditor({
         >
           {saveState === "saving" ? "保存中..." : saveState === "saved" ? "已保存" : "保存方案"}
         </button> : null}
-        {showEditingTools ? <button
+        {!isGenericAsset && showEditingTools ? <button
           style={{
             ...s.headerSecondaryBtn,
             opacity: enabledClips.length && renderState === "idle" ? 1 : 0.45,
@@ -1385,13 +1464,69 @@ export function VideoEditor({
 
       <div className="videoops-editor-workspace" style={s.workspace}>
         {showEditingTools ? <VideoClipBin enabledCount={enabledClips.length} totalCount={clips.length}>
+          {isGenericAsset && outputCount > 0 ? (
+            <section className="videoops-output-switcher" aria-label="成片方案">
+              <header>
+                <div><span>成片方案</span><strong>{outputCount} 个输出</strong></div>
+                <span>历史方案 {campaigns.length}</span>
+              </header>
+              <div className="videoops-output-list">
+                {visibleCampaignOutputs.map((output, index) => (
+                  <button
+                    key={output.id}
+                    type="button"
+                    className={selectedOutputId === output.id ? "is-active" : ""}
+                    onClick={() => void loadOutputPlan(output)}
+                  >
+                    <span>方案 {index + 1}</span>
+                    <strong>{output.angle}</strong>
+                    <small>{platformLabel(output.targetPlatform)} · {Math.round(output.durationTargetMs / 1000)} 秒</small>
+                  </button>
+                ))}
+                {visibleExtraOutputs.map((output, index) => (
+                  <button
+                    key={output.id}
+                    type="button"
+                    className={selectedOutputId === output.id ? "is-active" : ""}
+                    onClick={() => applyLoadedOutputPlan(output)}
+                  >
+                    <span>副本 {index + 1}</span>
+                    <strong>{output.angle}</strong>
+                    <small>{platformLabel(output.targetPlatform)} · {Math.round(output.timeline.clips.reduce((sum, clip) => sum + Math.max(0, clip.endMs - clip.startMs), 0) / 1000)} 秒</small>
+                  </button>
+                ))}
+              </div>
+              {activeOutputPlan ? (
+                <details className="videoops-output-menu">
+                  <summary>输出操作</summary>
+                  <div>
+                    <button type="button" disabled={outputSaveState === "saving"} onClick={() => void handleSave()}>创建版本</button>
+                    <button type="button" disabled={outputSaveState === "saving"} onClick={() => void duplicateActiveOutput().catch((error) => setGenerateError(error instanceof Error ? error.message : "复制失败"))}>复制输出</button>
+                    <button type="button" disabled={outputSaveState === "saving"} onClick={() => void deleteActiveOutput().catch((error) => setGenerateError(error instanceof Error ? error.message : "删除失败"))}>删除输出</button>
+                  </div>
+                  {outputVersions.length ? (
+                    <div className="videoops-output-versions" aria-label="输出历史版本">
+                      <span>恢复历史版本</span>
+                      {outputVersions.map((version) => (
+                        <button key={version.id} type="button" onClick={() => void restoreOutputVersion(version.id).catch((error) => setGenerateError(error instanceof Error ? error.message : "恢复失败"))}>
+                          v{version.version} · r{version.revision}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </details>
+              ) : null}
+            </section>
+          ) : null}
           {clips.length === 0 ? (
             <div style={s.emptyState}>
               <p style={s.emptyHint}>{isGenericAsset ? "暂无剪辑候选片段" : "暂无高光片段"}</p>
               <p style={s.hintText}>
                 {activeCampaign?.status === "needs_review" || latestPlan?.status === "needs_review"
                   ? "当前画像没有找到可靠的时间证据。"
-                  : `点击顶部“${generateLabel}”后，候选片段会出现在这里和下方时间轴。`}
+                  : isGenericAsset
+                    ? "当前输出没有可编辑片段，请返回运营策略调整方案后重新生成。"
+                    : `点击顶部“${generateLabel}”后，候选片段会出现在这里和下方时间轴。`}
               </p>
               {!isGenericAsset && latestPlan?.status === "needs_review" ? (
                 <button
@@ -1520,8 +1655,6 @@ export function VideoEditor({
               <div style={s.editActions}>
                 <button type="button" style={s.miniBtn} disabled={!undoRef.current.length} onClick={undoOutputEdit}>撤销</button>
                 <button type="button" style={s.miniBtn} disabled={!redoRef.current.length} onClick={redoOutputEdit}>重做</button>
-                <button type="button" style={s.miniBtn} disabled={!selectedClipId} onClick={splitSelectedClip}>切分</button>
-                <button type="button" style={s.miniBtn} disabled={!selectedClipId} onClick={deleteSelectedClip}>删除</button>
                 <span style={s.saveIndicator}>{outputSaveState === "saving" ? "自动保存中" : outputSaveState === "saved" ? "已自动保存" : outputSaveState === "error" ? "保存失败" : `r${activeOutputPlan.revision}`}</span>
               </div>
             ) : null}
@@ -1530,6 +1663,7 @@ export function VideoEditor({
 
         <VideoEditorInspector
           editing={showEditingTools}
+          campaignMode={isGenericAsset}
           renderPanel={(tab) => <VideoEditorOutputPanel
             tab={tab}
             plan={activeOutputPlan}
@@ -1564,6 +1698,34 @@ export function VideoEditor({
             onRender={() => void handleRender()}
           />}
         >
+          {isGenericAsset && showEditingTools ? (
+            <section className="videoops-property-panel" aria-label="片段设置">
+              {activePlanClip ? (
+                <>
+                  <div className="videoops-property-heading">
+                    <span>当前片段</span>
+                    <strong>{activePlanClip.title}</strong>
+                    <small>{fmtMs(activePlanClip.startMs)} - {fmtMs(activePlanClip.endMs)}</small>
+                  </div>
+                  <div className="videoops-property-summary">
+                    <span>{activePlanClip.role}</span>
+                    <span>{activePlanClip.evidenceIds.length} 条证据</span>
+                  </div>
+                  {activePlanClip.reason ? <p>{activePlanClip.reason}</p> : null}
+                  <div className="videoops-property-row">
+                    <button type="button" disabled={!canSplitActivePlanClip} onClick={splitSelectedClip}>在播放头切分</button>
+                    <button type="button" onClick={deleteSelectedClip}>删除片段</button>
+                  </div>
+                  {!canSplitActivePlanClip ? <p>将播放头移到片段内部后可切分。</p> : null}
+                </>
+              ) : (
+                <div className="videoops-inspector-empty">
+                  <strong>未选择片段</strong>
+                  <p>从左侧素材列表或时间轴选择一个片段。</p>
+                </div>
+              )}
+            </section>
+          ) : null}
           {isGenericAsset && showsStage("source_context") ? (
             <SourceContextPanel
               jobId={activeJobId}
@@ -1622,7 +1784,7 @@ export function VideoEditor({
               ) : null}
             </section>
           ) : null}
-          {(!isGenericAsset || (activeCampaign && showEditingTools)) ? <section style={s.tabSection}>
+          {!isGenericAsset ? <section style={s.tabSection}>
             <div style={s.panelHeader}>
               <strong>方案设置</strong>
               <span>{latestPlan?.id ? "已生成" : "未生成"}</span>
@@ -1769,68 +1931,9 @@ export function VideoEditor({
                       if (clip) handleSelectClip(clip);
                     }}
                     onStatusChange={handleBriefStatusChange}
+                    onGeneratePlan={generateConfirmedCampaign}
                   />
-                  {activeBrief?.status === "confirmed" ? (
-                    <section style={s.tabSection} aria-label="生成运营成片">
-                      <p style={s.hintText}>策略已确认。系统将对已启用切片进行语义排序，并生成一个或多个平台输出。</p>
-                      <button type="button" style={s.generateBtn} disabled={generating} onClick={() => void handleGenerateHighlights()}>{generating ? "生成中..." : "生成运营成片"}</button>
-                    </section>
-                  ) : null}
                 </>
-              ) : null}
-              {outputCount && showEditingTools ? (
-                <section style={s.tabSection} aria-label="运营输出">
-                  <div style={s.inlineHeader}>
-                    <label style={s.label}>运营输出</label>
-                    <span style={s.statVal}>{outputCount} 个</span>
-                  </div>
-                  <div style={s.segControl}>
-                    {visibleCampaignOutputs.map((output, index) => (
-                      <button
-                        key={output.id}
-                        type="button"
-                        style={{ ...s.segBtn, ...(selectedOutputId === output.id ? s.segBtnActive : {}) }}
-                        onClick={() => void loadOutputPlan(output)}
-                      >
-                        方案 {index + 1}
-                      </button>
-                    ))}
-                    {visibleExtraOutputs.map((output, index) => (
-                      <button
-                        key={output.id}
-                        type="button"
-                        style={{ ...s.segBtn, ...(selectedOutputId === output.id ? s.segBtnActive : {}) }}
-                        onClick={() => applyLoadedOutputPlan(output)}
-                      >
-                        副本 {index + 1}
-                      </button>
-                    ))}
-                  </div>
-                  {activeOutputPlan ? (
-                      <div style={s.outputSummary}>
-                        <strong>{activeOutputPlan.angle}</strong>
-                        <span>{activeOutputPlan.hypothesis}</span>
-                        <p>{activeOutputPlan.caption}</p>
-                        <small>{activeOutputPlan.cta}</small>
-                      </div>
-                  ) : null}
-                  {activeOutputPlan ? (
-                    <div style={s.inlineActions}>
-                      <button type="button" style={s.secondaryBtn} disabled={outputSaveState === "saving"} onClick={() => void duplicateActiveOutput().catch((error) => setGenerateError(error instanceof Error ? error.message : "复制失败"))}>复制输出</button>
-                      <button type="button" style={s.miniBtn} disabled={outputSaveState === "saving"} onClick={() => void deleteActiveOutput().catch((error) => setGenerateError(error instanceof Error ? error.message : "删除失败"))}>删除输出</button>
-                    </div>
-                  ) : null}
-                  {outputVersions.length ? (
-                    <div style={s.outputSummary} aria-label="输出历史版本">
-                      <span>历史版本</span>
-                      {outputVersions.map((version) => (
-                        <button key={version.id} type="button" style={s.miniBtn} onClick={() => void restoreOutputVersion(version.id).catch((error) => setGenerateError(error instanceof Error ? error.message : "恢复失败"))}>
-                          v{version.version} · r{version.revision}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-                </section>
               ) : null}
             </>
           ) : null}

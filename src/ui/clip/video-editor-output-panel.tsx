@@ -3,12 +3,12 @@
 import React from "react";
 
 import type { OutputDeliveryMetadata, OutputPlan } from "../../video/output-plan/types";
-import type { InspectorTab } from "./video-editor-inspector";
+import type { InspectorPanelTab } from "./video-editor-inspector";
 
 type Artifact = { kind: "video" | "subtitle" | "voiceover" | "delivery"; downloadUrl: string };
 
 type Props = {
-  tab: Exclude<InspectorTab, "方案">;
+  tab: InspectorPanelTab;
   plan: OutputPlan | null;
   subtitleText: string;
   subtitleStyle: "clean" | "emphasis" | "minimal";
@@ -77,14 +77,27 @@ export function VideoEditorOutputPanel(props: Props) {
     {plan ? <><label>原声音量 {Math.round(plan.timeline.audio.originalVolume * 100)}%<input aria-label="原声音量" type="range" min={0} max={1} step={0.05} value={plan.timeline.audio.originalVolume} onChange={(event) => props.onOriginalVolumeChange(Number(event.target.value))} /></label><label>BGM 音量 {Math.round(props.bgmVolume * 100)}%<input aria-label="BGM 音量" type="range" min={0} max={1} step={0.05} value={props.bgmVolume} onChange={(event) => props.onBgmVolumeChange(Number(event.target.value))} /></label></> : null}
   </section>;
 
+  if (props.tab === "音频") return <section className="videoops-property-panel" aria-label="音频设置">
+    <strong>配音</strong>
+    <label>配音音量 {Math.round(plan!.timeline.audio.voiceoverVolume * 100)}%<input aria-label="配音音量" type="range" min={0} max={1} step={0.05} value={plan!.timeline.audio.voiceoverVolume} onChange={(event) => props.onVoiceoverVolumeChange(Number(event.target.value))} /></label>
+    {plan!.timeline.narration.length
+      ? plan!.timeline.narration.map((item) => <div key={item.id} className="videoops-property-item is-stacked"><strong>{item.text}</strong><small>{item.voiceover?.status === "ready" ? "配音已就绪" : item.voiceover?.status === "failed" ? "配音失败" : item.voiceover?.status === "degraded" ? "TTS 不可用，导出时保留原声" : "导出时生成配音"}</small></div>)
+      : <p>先在“解说”中添加脚本</p>}
+    <strong>背景音乐与原声</strong>
+    <label>背景音乐 URL<input aria-label="背景音乐 URL" type="url" value={props.bgmUrl} onChange={(event) => props.onBgmUrlChange(event.target.value)} placeholder="https://.../music.mp3" /></label>
+    <div className="videoops-property-row"><button type="button" disabled={!props.bgmUrl.trim()} onClick={props.onApplyBgm}>应用 BGM</button><button type="button" disabled={!plan!.timeline.audio.bgm} onClick={props.onRemoveBgm}>移除</button></div>
+    <label>原声音量 {Math.round(plan!.timeline.audio.originalVolume * 100)}%<input aria-label="原声音量" type="range" min={0} max={1} step={0.05} value={plan!.timeline.audio.originalVolume} onChange={(event) => props.onOriginalVolumeChange(Number(event.target.value))} /></label>
+    <label>BGM 音量 {Math.round(props.bgmVolume * 100)}%<input aria-label="BGM 音量" type="range" min={0} max={1} step={0.05} value={props.bgmVolume} onChange={(event) => props.onBgmVolumeChange(Number(event.target.value))} /></label>
+  </section>;
+
   if (props.tab === "画面") return <section className="videoops-property-panel" aria-label="画面设置"><span>画幅比例</span><div className="videoops-property-row">{(["16:9", "9:16", "1:1"] as const).map((ratio) => <button type="button" aria-pressed={props.aspectRatio === ratio} key={ratio} onClick={() => props.onAspectRatioChange(ratio)}>{ratio}</button>)}</div></section>;
 
-  return <section className="videoops-property-panel" aria-label="导出交付">
+  return <section className="videoops-property-panel" aria-label={props.tab === "发布" ? "发布设置" : "导出交付"}>
     <label>发布标题<input aria-label="发布标题" value={plan!.delivery.title} onChange={(event) => props.onDeliveryChange({ ...plan!.delivery, title: event.target.value })} /></label>
     <label>发布描述<textarea aria-label="发布描述" value={plan!.delivery.description} onChange={(event) => props.onDeliveryChange({ ...plan!.delivery, description: event.target.value })} /></label>
     <label>标签<input aria-label="发布标签" value={plan!.delivery.tags.join(", ")} onChange={(event) => props.onDeliveryChange({ ...plan!.delivery, tags: event.target.value.split(/[,，]/).map((value) => value.trim()).filter(Boolean) })} /></label>
     {plan!.timeline.subtitles.length ? <div className="videoops-property-row"><button type="button" aria-pressed={props.subtitleMode === "burn_in"} onClick={() => props.onSubtitleModeChange("burn_in")}>烧录字幕</button><button type="button" aria-pressed={props.subtitleMode === "sidecar"} onClick={() => props.onSubtitleModeChange("sidecar")}>独立字幕</button></div> : null}
-    <button type="button" disabled={props.renderBusy} onClick={props.onRender}>{props.renderBusy ? "渲染中..." : "渲染交付包"}</button>
+    <button type="button" disabled={props.renderBusy} onClick={props.onRender}>{props.renderBusy ? "渲染中..." : props.tab === "发布" ? "导出成片" : "渲染交付包"}</button>
     {props.renderMessage ? <p>{props.renderMessage}</p> : null}
     {props.artifacts.length ? <div className="videoops-property-downloads" aria-label="渲染产物">{props.artifacts.map((artifact) => <a key={`${artifact.kind}-${artifact.downloadUrl}`} href={artifact.downloadUrl}>{artifact.kind === "video" ? "下载 MP4" : artifact.kind === "subtitle" ? "下载字幕" : artifact.kind === "voiceover" ? "下载配音" : "下载发布清单"}</a>)}</div> : null}
   </section>;

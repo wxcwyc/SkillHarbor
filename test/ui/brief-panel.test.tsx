@@ -57,17 +57,19 @@ describe("BriefPanel", () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ brief: { ...suggested, outputCount: 2, strategySource: "user_provided" } }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ brief: { ...suggested, outputCount: 2, strategySource: "user_provided", status: "confirmed" } }), { status: 200 }));
     const onStatusChange = vi.fn();
+    const onGeneratePlan = vi.fn();
 
-    render(<BriefPanel jobId="job_1" portrait={{ id: "portrait_1", version: 1, status: "confirmed" }} objective="growth" targetPlatform="douyin" onStatusChange={onStatusChange} />);
+    render(<BriefPanel jobId="job_1" portrait={{ id: "portrait_1", version: 1, status: "confirmed" }} objective="growth" targetPlatform="douyin" onStatusChange={onStatusChange} onGeneratePlan={onGeneratePlan} />);
     fireEvent.click(await screen.findByRole("button", { name: "根据画像生成策略" }));
     expect(await screen.findByDisplayValue("Valorant玩家")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("输出数量"), { target: { value: "2" } });
     fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
-    fireEvent.click(screen.getByRole("button", { name: "确认运营策略" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认策略并生成剪辑方案" }));
 
     await waitFor(() => expect(onStatusChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: "confirmed", outputCount: 2 })));
+    expect(onGeneratePlan).toHaveBeenCalledWith(expect.objectContaining({ status: "confirmed", outputCount: 2 }));
     const createBody = JSON.parse(fetchMock.mock.calls[1]?.[1]?.body as string);
     expect(createBody).toEqual({ jobId: "job_1", videoPortraitId: "portrait_1", objective: "growth", targetPlatforms: ["douyin"] });
   });
@@ -92,6 +94,7 @@ describe("BriefPanel", () => {
         targetPlatform="douyin"
         selectedSliceCount={1}
         selectedDurationMs={10_000}
+        onGeneratePlan={vi.fn()}
       />,
     );
 
@@ -104,7 +107,7 @@ describe("BriefPanel", () => {
     expect(screen.getByRole("button", { name: "空间转换" })).toBeInTheDocument();
     expect(screen.queryByText("action")).not.toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("当前 1 个片段约 10 秒");
-    expect(screen.getByRole("button", { name: "确认运营策略" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "确认策略并生成剪辑方案" })).toBeDisabled();
   });
 
   test("preserves a legacy non-social platform while editing", async () => {
@@ -140,9 +143,31 @@ describe("BriefPanel", () => {
         portrait={{ id: "portrait_1", version: 1, status: "confirmed" }}
         objective="growth"
         targetPlatform="douyin"
+        onGeneratePlan={vi.fn()}
       />,
     );
 
-    expect(await screen.findByRole("button", { name: "确认运营策略" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "确认策略并生成剪辑方案" })).toBeEnabled();
+  });
+
+  test("generates an edit plan from an already confirmed strategy", async () => {
+    const confirmed = { ...suggested, status: "confirmed" as const };
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ briefs: [confirmed] }), { status: 200 }),
+    );
+    const onGeneratePlan = vi.fn();
+
+    render(
+      <BriefPanel
+        jobId="job_1"
+        portrait={{ id: "portrait_1", version: 1, status: "confirmed" }}
+        objective="growth"
+        targetPlatform="douyin"
+        onGeneratePlan={onGeneratePlan}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "生成剪辑方案" }));
+    expect(onGeneratePlan).toHaveBeenCalledWith(confirmed);
   });
 });

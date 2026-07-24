@@ -40,6 +40,7 @@ type Props = {
   selectedSliceId?: string;
   onSelectSlice?: (slice: SlicePreviewItem) => void;
   onStatusChange?: (brief: BriefPanelValue | null) => void;
+  onGeneratePlan?: (brief: BriefPanelValue) => Promise<void> | void;
 };
 
 const SOCIAL_PLATFORMS = ["douyin", "xiaohongshu", "bilibili", "youtube", "tiktok"];
@@ -91,6 +92,7 @@ export function BriefPanel({
   selectedSliceId,
   onSelectSlice,
   onStatusChange,
+  onGeneratePlan,
 }: Props) {
   const [brief, setBrief] = useState<BriefPanelValue | null>(null);
   const [selectedObjective, setSelectedObjective] = useState(objective);
@@ -176,7 +178,7 @@ export function BriefPanel({
   }
 
   async function patch(body: Record<string, unknown>) {
-    if (!brief) return;
+    if (!brief) return null;
     setBusy(true);
     setError(null);
     try {
@@ -188,8 +190,37 @@ export function BriefPanel({
       const payload = await response.json() as { brief?: BriefPanelValue; error?: string };
       if (!response.ok || !payload.brief) throw new Error(payload.error ?? "运营策略更新失败");
       apply(payload.brief);
+      return payload.brief;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "运营策略更新失败");
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmAndGenerate() {
+    const confirmed = await patch({ action: "confirm" });
+    if (!confirmed || !onGeneratePlan) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onGeneratePlan(confirmed);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "剪辑方案生成失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function generatePlan() {
+    if (!brief || !onGeneratePlan) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onGeneratePlan(brief);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "剪辑方案生成失败");
     } finally {
       setBusy(false);
     }
@@ -413,9 +444,21 @@ export function BriefPanel({
                 type="button"
                 className="videoops-primary-action"
                 disabled={busy || dirty || !valid}
-                onClick={() => void patch({ action: "confirm" })}
+                onClick={() => void confirmAndGenerate()}
               >
-                确认运营策略
+                {busy ? "生成中..." : onGeneratePlan ? "确认策略并生成剪辑方案" : "确认运营策略"}
+              </button>
+            </footer>
+          ) : null}
+          {brief.status === "confirmed" && onGeneratePlan ? (
+            <footer className="videoops-brief-actions is-single">
+              <button
+                type="button"
+                className="videoops-primary-action"
+                disabled={busy || !valid}
+                onClick={() => void generatePlan()}
+              >
+                {busy ? "生成中..." : "生成剪辑方案"}
               </button>
             </footer>
           ) : null}

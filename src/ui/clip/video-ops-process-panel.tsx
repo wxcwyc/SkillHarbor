@@ -8,7 +8,7 @@ const STAGES: Array<{ id: VideoOpsStage; label: string }> = [
   { id: "portrait", label: "视频画像" },
   { id: "slices", label: "内容切片" },
   { id: "campaign", label: "运营策略" },
-  { id: "edit", label: "剪辑输出" },
+  { id: "edit", label: "成片编辑" },
 ];
 
 export function VideoOpsProcessPanel(props: {

@@ -220,11 +220,43 @@ describe("VideoEditor", () => {
     expect(screen.getByRole("complementary", { name: "片段素材" })).toBeInTheDocument();
     expect(screen.getByRole("complementary", { name: "编辑检查器" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "多轨时间轴" })).toBeInTheDocument();
-    for (const tab of ["方案", "字幕", "解说", "配音", "音乐", "画面", "导出"]) {
+    for (const tab of ["字幕", "解说", "音频", "画面", "发布"]) {
       expect(screen.getByRole("tab", { name: tab })).toBeInTheDocument();
     }
+    expect(screen.queryByRole("tab", { name: "方案" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "生成运营方案" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "保存方案" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "导出 MP4" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "来源资料" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "内容理解进度" })).not.toBeInTheDocument();
+  });
+
+  test("keeps the legacy YouTube editor controls and highlight API", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url.startsWith("/api/youtube/highlights/timeline?")) {
+        return new Response(JSON.stringify({}), { status: 200 });
+      }
+      if (url.startsWith("/api/youtube/highlights?") && !init?.method) {
+        return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
+      }
+      if (url === "/api/youtube/highlights" && init?.method === "POST") {
+        return new Response(JSON.stringify({ clips: [{ id: "legacy_1", title: "旧版高光", startMs: 0, endMs: 8_000 }] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+    });
+
+    render(<VideoEditor videoId="youtube_legacy_123" />);
+
+    for (const tab of ["方案", "配音", "音乐", "导出"]) {
+      expect(screen.getByRole("tab", { name: tab })).toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "生成高光" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith("/api/youtube/highlights", expect.objectContaining({ method: "POST" }));
+    });
+    expect((await screen.findAllByText("旧版高光")).length).toBeGreaterThan(0);
   });
 
   test("keeps the video preview mounted while the restored source stage hides later workflow panels", async () => {
@@ -386,7 +418,7 @@ describe("VideoEditor", () => {
         portraitConfirmed: true,
         slicesReady: true,
         briefConfirmed: true,
-        campaignReady: true,
+        campaignReady: false,
         entityLabel: "Valorant",
       }));
     });
@@ -521,6 +553,7 @@ describe("VideoEditor", () => {
 
   test("routes generic video assets through VideoOps APIs instead of YouTube highlight APIs", async () => {
     const fetchMock = vi.mocked(fetch);
+    let campaignGeneration = 0;
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url === "/api/video/assets?assetId=video_asset_123") {
@@ -593,6 +626,34 @@ describe("VideoEditor", () => {
           maxCrossOutputOverlap: 0.65, tone: "紧凑可信", cta: "关注获取复盘", strategySource: "user_provided",
         }] }), { status: 200, headers: { "content-type": "application/json" } });
       }
+      if (url === "/api/video/slices?jobId=videoops_job_123&portraitId=portrait_1") {
+        return new Response(JSON.stringify({ slices: [
+          {
+            id: "slice_1",
+            sourceAssetId: "video_asset_123",
+            videoPortraitId: "portrait_1",
+            startMs: 0,
+            endMs: 12_000,
+            role: "hook",
+            semanticSummary: "残局反杀",
+            valueDimensions: ["hook"],
+            suggestedUses: ["growth"],
+            enabled: true,
+          },
+          {
+            id: "slice_2",
+            sourceAssetId: "video_asset_123",
+            videoPortraitId: "portrait_1",
+            startMs: 12_000,
+            endMs: 22_000,
+            role: "proof",
+            semanticSummary: "残局决策",
+            valueDimensions: ["proof"],
+            suggestedUses: ["growth"],
+            enabled: true,
+          },
+        ] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
       if (url === "/api/video/campaigns?jobId=videoops_job_123") {
         return new Response(JSON.stringify({ campaigns: [] }), { status: 200, headers: { "content-type": "application/json" } });
       }
@@ -617,6 +678,25 @@ describe("VideoEditor", () => {
         );
       }
       if (url === "/api/video/campaigns" && init?.method === "POST") {
+        campaignGeneration += 1;
+        if (campaignGeneration === 3) {
+          return new Response(JSON.stringify({ campaign: {
+            id: "campaign_3",
+            status: "ready",
+            outputs: [],
+          } }), { status: 200 });
+        }
+        if (campaignGeneration === 2) {
+          return new Response(JSON.stringify({ campaign: {
+            id: "campaign_2",
+            status: "ready",
+            outputs: [{
+              id: "output_4", angle: "新方案", hypothesis: "新策略", targetPlatform: "douyin", durationTargetMs: 9_000,
+              timeline: [{ candidateId: "candidate_4", title: "新方案片段", startMs: 20_000, endMs: 29_000, role: "hook" }],
+              hook: "新钩子", storyline: ["hook"], caption: "新文案", cta: "关注", riskNotes: [], diversityNotes: [],
+            }],
+          } }), { status: 200 });
+        }
         return new Response(
           JSON.stringify({
             campaign: {
@@ -636,20 +716,33 @@ describe("VideoEditor", () => {
           { status: 200, headers: { "content-type": "application/json" } }
         );
       }
-      if (url === "/api/video/output-plans/output_1" || url === "/api/video/output-plans/output_2") {
+      if (url === "/api/video/output-plans/output_1" || url === "/api/video/output-plans/output_2" || url === "/api/video/output-plans/output_4") {
         const second = url.endsWith("output_2");
-        const clip = second
+        const fourth = url.endsWith("output_4");
+        const clip = fourth
+          ? { id: "candidate_4", candidateId: "candidate_4", sourceAssetId: "video_asset_123", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_4"], evidenceIds: ["evidence_4"], startMs: 20_000, endMs: 29_000, role: "hook", title: "新方案片段", reason: "新策略", riskFlags: [], enabled: true }
+          : second
           ? { id: "candidate_2", candidateId: "candidate_2", sourceAssetId: "video_asset_123", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_2"], evidenceIds: ["evidence_2"], startMs: 12_000, endMs: 22_000, role: "proof", title: "残局决策", reason: "决策清晰", riskFlags: [], enabled: true }
           : { id: "candidate_1", candidateId: "candidate_1", sourceAssetId: "video_asset_123", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_1"], evidenceIds: ["evidence_1"], startMs: 0, endMs: 12_000, role: "hook", title: "残局反杀", reason: "冲突强", riskFlags: [], enabled: true };
         const requestBody = init?.method === "PATCH" ? JSON.parse(init.body as string) : null;
         return new Response(JSON.stringify({ outputPlan: {
-          id: second ? "output_2" : "output_1", campaignId: "campaign_1", campaignVersion: 1, jobId: "videoops_job_123",
+          id: fourth ? "output_4" : second ? "output_2" : "output_1", campaignId: fourth ? "campaign_2" : "campaign_1", campaignVersion: 1, jobId: "videoops_job_123",
           revision: requestBody ? requestBody.expectedRevision + 1 : 1, schemaVersion: 1, status: "active", sourceAssetIds: ["video_asset_123"],
-          angle: second ? "决策视角" : "操作视角", hypothesis: "测试假设", targetPlatform: "douyin", hook: "钩子", storyline: [clip.role], caption: "文案", cta: "关注", riskNotes: [], diversityNotes: [],
+          angle: fourth ? "新方案" : second ? "决策视角" : "操作视角", hypothesis: "测试假设", targetPlatform: "douyin", hook: "钩子", storyline: [clip.role], caption: "文案", cta: "关注", riskNotes: [], diversityNotes: [],
           timeline: requestBody?.timeline ?? { schemaVersion: 1, clips: [clip], subtitles: [], narration: [], audio: { originalVolume: 1, voiceoverVolume: 1, bgm: null } },
-          delivery: requestBody?.delivery ?? { title: second ? "残局决策" : "残局反杀", description: "关键操作复盘", tags: ["游戏"], aspectRatio: "9:16", subtitleMode: "burn_in", publicationChecklist: ["检查事实"] },
+          delivery: requestBody?.delivery ?? { title: fourth ? "新方案片段" : second ? "残局决策" : "残局反杀", description: "关键操作复盘", tags: ["游戏"], aspectRatio: "9:16", subtitleMode: "burn_in", publicationChecklist: ["检查事实"] },
           createdAt: "2026-07-16T00:00:00.000Z", updatedAt: "2026-07-16T00:00:01.000Z",
         } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url === "/api/video/output-plans/output_2/duplicate" && init?.method === "POST") {
+        return new Response(JSON.stringify({ outputPlan: {
+          id: "output_3", campaignId: "campaign_1", campaignVersion: 1, jobId: "videoops_job_123",
+          revision: 1, schemaVersion: 1, status: "active", sourceAssetIds: ["video_asset_123"],
+          angle: "BGM 版本", hypothesis: "测试副本状态", targetPlatform: "douyin", hook: "钩子", storyline: ["proof"], caption: "文案", cta: "关注", riskNotes: [], diversityNotes: [],
+          timeline: { schemaVersion: 1, clips: [{ id: "candidate_3", candidateId: "candidate_3", sourceAssetId: "video_asset_123", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_3"], evidenceIds: ["evidence_3"], startMs: 12_000, endMs: 22_000, role: "proof", title: "BGM 片段", reason: "验证状态", riskFlags: [], enabled: true }], subtitles: [], narration: [], audio: { originalVolume: 0.8, voiceoverVolume: 0.9, bgm: { url: "https://cdn.example.com/new-bgm.mp3", volume: 0.25, startMs: 0, endMs: 10_000, fadeInMs: 300, fadeOutMs: 600 } } },
+          delivery: { title: "BGM 版本", description: "副本", tags: ["游戏"], aspectRatio: "9:16", subtitleMode: "burn_in", publicationChecklist: ["检查事实"] },
+          createdAt: "2026-07-16T00:00:00.000Z", updatedAt: "2026-07-16T00:00:01.000Z",
+        } }), { status: 201 });
       }
       if (url === "/api/video/output-plans/output_1/versions" || url === "/api/video/output-plans/output_2/versions") {
         if (init?.method === "POST") {
@@ -672,7 +765,26 @@ describe("VideoEditor", () => {
       return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
     });
 
-    render(<VideoEditor videoId="video_asset_123" initialJobId="videoops_job_123" initialAnalysisId="analysis_1" />);
+    const onWorkflowStageRequest = vi.fn();
+    const onWorkflowStateChange = vi.fn();
+    function Harness() {
+      const [stage, setStage] = React.useState<"campaign" | "edit">("campaign");
+      return <>
+        <button type="button" onClick={() => setStage("campaign")}>测试返回策略</button>
+        <VideoEditor
+          videoId="video_asset_123"
+          initialJobId="videoops_job_123"
+          initialAnalysisId="analysis_1"
+          workflowStage={stage}
+          onWorkflowStateChange={onWorkflowStateChange}
+          onWorkflowStageRequest={(next) => {
+            onWorkflowStageRequest(next);
+            if (next === "edit") setStage("edit");
+          }}
+        />
+      </>;
+    }
+    render(<Harness />);
 
     await Promise.resolve();
     expect(fetchMock.mock.calls.map(([input]) => input.toString()).join("\n")).not.toContain(
@@ -684,27 +796,38 @@ describe("VideoEditor", () => {
       "https://cdn.example.com/demo.mp4"
     );
     expect(screen.getByRole("link", { name: "素材库" })).toHaveAttribute("href", "/clip/library");
-    expect(screen.getByRole("complementary", { name: "片段素材" })).toBeInTheDocument();
-    expect(screen.getByRole("complementary", { name: "编辑检查器" })).toBeInTheDocument();
-    expect(await screen.findByText("历史沉淀片段")).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "工作流控制" })).toBeInTheDocument();
 
-    const generateButton = await screen.findByRole("button", { name: "生成运营方案" });
+    const generateButton = await screen.findByRole("button", { name: "生成剪辑方案" });
     fireEvent.click(generateButton);
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith("/api/video/campaigns", expect.objectContaining({ method: "POST" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/video/campaigns", expect.objectContaining({ method: "POST" }));
     });
+    expect(onWorkflowStageRequest).toHaveBeenCalledWith("edit");
+    expect(screen.queryByText("生成运营成片")).not.toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "片段素材" })).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "编辑检查器" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "片段" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("region", { name: "片段设置" })).toHaveTextContent("残局反杀");
+    expect(screen.getByRole("region", { name: "片段设置" })).toHaveTextContent("0:00 - 0:12");
+    const preview = screen.getByLabelText("视频预览");
+    Object.defineProperty(preview, "currentTime", { configurable: true, value: 6 });
+    fireEvent.timeUpdate(preview);
+    fireEvent.click(screen.getByRole("button", { name: "在播放头切分" }));
+    expect(screen.getByRole("region", { name: "片段设置" })).toHaveTextContent("残局反杀 A");
+    fireEvent.click(screen.getByRole("button", { name: "删除片段" }));
+    expect(screen.getByRole("region", { name: "片段设置" })).toHaveTextContent("残局反杀 B");
+    expect(await screen.findByText("历史沉淀片段")).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([input]) => input.toString() === "/api/video/analyze")).toBe(false);
-    expect(await screen.findByRole("region", { name: "分析确认" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "可信资料" })).toBeInTheDocument();
     const campaignRequest = JSON.parse(fetchMock.mock.calls.find(([input, request]) => input.toString() === "/api/video/campaigns" && request?.method === "POST")?.[1]?.body as string);
     expect(campaignRequest).toEqual({ jobId: "videoops_job_123", videoPortraitId: "portrait_1", creativeBriefId: "brief_1" });
     expect(fetchMock.mock.calls.some(([input]) => input.toString() === "/api/video/edit-plan")).toBe(false);
     expect(fetchMock.mock.calls.map(([input]) => input.toString()).join("\n")).not.toContain(
       "/api/youtube/highlights"
     );
-    expect((await screen.findAllByText("残局反杀")).length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "方案 2" }));
+    expect((await screen.findAllByText(/^残局反杀/)).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: /^方案 2/ }));
     expect((await screen.findAllByText("残局决策")).length).toBeGreaterThan(0);
     expect(await screen.findByText("r1")).toBeInTheDocument();
     fireEvent.click(screen.getByTitle("禁用"));
@@ -729,14 +852,14 @@ describe("VideoEditor", () => {
       const saves = fetchMock.mock.calls.filter(([input, request]) => input.toString() === "/api/video/output-plans/output_2" && request?.method === "PATCH");
       expect(JSON.parse(saves.at(-1)?.[1]?.body as string)).toMatchObject({ timeline: { narration: [{ text: "这一步关键决策改变了局面", evidenceIds: ["evidence_2"], voiceover: { status: "pending" } }] } });
     }, { timeout: 2_000 });
-    fireEvent.click(screen.getByRole("tab", { name: "配音" }));
+    fireEvent.click(screen.getByRole("tab", { name: "音频" }));
     expect(screen.getByText("导出时生成配音")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "方案" }));
 
-    expect(screen.getByText("历史方案")).toBeInTheDocument();
+    expect(screen.getByText(/历史方案 1/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText("输出操作"));
     expect(screen.getByRole("button", { name: "复制输出" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "删除输出" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "保存方案" }));
+    fireEvent.click(screen.getByRole("button", { name: "创建版本" }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/video/output-plans/output_2/versions",
@@ -744,17 +867,40 @@ describe("VideoEditor", () => {
       );
     });
     expect(fetchMock.mock.calls.map(([input]) => input.toString()).join("\n")).not.toContain("/api/youtube/highlights/compose");
-    fireEvent.click(screen.getByRole("button", { name: "导出 MP4" }));
+    fireEvent.click(screen.getByRole("tab", { name: "发布" }));
+    fireEvent.click(screen.getByRole("button", { name: "导出成片" }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/video/renders",
         expect.objectContaining({ method: "POST" })
       );
     });
-    fireEvent.click(screen.getByRole("tab", { name: "导出" }));
     expect(await screen.findByText(/MP4 已生成/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "下载 MP4" })).toHaveAttribute("href", "/api/video/artifacts/artifact_1");
     expect(screen.getByRole("link", { name: "下载字幕" })).toHaveAttribute("href", "/api/video/artifacts/artifact_srt");
     expect(screen.getByRole("link", { name: "下载发布清单" })).toHaveAttribute("href", "/api/video/artifacts/artifact_delivery");
+
+    fireEvent.click(screen.getByRole("tab", { name: "字幕" }));
+    fireEvent.change(screen.getByLabelText("字幕文本"), { target: { value: "未保存的字幕草稿" } });
+    fireEvent.click(screen.getByRole("button", { name: "复制输出" }));
+    expect(await screen.findByText("BGM 版本")).toBeInTheDocument();
+    expect(screen.getByLabelText("字幕文本")).toHaveValue("");
+    fireEvent.click(screen.getByRole("tab", { name: "音频" }));
+    expect(screen.getByLabelText("背景音乐 URL")).toHaveValue("https://cdn.example.com/new-bgm.mp3");
+    expect(screen.queryByText(/v1 · r3/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "测试返回策略" }));
+    fireEvent.click(await screen.findByRole("button", { name: "生成剪辑方案" }));
+    expect((await screen.findAllByText("新方案片段")).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: /^副本/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "下载 MP4" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "测试返回策略" }));
+    fireEvent.click(await screen.findByRole("button", { name: "生成剪辑方案" }));
+    expect(await screen.findByText("未生成可编辑输出，请调整运营策略或补充可用片段后重试。")).toBeInTheDocument();
+    expect(onWorkflowStageRequest.mock.calls.filter(([stage]) => stage === "edit")).toHaveLength(2);
+    await waitFor(() => {
+      expect(onWorkflowStateChange.mock.calls.at(-1)?.[1]).toMatchObject({ campaignReady: false });
+    });
   });
 });
