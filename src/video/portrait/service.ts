@@ -8,6 +8,7 @@ import { getVideoOpsJob, updateVideoOpsJob } from "../job-store";
 import type { StoredVideoAnalysisBundle } from "../types";
 import type { VideoSemanticSegment, VideoUseScores } from "../analysis-types";
 import { resolveVideoOpsLlmConnection } from "../llm-connection";
+import { selectPortraitRepresentatives } from "./representative-selector";
 import { createVideoPortrait } from "./store";
 import type { CreateVideoPortraitInput, VideoPortraitTimelineUnit } from "./types";
 
@@ -57,6 +58,8 @@ function configuredAggregator(): PortraitServiceDependencies["aggregate"] {
         "为每个单元判断内容、事件、情绪和运营标签，给出高光、开场、证明、收束、转化、上下文六维 0 到 1 评分。",
         "每个单元的语义和价值判断只能使用该单元 evidenceIds 引用的证据；其他资料不能证明该时段发生了什么。",
         "普通移动、跑图、菜单和无结果操作不得因为运动或转场信号而获得高分。",
+        "structure 必须描述当前视频实际存在的结构，只有出现可验证结果时才能使用“结果呈现”或同义结构。",
+        "整段素材用途必须是可用于运营策略的概括，不得把每个时间单元的 bestUse 逐条拼接成整段用途。",
         "仅返回 summary、structure、unitRoles；unitRoles 必须使用输入提供的 unitId，不能修改时间、来源或证据。",
         "unitRoles 可返回 role、summary、valueDimensions、opportunityReason、contentTags、eventTags、emotionTags、operationalTags、useScores、bestUse、notGoodFor、editHint。",
       ].join("\n"),
@@ -141,6 +144,27 @@ function fallbackUnitSummary(unit: VideoPortraitTimelineUnit) {
 
 function opportunityScore(unit: VideoPortraitTimelineUnit) {
   return Math.max(...Object.values(unit.useScores ?? deterministicUseScores(unit)));
+}
+
+function movementDominant(units: VideoPortraitTimelineUnit[]) {
+  if (units.length === 0) return false;
+  const movementUnits = units.filter((unit) =>
+    /traversal|movement|walking|walk|move|explor|移动|行走|探索|推进/i.test(`${unit.eventType ?? ""} ${unit.role}`)
+  );
+  return movementUnits.length / units.length >= 0.6;
+}
+
+function movementStructure(units: VideoPortraitTimelineUnit[]) {
+  const structure = ["环境建立", "路线推进"];
+  if (units.some((unit) => /transition|turning|转场|转折|转换/i.test(`${unit.eventType ?? ""} ${unit.role}`))) {
+    structure.push("空间转换");
+  }
+  const closingUnits = units.filter((unit) => /payoff|closing|收束|结尾/i.test(unit.role));
+  if (closingUnits.length > 0) {
+    const sightseeing = closingUnits.some((unit) => /眺望|俯视|观景|远景|风景|海景|环境展示/.test(unit.summary));
+    structure.push(sightseeing ? "观景收束" : "探索收束");
+  }
+  return structure;
 }
 
 function overlaps(startMs: number, endMs: number, evidence: EvidenceRecord) {
@@ -368,14 +392,25 @@ export async function generateVideoPortrait(
   });
   const suitableUses = unique([
     ...storedBundles.flatMap((bundle) => bundle.globalUnderstanding?.valueOpportunities ?? []),
-    ...enrichedUnits.map((unit) => unit.bestUse),
     ...enrichedUnits.flatMap((unit) => unit.operationalTags ?? []),
     ...enrichedUnits.flatMap((unit) => (unit.recommendedUses ?? []).map(recommendedUseText)),
-  ]).filter(containsChinese).slice(0, 8);
+  ]).filter(containsChinese).slice(0, 4);
   const unsuitableUses = unique([
     ...enrichedUnits.flatMap((unit) => unit.notGoodFor ?? []),
     ...enrichedUnits.flatMap((unit) => unit.avoidReasons ?? []),
-  ]).filter(containsChinese).slice(0, 8);
+  ]).filter(containsChinese).slice(0, 4);
+  const portraitStructure = movementDominant(enrichedUnits)
+    ? movementStructure(enrichedUnits)
+    : cleanStrings(aggregation?.structure).filter(containsChinese).length > 0
+      ? cleanStrings(aggregation?.structure).filter(containsChinese).slice(0, 5)
+      : storedBundles.flatMap((bundle) => bundle.globalUnderstanding?.contentStructure ?? []).filter(containsChinese).slice(0, 5).length > 0
+        ? storedBundles.flatMap((bundle) => bundle.globalUnderstanding?.contentStructure ?? []).filter(containsChinese).slice(0, 5)
+        : ["内容建立", "关键过程", "内容收束"];
+  const integrityConstraints = movementDominant(enrichedUnits)
+    ? ["保留进入新区域前后的空间关系", "避免将普通探索描述成任务完成或剧情结果"]
+    : contentProfile.portrait.integrityConstraints;
+  const totalDurationMs = storedBundles.reduce((total, bundle) => total + Math.max(0, bundle.metadata.durationMs ?? 0), 0);
+  const selection = selectPortraitRepresentatives(enrichedUnits, totalDurationMs);
   const portraitInput: CreateVideoPortraitInput = {
     jobId: job.id,
     sourceAssetIds,
@@ -390,15 +425,12 @@ export async function generateVideoPortrait(
       confidence: Math.min(...entityProfiles.map((profile) => profile.confidence)),
     },
     summary: containsChinese(cleanText(aggregation?.summary, 1_500)) ? cleanText(aggregation?.summary, 1_500)! : deterministicSummary,
-    structure: cleanStrings(aggregation?.structure).filter(containsChinese).length > 0
-      ? cleanStrings(aggregation?.structure).filter(containsChinese)
-      : storedBundles.flatMap((bundle) => bundle.globalUnderstanding?.contentStructure ?? []).filter(containsChinese).slice(0, 12).length > 0
-        ? storedBundles.flatMap((bundle) => bundle.globalUnderstanding?.contentStructure ?? []).filter(containsChinese).slice(0, 12)
-        : ["内容建立", "关键过程", "结果呈现"],
+    structure: portraitStructure,
     operationalAssessment: {
       suitableUses,
       unsuitableUses,
     },
+    selection,
     guidance: {
       recommendedRecognition: contentProfile.portrait.recommendedRecognition,
       disabledRecognition: contentProfile.portrait.disabledRecognition,
@@ -417,7 +449,7 @@ export async function generateVideoPortrait(
       evidenceIds: unit.evidenceIds,
       score: opportunityScore(unit),
     })),
-    integrityConstraints: contentProfile.portrait.integrityConstraints,
+    integrityConstraints,
     risks,
     riskBoundaries: risks.map((risk, index) => ({ code: `analysis_risk_${index + 1}`, summary: risk, evidenceIds: evidence.map((record) => record.id) })),
     quality: {

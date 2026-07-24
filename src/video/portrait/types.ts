@@ -65,6 +65,17 @@ export type VideoPortraitOperationalAssessment = {
   unsuitableUses: string[];
 };
 
+export type VideoPortraitSelection = {
+  recommendedUnitIds: string[];
+  groups: Array<{
+    id: string;
+    unitIds: string[];
+    recommendedUnitId: string;
+  }>;
+  reasons: Record<string, string>;
+  representativeScores: Record<string, number>;
+};
+
 export type VideoPortrait = {
   id: string;
   jobId: string;
@@ -83,6 +94,7 @@ export type VideoPortrait = {
   summary: string;
   structure: string[];
   operationalAssessment?: VideoPortraitOperationalAssessment;
+  selection: VideoPortraitSelection;
   guidance: VideoPortraitGuidance;
   timelineUnits: VideoPortraitTimelineUnit[];
   valueMap: VideoPortraitValue[];
@@ -109,8 +121,8 @@ export type VideoPortrait = {
 
 export type CreateVideoPortraitInput = Omit<
   VideoPortrait,
-  "id" | "version" | "createdAt" | "updatedAt" | "confirmedBy" | "confirmedAt" | "staleReason" | "guidance"
-> & { guidance?: VideoPortraitGuidance };
+  "id" | "version" | "createdAt" | "updatedAt" | "confirmedBy" | "confirmedAt" | "staleReason" | "guidance" | "selection"
+> & { guidance?: VideoPortraitGuidance; selection?: VideoPortraitSelection };
 
 export type UpdateVideoPortraitInput = Partial<Pick<
   VideoPortrait,

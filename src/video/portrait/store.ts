@@ -11,6 +11,7 @@ import type {
   VideoPortrait,
 } from "./types";
 import { assertValidVideoPortrait } from "./schema";
+import { selectPortraitRepresentatives } from "./representative-selector";
 import { recordVideoAuditEventSafe } from "../audit/store";
 
 const STORE_PATH = videoOpsStorePath("video-portraits.json");
@@ -66,6 +67,25 @@ function normalizeTimelineUnits(units: VideoPortrait["timelineUnits"]): VideoPor
   }));
 }
 
+function normalizeSelection(
+  selection: VideoPortrait["selection"] | undefined,
+  units: VideoPortrait["timelineUnits"],
+) {
+  if (!selection) {
+    return selectPortraitRepresentatives(units, Math.max(0, ...units.map((unit) => unit.endMs)));
+  }
+  return {
+    recommendedUnitIds: [...selection.recommendedUnitIds],
+    groups: selection.groups.map((group) => ({
+      id: group.id,
+      unitIds: [...group.unitIds],
+      recommendedUnitId: group.recommendedUnitId,
+    })),
+    reasons: { ...selection.reasons },
+    representativeScores: { ...selection.representativeScores },
+  };
+}
+
 function normalizedStringList(value: unknown) {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
@@ -73,6 +93,7 @@ function normalizedStringList(value: unknown) {
 }
 
 function normalizeStoredPortrait(portrait: VideoPortrait): VideoPortrait {
+  const timelineUnits = normalizeTimelineUnits(portrait.timelineUnits);
   return {
     ...portrait,
     guidance: portrait.guidance ?? emptyGuidance(),
@@ -80,7 +101,8 @@ function normalizeStoredPortrait(portrait: VideoPortrait): VideoPortrait {
       suitableUses: normalizedStringList(portrait.operationalAssessment?.suitableUses),
       unsuitableUses: normalizedStringList(portrait.operationalAssessment?.unsuitableUses),
     },
-    timelineUnits: normalizeTimelineUnits(portrait.timelineUnits),
+    timelineUnits,
+    selection: normalizeSelection(portrait.selection, timelineUnits),
   };
 }
 
@@ -101,6 +123,7 @@ function persist() {
 
 function normalize(input: CreateVideoPortraitInput, version: number): VideoPortrait {
   const timestamp = nowIso();
+  const timelineUnits = normalizeTimelineUnits(structuredClone(input.timelineUnits));
   const portrait: VideoPortrait = {
     ...structuredClone(input),
     guidance: structuredClone(input.guidance ?? emptyGuidance()),
@@ -108,7 +131,8 @@ function normalize(input: CreateVideoPortraitInput, version: number): VideoPortr
       suitableUses: normalizedStringList(input.operationalAssessment?.suitableUses),
       unsuitableUses: normalizedStringList(input.operationalAssessment?.unsuitableUses),
     },
-    timelineUnits: normalizeTimelineUnits(structuredClone(input.timelineUnits)),
+    timelineUnits,
+    selection: normalizeSelection(input.selection, timelineUnits),
     id: makeId(),
     version,
     sourceAssetIds: unique(input.sourceAssetIds),

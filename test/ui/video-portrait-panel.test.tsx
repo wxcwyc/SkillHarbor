@@ -8,7 +8,7 @@ beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 function portrait(status: "needs_review" | "needs_confirmation" | "confirmed" | "stale" = "needs_confirmation") {
-  return {
+  const value = {
     id: "video_portrait_1",
     version: 1,
     status,
@@ -62,6 +62,18 @@ function portrait(status: "needs_review" | "needs_confirmation" | "confirmed" | 
     degradedReasons: [],
     generation: { mode: "llm", model: "gpt-test" },
   };
+  return {
+    ...value,
+    selection: {
+      recommendedUnitIds: ["unit_1"],
+      groups: [],
+      reasons: {
+        unit_1: "系统推荐：覆盖关键结果。",
+        unit_2: "默认代表片段数量已满足，可按需要手动保留。",
+      },
+      representativeScores: { unit_1: 0.88, unit_2: 0.31 },
+    },
+  };
 }
 
 describe("VideoPortraitPanel", () => {
@@ -103,6 +115,8 @@ describe("VideoPortraitPanel", () => {
     expect(screen.getByText("备选")).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "保留 关键操作" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "保留 普通赶路" })).not.toBeChecked();
+    expect(screen.getByText("系统推荐：覆盖关键结果。")).toBeInTheDocument();
+    expect(screen.getByText("默认代表片段数量已满足，可按需要手动保留。")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "预览 关键操作" }));
     expect(onSelectRange).toHaveBeenCalledWith({ sourceAssetId: "video_asset_1", startMs: 2_000, endMs: 8_000 });

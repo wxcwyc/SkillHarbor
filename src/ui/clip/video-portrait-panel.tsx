@@ -14,6 +14,12 @@ export type VideoPortraitPanelValue = {
     suitableUses: string[];
     unsuitableUses: string[];
   };
+  selection?: {
+    recommendedUnitIds: string[];
+    groups: Array<{ id: string; unitIds: string[]; recommendedUnitId: string }>;
+    reasons: Record<string, string>;
+    representativeScores: Record<string, number>;
+  };
   timelineUnits: Array<{
     id: string;
     sourceAssetId: string;
@@ -125,6 +131,10 @@ function tierText(tier: CandidateTier) {
 }
 
 function defaultSelectedUnitIds(value: VideoPortraitPanelValue | null) {
+  if (value?.selection) {
+    const available = new Set(value.timelineUnits.map((unit) => unit.id));
+    return value.selection.recommendedUnitIds.filter((id) => available.has(id));
+  }
   return value?.timelineUnits
     .filter((unit) => candidateTier(unit) !== "optional")
     .map((unit) => unit.id) ?? [];
@@ -308,7 +318,10 @@ export function VideoPortraitPanel({
             {portrait.status === "needs_confirmation" ? (
               <button type="button" style={s.secondary} disabled={busy || summary.trim() === portrait.summary} onClick={() => void patch({ summary: summary.trim() })}>保存修正</button>
             ) : <span />}
-            <span style={s.selectionCount}>已选 {selectedUnitIds.length}/{portrait.timelineUnits.length}</span>
+            <span style={s.selectionCount}>
+              已选 {selectedUnitIds.length}/{portrait.timelineUnits.length}
+              {portrait.selection ? ` · 系统推荐 ${portrait.selection.recommendedUnitIds.length}` : ""}
+            </span>
           </div>
           <div style={s.meta}>
             <span>质量 {Math.round(portrait.quality.score * 100)}%</span>
@@ -328,6 +341,8 @@ export function VideoPortraitPanel({
             {portrait.timelineUnits.length === 0 ? <p style={s.hint}>暂无可确认的时间轴事件</p> : portrait.timelineUnits.map((unit) => {
               const tier = candidateTier(unit);
               const selected = selectedUnitIds.includes(unit.id);
+              const recommended = portrait.selection?.recommendedUnitIds.includes(unit.id) ?? false;
+              const representativeScore = portrait.selection?.representativeScores[unit.id];
               const primaryScore = Math.max(
                 unit.useScores.highlight,
                 unit.useScores.hook,
@@ -355,11 +370,18 @@ export function VideoPortraitPanel({
                     </span>
                   </label>
                   <span style={s.unitMeta}>
+                    {recommended ? <small style={s.tierCore}>系统推荐</small> : null}
                     <small style={tier === "core" ? s.tierCore : tier === "supporting" ? s.tierSupporting : s.tierOptional}>{tierText(tier)}</small>
+                    {representativeScore !== undefined ? <small>代表分 {Math.round(representativeScore * 100)}</small> : null}
                     <small>用途分 {Math.round(primaryScore * 100)}</small>
                     <small>{unit.evidenceIds.length} 条证据</small>
                     <button type="button" style={s.previewButton} aria-label={`预览 ${unit.summary}`} onClick={() => onSelectRange?.({ sourceAssetId: unit.sourceAssetId, startMs: unit.startMs, endMs: unit.endMs })}>预览</button>
                   </span>
+                  {portrait.selection?.reasons[unit.id] ? (
+                    <small style={recommended ? s.selectionRecommended : s.selectionReason}>
+                      {portrait.selection.reasons[unit.id]}
+                    </small>
+                  ) : null}
                   {unit.bestUse ? <small style={s.bestUse}>适合：{unit.bestUse}</small> : null}
                   <details style={s.details}>
                     <summary>查看评分与剪辑建议</summary>
@@ -424,6 +446,8 @@ const s: Record<string, React.CSSProperties> = {
   scoreRow: { display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: 4, color: "rgba(255,255,255,0.58)", fontSize: 9 },
   unitTags: { display: "flex", flexWrap: "wrap", gap: 4 },
   bestUse: { color: "#9fd5b3", lineHeight: 1.4 },
+  selectionRecommended: { color: "#9fd5b3", lineHeight: 1.4 },
+  selectionReason: { color: "rgba(255,255,255,0.46)", lineHeight: 1.4 },
   notGoodFor: { color: "#e7a69d", lineHeight: 1.4 },
   editHint: { color: "#d8c38d", lineHeight: 1.4 },
   valueGrid: { display: "flex", flexWrap: "wrap", gap: 6, fontSize: 10, color: "rgba(255,255,255,0.52)" },

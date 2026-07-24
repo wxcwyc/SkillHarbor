@@ -134,6 +134,10 @@ describe("video portrait service", () => {
       suitableUses: expect.arrayContaining(["强开场", "结果收束"]),
       unsuitableUses: expect.arrayContaining(["不能剪掉交战起因"]),
     });
+    expect(portrait.selection).toMatchObject({
+      recommendedUnitIds: [portrait.timelineUnits[0]!.id],
+      reasons: { [portrait.timelineUnits[0]!.id]: expect.stringContaining("系统推荐") },
+    });
     expect(portrait.integrityConstraints.length).toBeGreaterThan(0);
     expect(portrait.degradedReasons).toContain("llm_unavailable_deterministic_portrait");
     expect(getVideoOpsJob(arranged.job.id)).toMatchObject({
@@ -380,6 +384,12 @@ describe("video portrait service", () => {
     });
     expect(portrait.clipOpportunities).toHaveLength(3);
     expect(portrait.clipOpportunities[0]).toMatchObject({ role: "context", score: 0.55 });
+    expect(portrait.selection.recommendedUnitIds.length).toBeLessThan(portrait.timelineUnits.length);
+    expect(portrait.selection.groups).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        unitIds: [portrait.timelineUnits[0]!.id, portrait.timelineUnits[1]!.id],
+      }),
+    ]));
 
     const contextualPortrait = await generateVideoPortrait({ jobId: arranged.job.id }, {
       aggregate: async (raw) => {
@@ -401,6 +411,97 @@ describe("video portrait service", () => {
 
     expect(contextualPortrait.clipOpportunities).toHaveLength(3);
     expect(contextualPortrait.clipOpportunities[0]).toMatchObject({ role: "context", score: 0.82 });
+  });
+
+  test("keeps whole-video uses concise and uses content-aware structure and integrity rules", async () => {
+    const arranged = arrangeConfirmedAnalysis([
+      {
+        id: "semantic_walk",
+        startMs: 10_000,
+        endMs: 20_000,
+        summary: "角色沿道路向城堡前进",
+        evidenceIds: ["transcript_1"],
+        eventType: "traversal",
+        valueDimensions: ["environment"],
+        recommendedUses: ["context"],
+        confidence: 0.8,
+        evidenceKinds: ["transcript"],
+      },
+      {
+        id: "semantic_transition",
+        startMs: 30_000,
+        endMs: 36_000,
+        summary: "角色从室内走到室外广场",
+        evidenceIds: ["transcript_1"],
+        eventType: "movement",
+        valueDimensions: ["environment"],
+        recommendedUses: ["transition"],
+        confidence: 0.82,
+        evidenceKinds: ["transcript"],
+      },
+    ]);
+
+    const portrait = await generateVideoPortrait({ jobId: arranged.job.id }, {
+      aggregate: async (raw) => {
+        const input = raw as { timelineUnits: Array<{ id: string }> };
+        return {
+          aggregation: {
+            summary: "视频展示角色在中世纪场景中探索和转换区域。",
+            structure: ["内容建立", "关键过程", "结果呈现"],
+            unitRoles: input.timelineUnits.map((item, index) => ({
+              unitId: item.id,
+              role: index === 0 ? "action" : "transition",
+              bestUse: index === 0 ? "沿道路向城堡推进" : "室内外空间切换",
+              operationalTags: ["环境展示", "探索氛围"],
+              useScores: { highlight: 0.3, hook: 0.32, proof: 0.2, payoff: 0.24, conversion: 0.18, context: 0.72 },
+            })),
+          },
+        };
+      },
+    });
+
+    expect(portrait.operationalAssessment?.suitableUses.length).toBeLessThanOrEqual(4);
+    expect(portrait.operationalAssessment?.suitableUses).not.toContain("沿道路向城堡推进");
+    expect(portrait.structure).toEqual(["环境建立", "路线推进", "空间转换"]);
+    expect(portrait.integrityConstraints).toEqual(expect.arrayContaining([
+      "保留进入新区域前后的空间关系",
+      "避免将普通探索描述成任务完成或剧情结果",
+    ]));
+  });
+
+  test("does not label a generic movement ending as a sightseeing ending", async () => {
+    const arranged = arrangeConfirmedAnalysis([{
+      id: "semantic_finish",
+      startMs: 10_000,
+      endMs: 20_000,
+      summary: "角色沿通道继续前进并抵达下层入口",
+      evidenceIds: ["transcript_1"],
+      eventType: "movement",
+      label: "payoff",
+      valueDimensions: ["environment"],
+      recommendedUses: ["payoff"],
+      confidence: 0.82,
+      evidenceKinds: ["transcript"],
+    }]);
+
+    const portrait = await generateVideoPortrait({ jobId: arranged.job.id }, {
+      aggregate: async (raw) => {
+        const input = raw as { timelineUnits: Array<{ id: string }> };
+        return {
+          aggregation: {
+            summary: "角色沿通道完成一段探索推进。",
+            unitRoles: input.timelineUnits.map((item) => ({
+              unitId: item.id,
+              role: "payoff",
+              summary: "角色沿通道继续前进并抵达下层入口",
+            })),
+          },
+        };
+      },
+    });
+
+    expect(portrait.structure).toContain("探索收束");
+    expect(portrait.structure).not.toContain("观景收束");
   });
 
   test("keeps nearby and distant semantic units separate", async () => {

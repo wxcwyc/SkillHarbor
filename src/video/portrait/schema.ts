@@ -43,6 +43,20 @@ export function assertValidVideoPortrait(input: CreateVideoPortraitInput | Video
     }
     unitIds.add(unit.id);
   }
+  if (input.selection) {
+    if (input.selection.recommendedUnitIds.some((id) => !unitIds.has(id))) {
+      throw new Error("Portrait selection references an unknown timeline unit");
+    }
+    if (Object.keys(input.selection.reasons).some((id) => !unitIds.has(id)) ||
+      Object.keys(input.selection.representativeScores).some((id) => !unitIds.has(id))) {
+      throw new Error("Portrait selection metadata references an unknown timeline unit");
+    }
+    for (const group of input.selection.groups) {
+      if (group.unitIds.length < 2 || group.unitIds.some((id) => !unitIds.has(id)) || !group.unitIds.includes(group.recommendedUnitId)) {
+        throw new Error("Portrait selection group is invalid");
+      }
+    }
+  }
   for (const opportunity of input.clipOpportunities) {
     if (opportunity.timelineUnitIds.some((id) => !unitIds.has(id))) {
       throw new Error("Clip opportunity references an unknown timeline unit");
@@ -69,6 +83,7 @@ export function assertValidVideoPortrait(input: CreateVideoPortraitInput | Video
     ...input.valueMap.map((item) => item.score),
     ...input.clipOpportunities.map((item) => item.score),
     ...input.timelineUnits.flatMap((unit) => Object.values(unit.useScores ?? {})),
+    ...Object.values(input.selection?.representativeScores ?? {}),
   ]) {
     if (!Number.isFinite(score) || score < 0 || score > 1) {
       throw new Error("Video portrait scores must be between 0 and 1");
