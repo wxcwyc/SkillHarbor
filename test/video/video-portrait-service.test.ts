@@ -7,7 +7,7 @@ import { __resetEntityProfileStoreForTests, __resetVideoAnalysisConfirmationStor
 import { __resetEvidenceStoreForTests, createEvidenceRecord } from "../../src/video/evidence/store";
 import { __resetVideoPortraitStoreForTests } from "../../src/video/portrait/store";
 import { generateVideoPortrait, VideoPortraitServiceError } from "../../src/video/portrait/service";
-import type { VideoSemanticSegment } from "../../src/video/analysis-types";
+import type { VideoLocalEventObservation, VideoSemanticSegment } from "../../src/video/analysis-types";
 
 beforeEach(() => {
   __resetVideoAssetStoreForTests();
@@ -19,7 +19,10 @@ beforeEach(() => {
   __resetVideoPortraitStoreForTests();
 });
 
-function arrangeConfirmedAnalysis(semanticSegments?: VideoSemanticSegment[]) {
+function arrangeConfirmedAnalysis(
+  semanticSegments?: VideoSemanticSegment[],
+  localEventObservations?: VideoLocalEventObservation[],
+) {
   const asset = createVideoAsset({
     source: "local",
     inputType: "upload",
@@ -57,6 +60,7 @@ function arrangeConfirmedAnalysis(semanticSegments?: VideoSemanticSegment[]) {
       confidence: 0.91,
       evidenceKinds: ["transcript"],
     }],
+    localEventObservations,
     signals: [{ kind: "transcript", startMs: 10_000, endMs: 20_000, score: 0.9, text: "反杀", labels: ["payoff"] }],
     classification,
     riskSignals: ["toxic language at 00:18"],
@@ -170,6 +174,40 @@ describe("video portrait service", () => {
     expect(portrait.guidance.recommendedRecognition).toContain("战斗冲突");
     expect(portrait.summary).not.toContain("sceneChange");
     expect(portrait.missingContext).toContain("缺少有字幕、OCR 或视觉证据支撑的内容事件");
+  });
+
+  test("does not turn a legacy incomplete local event into a portrait unit", async () => {
+    const eventId = "local_event_incomplete";
+    const semanticSegment: VideoSemanticSegment = {
+      id: eventId,
+      startMs: 10_000,
+      endMs: 20_000,
+      summary: "玩家角色，到达海边栈道",
+      evidenceIds: ["transcript_1"],
+      evidenceKinds: ["visual"],
+      confidence: 0.85,
+    };
+    const localEvent: VideoLocalEventObservation = {
+      id: eventId,
+      eventCandidateId: "candidate_incomplete",
+      partitionId: "partition_1",
+      startMs: 10_000,
+      peakMs: 15_000,
+      endMs: 20_000,
+      subject: "玩家角色",
+      action: "",
+      result: "到达海边栈道",
+      evidenceIds: ["transcript_1"],
+      frameReferences: [{ timestampMs: 15_000, role: "peak", evidenceIds: ["transcript_1"] }],
+      confidence: 0.85,
+      uncertainty: [],
+    };
+    const arranged = arrangeConfirmedAnalysis([semanticSegment], [localEvent]);
+
+    const portrait = await generateVideoPortrait({ jobId: arranged.job.id }, { aggregate: async () => null });
+
+    expect(portrait.timelineUnits).toEqual([]);
+    expect(portrait.status).toBe("needs_review");
   });
 
   test("requires a confirmation for every stored analysis", async () => {

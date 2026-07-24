@@ -10,7 +10,7 @@ import type {
 import { resolveVideoOpsLlmConnection } from "../llm-connection";
 import { eventFrameReferences, type EventFrameGroup } from "./event-frame-groups";
 
-const PROMPT_VERSION = "local-event-v2";
+const PROMPT_VERSION = "local-event-v3";
 const cache = new Map<string, VideoLocalEventObservation>();
 const ALLOWED_USES = new Set(["hook", "context", "proof", "payoff", "transition"]);
 
@@ -146,7 +146,7 @@ function validateObservation(input: {
   const subject = cleanText(raw.subject, 120) ?? "";
   const action = cleanText(raw.action, 240) ?? "";
   const result = cleanText(raw.result, 240) ?? "";
-  if (!hasChineseText(`${subject}${action}${result}`)) return null;
+  if (!subject || !action || !result || !hasChineseText(`${subject}${action}${result}`)) return null;
   const recommendedUses = uniqueStrings(raw.recommendedUses, 5).filter((value) => ALLOWED_USES.has(value));
   return {
     id: `local_${candidate.id}`,

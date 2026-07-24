@@ -334,7 +334,11 @@ export async function generateVideoPortrait(
   updateVideoOpsJob(job.id, { status: "portraiting" });
   const rawTimelineUnits: VideoPortraitTimelineUnit[] = storedBundles.flatMap((bundle) => {
     const allowedVideoEvidence = videoEvidenceIds(bundle);
+    const incompleteLocalEventIds = new Set((bundle.localEventObservations ?? [])
+      .filter((event) => !event.subject.trim() || !event.action.trim() || !event.result.trim())
+      .map((event) => event.id));
     return bundle.semanticSegments.flatMap((segment, index) => {
+      if (incompleteLocalEventIds.has(segment.id)) return [];
       const segmentEvidenceIds = segment.evidenceIds.filter((id) => allowedVideoEvidence.has(id));
       if (segmentEvidenceIds.length === 0) return [];
       const unitEvidence = evidenceForUnit(evidence, bundle, segment.startMs, segment.endMs);

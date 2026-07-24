@@ -34,7 +34,7 @@ describe("AnalysisConfirmationPanel", () => {
         evidence: [{ kind: "title", text: "Valorant ranked match", weight: 4 }],
       }],
       information: {
-        summary: "Valorant 排位赛中展示残局处理与关键击杀。",
+        summary: "残局反杀与结果展示",
         transcriptSegments: 4,
         meaningfulTranscriptSegments: 3,
         visualCandidates: 6,
@@ -96,7 +96,7 @@ describe("AnalysisConfirmationPanel", () => {
     }} />);
 
     expect(await screen.findByText("标题和画面出现 Valorant")).toBeInTheDocument();
-    expect(screen.getByText("Valorant 排位赛中展示残局处理与关键击杀。")).toBeInTheDocument();
+    expect(screen.getAllByText("残局反杀与结果展示")).toHaveLength(1);
     expect(screen.getByText(/LLM gpt-5.4/)).toBeInTheDocument();
     expect(screen.getByText(/字幕片段 4 段/)).toBeInTheDocument();
     expect(screen.getByText(/有效语义 3 段/)).toBeInTheDocument();
@@ -106,7 +106,9 @@ describe("AnalysisConfirmationPanel", () => {
     expect(screen.getByText(/实体参考 1 条/)).toBeInTheDocument();
     expect(screen.getByText(/部分结果需要人工复核/)).toBeInTheDocument();
     expect(screen.getByText(/标题.*画面文字/)).toBeInTheDocument();
-    expect(screen.getByText("残局反杀与结果展示")).toBeInTheDocument();
+    expect(screen.getByText("代表事件")).toBeInTheDocument();
+    expect(screen.getByText("事实识别可信度 82%")).toBeInTheDocument();
+    expect(screen.getByText(/识别可信度 90%/)).toBeInTheDocument();
     expect(screen.getByText("高冲突开场")).toBeInTheDocument();
     expect(screen.getByText(/在低血量时连续反击/)).toBeInTheDocument();
     expect(screen.getByText("结果：完成三连击杀")).toBeInTheDocument();
@@ -184,6 +186,8 @@ describe("AnalysisConfirmationPanel", () => {
     expect(screen.getByLabelText("对象类型")).toHaveValue("game");
     expect(screen.getByRole("radio")).toBeChecked();
     expect(screen.getByText("待确认")).toBeInTheDocument();
+    expect(screen.getByText(/资料候选/)).toBeInTheDocument();
+    expect(screen.getByText(/画面尚未独立验证/)).toBeInTheDocument();
   });
 
   test("derives the initial entity type when no candidate is available", async () => {

@@ -84,6 +84,10 @@ function entityTypeForContentType(contentType: string) {
   return "topic";
 }
 
+function isCompleteEvent(event: NonNullable<VideoAnalysisBundle["localEventObservations"]>[number]) {
+  return Boolean(event.subject.trim() && event.action.trim() && event.result.trim());
+}
+
 export function AnalysisConfirmationPanel({
   analysisId,
   analysisBundle,
@@ -162,7 +166,7 @@ export function AnalysisConfirmationPanel({
   }
 
   const globalUnderstanding = analysisBundle?.globalUnderstanding;
-  const localEvents = analysisBundle?.localEventObservations ?? [];
+  const localEvents = (analysisBundle?.localEventObservations ?? []).filter(isCompleteEvent);
   const orderedEvents = globalUnderstanding
     ? globalUnderstanding.keyEventIds
       .map((id) => localEvents.find((event) => event.id === id))
@@ -181,11 +185,13 @@ export function AnalysisConfirmationPanel({
         <>
           {payload.information ? (
             <div style={s.information}>
-              <p>{payload.information.summary}</p>
+              {payload.information.summary.trim() !== globalUnderstanding?.theme.trim()
+                ? <p>{payload.information.summary}</p>
+                : null}
               <small>
                 {payload.information.llmModel ? `LLM ${payload.information.llmModel}` : "LLM 未记录"}
                 {` · 字幕片段 ${payload.information.transcriptSegments} 段 · 有效语义 ${payload.information.meaningfulTranscriptSegments} 段`}
-                {` · 视觉候选 ${payload.information.visualCandidates} 个 · 有效事件 ${payload.information.validatedVisualEvents} 个 · 关键事件 ${payload.information.keyEvents} 个 · 分析资料 ${payload.information.supportingContext} 条 · 实体参考 ${payload.information.entityReferenceSources} 条`}
+                {` · 视觉候选 ${payload.information.visualCandidates} 个 · 有效事件 ${payload.information.validatedVisualEvents} 个 · 代表事件 ${payload.information.keyEvents} 个 · 分析资料 ${payload.information.supportingContext} 条 · 实体参考 ${payload.information.entityReferenceSources} 条`}
               </small>
               {payload.information.needsReview ? (
                 <span style={s.reviewWarning}>
@@ -201,7 +207,7 @@ export function AnalysisConfirmationPanel({
             <section style={s.understanding} aria-label="事件理解结果">
               <div style={s.understandingHeading}>
                 <div><small>视频主题</small><strong>{globalUnderstanding.theme}</strong></div>
-                <span>{Math.round(globalUnderstanding.confidence * 100)}%</span>
+                <span>事实识别可信度 {Math.round(globalUnderstanding.confidence * 100)}%</span>
               </div>
               <div style={s.structure}>{globalUnderstanding.contentStructure.map((item) => <span key={item}>{item}</span>)}</div>
               {globalUnderstanding.valueOpportunities.length > 0 ? (
@@ -210,12 +216,13 @@ export function AnalysisConfirmationPanel({
                   <span>{globalUnderstanding.valueOpportunities.map((item) => <strong key={item}>{item}</strong>)}</span>
                 </div>
               ) : null}
+              <small style={s.sectionLabel}>代表事件</small>
               <div style={s.events}>
                 {orderedEvents.slice(0, 8).map((event) => (
                   <article key={event.id} style={s.event}>
                     <div style={s.eventHeading}><strong>{event.subject} · {event.action}</strong><time>{formatTime(event.startMs)}-{formatTime(event.endMs)}</time></div>
                     <p>结果：{event.result}</p>
-                    <small>画面帧 {event.frameReferences.length} · 证据 {event.evidenceIds.length} 条 · 置信度 {Math.round(event.confidence * 100)}%</small>
+                    <small>画面帧 {event.frameReferences.length} · 证据 {event.evidenceIds.length} 条 · 识别可信度 {Math.round(event.confidence * 100)}%</small>
                     {event.uncertainty.length > 0 ? <p style={s.uncertainty}>待核对：{event.uncertainty.join("；")}</p> : null}
                   </article>
                 ))}
@@ -247,7 +254,14 @@ export function AnalysisConfirmationPanel({
               {payload.candidates.map((candidate) => (
                 <label key={candidate.candidateId} style={s.candidate}>
                   <input type="radio" name={`entity-${analysisId}`} checked={candidateId === candidate.candidateId} onChange={() => selectCandidate(candidate.candidateId)} />
-                  <span><strong>{candidate.label}</strong><small>{Math.round(candidate.confidence * 100)}% · {candidate.sourceKinds.map((kind) => SOURCE_KIND_LABELS[kind] ?? kind).join(" + ")}</small></span>
+                  <span>
+                    <strong>{candidate.label}</strong>
+                    <small>
+                      {candidate.sourceKinds.every((kind) => kind === "supporting_context")
+                        ? `资料候选 · ${Math.round(candidate.confidence * 100)}% · 来源：补充资料，画面尚未独立验证`
+                        : `${Math.round(candidate.confidence * 100)}% · ${candidate.sourceKinds.map((kind) => SOURCE_KIND_LABELS[kind] ?? kind).join(" + ")}`}
+                    </small>
+                  </span>
                 </label>
               ))}
             </div>
@@ -282,6 +296,7 @@ const s: Record<string, React.CSSProperties> = {
   information: { display: "grid", gap: 5, padding: 9, border: "1px solid rgba(255,255,255,0.1)", borderRadius: 4, background: "rgba(255,255,255,0.035)", color: "rgba(255,255,255,0.78)", fontSize: 12, lineHeight: 1.55 },
   understanding: { display: "grid", gap: 8, padding: "4px 0 8px", borderBottom: "1px solid rgba(255,255,255,0.08)" },
   understandingHeading: { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, color: "rgba(255,255,255,0.8)" },
+  sectionLabel: { color: "rgba(255,255,255,0.52)", fontSize: 10 },
   structure: { display: "flex", flexWrap: "wrap", gap: 5, fontSize: 10, color: "rgba(255,255,255,0.55)" },
   valueSummary: { display: "grid", gap: 4, fontSize: 10, color: "rgba(255,255,255,0.52)" },
   events: { display: "grid", gap: 6 },

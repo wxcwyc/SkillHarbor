@@ -169,4 +169,39 @@ describe("local event understanding", () => {
     expect(result.observations).toEqual([]);
     expect(result.warnings).toContain("english: invalid_local_event_output");
   });
+
+  test("rejects an event when subject, action, or result is missing", async () => {
+    const events = [
+      candidate("missing_subject", 0),
+      candidate("missing_action", 10_000),
+      candidate("missing_result", 20_000),
+    ];
+    const understand = createLocalEventUnderstandingService({
+      resolveConnection: () => connection,
+      requestStructuredJson: vi.fn(async (payload: { candidate: VideoEventCandidate }) => ({
+        ok: true,
+        data: {
+          subject: payload.candidate.id === "missing_subject" ? "" : "游戏角色",
+          action: payload.candidate.id === "missing_action" ? "" : "沿栈道移动",
+          result: payload.candidate.id === "missing_result" ? "" : "到达塔楼附近",
+          startMs: payload.candidate.startMs,
+          endMs: payload.candidate.endMs,
+          confidence: 0.85,
+          evidenceIds: payload.candidate.evidenceIds,
+        },
+      })),
+    });
+
+    const result = await understand({
+      events: events.map((event) => ({ candidate: event, frameGroup: frameGroup(event) })),
+      transcriptSegments: [],
+    });
+
+    expect(result.observations).toEqual([]);
+    expect(result.warnings).toEqual([
+      "missing_subject: invalid_local_event_output",
+      "missing_action: invalid_local_event_output",
+      "missing_result: invalid_local_event_output",
+    ]);
+  });
 });

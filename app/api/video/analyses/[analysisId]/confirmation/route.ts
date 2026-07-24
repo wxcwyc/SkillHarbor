@@ -148,7 +148,14 @@ function analysisInformation(bundle: StoredVideoAnalysisBundle, entityReferenceS
   const visualSignalCount = bundle.signals.filter((signal) =>
     signal.kind === "frameOcr" || signal.evidence?.source === "visual_model"
   ).length;
-  const validatedVisualEvents = bundle.localEventObservations?.length ?? 0;
+  const completeEvents = (bundle.localEventObservations ?? []).filter((event) =>
+    event.subject.trim() && event.action.trim() && event.result.trim()
+  );
+  const completeEventIds = new Set(completeEvents.map((event) => event.id));
+  const validatedVisualEvents = completeEvents.length;
+  const representativeEvents = bundle.globalUnderstanding
+    ? bundle.globalUnderstanding.keyEventIds.filter((id) => completeEventIds.has(id)).length
+    : validatedVisualEvents;
   const meaningfulTranscriptSegments = bundle.transcriptSegments.filter((segment) =>
     segment.text.replace(/[.\s…，。！？!?、:：;；'"“”‘’()[\]{}_-]+/g, "").length >= 2
   ).length;
@@ -160,7 +167,7 @@ function analysisInformation(bundle: StoredVideoAnalysisBundle, entityReferenceS
     transcriptQuality: bundle.transcriptQuality?.label,
     visualCandidates: bundle.eventCandidates?.length ?? visualSignalCount,
     validatedVisualEvents,
-    keyEvents: bundle.globalUnderstanding?.keyEventIds.length ?? validatedVisualEvents,
+    keyEvents: representativeEvents,
     visualObservations: validatedVisualEvents || visualSignalCount,
     supportingContext: Array.isArray(contextSnapshot) ? contextSnapshot.length : 0,
     entityReferenceSources,
