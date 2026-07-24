@@ -317,13 +317,30 @@ describe("video analysis confirmation api", () => {
           confidence: 0.8,
           uncertainty: [],
         },
+        {
+          id: "local_event_low_confidence",
+          eventCandidateId: "candidate_2",
+          partitionId: "partition_1",
+          startMs: 4_000,
+          peakMs: 5_000,
+          endMs: 6_000,
+          subject: "玩家角色",
+          action: "靠近大厅出口",
+          result: "可能进入室外区域",
+          evidenceIds: ["frame_2"] as [string, ...string[]],
+          frameReferences: [
+            { timestampMs: 5_000, role: "peak", evidenceIds: ["frame_2"] as [string, ...string[]] },
+          ],
+          confidence: 0.62,
+          uncertainty: ["画面被遮挡"],
+        },
       ],
       globalUnderstanding: {
         status: "completed",
         theme: "角色进入城堡区域",
         contentStructure: ["移动", "到达"],
         entities: ["玩家角色"],
-        keyEventIds: ["local_event_1", "local_event_incomplete"],
+        keyEventIds: ["local_event_1", "local_event_incomplete", "local_event_low_confidence"],
         valueOpportunities: ["环境展示"],
         missingContext: [],
         risks: [],
@@ -341,7 +358,7 @@ describe("video analysis confirmation api", () => {
     expect(response.status).toBe(200);
     expect(body.information).toMatchObject({
       visualCandidates: 1,
-      validatedVisualEvents: 1,
+      validatedVisualEvents: 2,
       keyEvents: 1,
     });
   });

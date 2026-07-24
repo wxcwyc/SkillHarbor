@@ -22,6 +22,9 @@ type Requester = (input: any, options: {
   usageSource: string;
 }) => Promise<{ ok: boolean; data?: any; error?: string; model?: string }>;
 
+const MIN_REPRESENTATIVE_CONFIDENCE = 0.7;
+const MAX_REPRESENTATIVE_EVENTS = 5;
+
 function strings(value: unknown, limit = 16) {
   if (!Array.isArray(value)) return [];
   return [...new Set(value.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
@@ -65,25 +68,32 @@ function eventPayload(event: VideoLocalEventObservation) {
 }
 
 function needsReview(events: VideoLocalEventObservation[]): VideoGlobalUnderstanding | undefined {
-  if (events.length === 0) return undefined;
+  const representativeEvents = events
+    .filter((event) => event.confidence >= MIN_REPRESENTATIVE_CONFIDENCE)
+    .slice(0, MAX_REPRESENTATIVE_EVENTS);
+  if (representativeEvents.length === 0) return undefined;
   return {
     status: "needs_review",
     theme: "",
     contentStructure: [],
     entities: [],
-    keyEventIds: events.map((event) => event.id) as [string, ...string[]],
+    keyEventIds: representativeEvents.map((event) => event.id) as [string, ...string[]],
     valueOpportunities: [],
     missingContext: ["global_understanding_unavailable"],
     risks: [],
-    evidenceIds: [...new Set(events.flatMap((event) => event.evidenceIds))] as [string, ...string[]],
+    evidenceIds: [...new Set(representativeEvents.flatMap((event) => event.evidenceIds))] as [string, ...string[]],
     confidence: 0,
   };
 }
 
 function validateGlobal(raw: any, events: VideoLocalEventObservation[]): VideoGlobalUnderstanding | null {
-  const eventIds = new Set(events.map((event) => event.id));
+  const representativeEventIds = new Set(events
+    .filter((event) => event.confidence >= MIN_REPRESENTATIVE_CONFIDENCE)
+    .map((event) => event.id));
   const evidenceIds = new Set(events.flatMap((event) => event.evidenceIds));
-  const keyEventIds = strings(raw?.keyEventIds).filter((id) => eventIds.has(id));
+  const keyEventIds = strings(raw?.keyEventIds)
+    .filter((id) => representativeEventIds.has(id))
+    .slice(0, MAX_REPRESENTATIVE_EVENTS);
   const citedEvidence = strings(raw?.evidenceIds).filter((id) => evidenceIds.has(id));
   if (!raw || typeof raw.theme !== "string" || !hasChineseText(raw.theme) || keyEventIds.length === 0 || citedEvidence.length === 0) return null;
   const confidence = typeof raw.confidence === "number" && Number.isFinite(raw.confidence)
@@ -95,7 +105,7 @@ function validateGlobal(raw: any, events: VideoLocalEventObservation[]): VideoGl
     contentStructure: chineseStrings(raw.contentStructure),
     entities: strings(raw.entities),
     keyEventIds: keyEventIds as [string, ...string[]],
-    climaxEventId: typeof raw.climaxEventId === "string" && eventIds.has(raw.climaxEventId) ? raw.climaxEventId : undefined,
+    climaxEventId: typeof raw.climaxEventId === "string" && keyEventIds.includes(raw.climaxEventId) ? raw.climaxEventId : undefined,
     ending: typeof raw.ending === "string" && hasChineseText(raw.ending) ? raw.ending.trim().slice(0, 300) : undefined,
     valueOpportunities: chineseStrings(raw.valueOpportunities),
     missingContext: chineseStrings(raw.missingContext),
@@ -154,6 +164,7 @@ export function createGlobalUnderstandingService(dependencies: {
         "只能引用输入提供的事件和证据 ID。",
         "所有面向用户的自然语言字段必须使用简体中文；专有名词可保留原文。",
         "结合局部事件的标签、用途和评分识别关键事件与运营价值，但不得提高证据本身的确定性。",
+        "keyEventIds 最多选择 5 个，且不得选择 confidence 低于 0.7 的事件。",
         "返回 JSON {theme,contentStructure,entities,keyEventIds,climaxEventId,ending,valueOpportunities,missingContext,risks,evidenceIds,confidence}。",
       ].join("\n"),
       usageSource: "llm.video_global_understanding",

@@ -151,11 +151,13 @@ function analysisInformation(bundle: StoredVideoAnalysisBundle, entityReferenceS
   const completeEvents = (bundle.localEventObservations ?? []).filter((event) =>
     event.subject.trim() && event.action.trim() && event.result.trim()
   );
-  const completeEventIds = new Set(completeEvents.map((event) => event.id));
+  const representativeEventIds = new Set(completeEvents
+    .filter((event) => event.confidence >= 0.7)
+    .map((event) => event.id));
   const validatedVisualEvents = completeEvents.length;
   const representativeEvents = bundle.globalUnderstanding
-    ? bundle.globalUnderstanding.keyEventIds.filter((id) => completeEventIds.has(id)).length
-    : validatedVisualEvents;
+    ? bundle.globalUnderstanding.keyEventIds.filter((id) => representativeEventIds.has(id)).slice(0, 5).length
+    : Math.min(5, representativeEventIds.size);
   const meaningfulTranscriptSegments = bundle.transcriptSegments.filter((segment) =>
     segment.text.replace(/[.\s…，。！？!?、:：;；'"“”‘’()[\]{}_-]+/g, "").length >= 2
   ).length;

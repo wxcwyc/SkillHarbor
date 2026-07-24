@@ -84,6 +84,84 @@ describe("event merge", () => {
     expect(merged[0]?.evidenceIds).toEqual(["frame_indoor", "frame_plaza"]);
   });
 
+  test("merges overlapping scene transitions described with different generic player labels", () => {
+    const merged = mergeLocalEventObservations([
+      observation("exit", {
+        startMs: 145_375,
+        peakMs: 147_000,
+        endMs: 149_270,
+        subject: "一名披甲角色与镜头前方经过的另一名角色",
+        action: "披甲角色从室内木石结构区域朝外走出",
+        result: "场景由室内过渡到室外平台",
+        eventType: "场景过渡/角色移动",
+        confidence: 0.81,
+        evidenceIds: ["frame_exit"],
+        frameReferences: [{ timestampMs: 147_000, role: "peak", evidenceIds: ["frame_exit"], frameHash: "exit" }],
+      }),
+      observation("stairs", {
+        startMs: 150_400,
+        peakMs: 152_000,
+        endMs: 154_000,
+        subject: "第三人称视角中的披风角色",
+        action: "角色转向并沿台阶向广场移动",
+        result: "镜头朝向广场方向展开",
+        eventType: "移动/场景展示",
+        confidence: 0.72,
+        evidenceIds: ["frame_stairs"],
+        frameReferences: [{ timestampMs: 152_000, role: "peak", evidenceIds: ["frame_stairs"], frameHash: "stairs" }],
+      }),
+      observation("plaza", {
+        startMs: 152_875,
+        peakMs: 154_000,
+        endMs: 155_450,
+        subject: "一名第三人称视角的角色",
+        action: "角色继续下台阶进入广场",
+        result: "角色到达开阔广场",
+        eventType: "移动/过场",
+        confidence: 0.89,
+        evidenceIds: ["frame_plaza"],
+        frameReferences: [{ timestampMs: 154_000, role: "peak", evidenceIds: ["frame_plaza"], frameHash: "plaza" }],
+      }),
+    ]);
+
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({
+      startMs: 145_375,
+      endMs: 155_450,
+      result: "角色到达开阔广场",
+    });
+    expect(merged[0]?.evidenceIds).toEqual(["frame_exit", "frame_stairs", "frame_plaza"]);
+    expect(merged[0]?.confidence).toBe(0.72);
+  });
+
+  test("does not merge a low-confidence observation into a representative movement chain", () => {
+    const merged = mergeLocalEventObservations([
+      observation("uncertain", {
+        startMs: 140_875,
+        endMs: 144_400,
+        subject: "一名穿甲角色与室内多名人物",
+        action: "镜头切换为室内大厅视角",
+        result: "人物位置关系变得清晰",
+        eventType: "场景切换/空间建立",
+        confidence: 0.62,
+      }),
+      observation("exit", {
+        startMs: 145_375,
+        endMs: 149_270,
+        subject: "一名披甲角色",
+        action: "角色从室内走到室外平台",
+        result: "完成室内外空间过渡",
+        eventType: "场景过渡/角色移动",
+        confidence: 0.81,
+        evidenceIds: ["frame_exit"],
+        frameReferences: [{ timestampMs: 147_000, role: "peak", evidenceIds: ["frame_exit"], frameHash: "exit" }],
+      }),
+    ]);
+
+    expect(merged).toHaveLength(2);
+    expect(merged.map((event) => event.confidence)).toEqual([0.62, 0.81]);
+  });
+
   test("keeps adjacent events separate when their semantic families differ", () => {
     const merged = mergeLocalEventObservations([
       observation("movement", {

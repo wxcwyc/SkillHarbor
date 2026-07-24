@@ -172,6 +172,9 @@ export function AnalysisConfirmationPanel({
       .map((id) => localEvents.find((event) => event.id === id))
       .filter((event): event is NonNullable<typeof event> => Boolean(event))
     : localEvents;
+  const representativeEvents = orderedEvents
+    .filter((event) => event.confidence >= 0.7)
+    .slice(0, 5);
   const missingRanges = analysisBundle?.analysisPartitions?.filter((partition) => partition.status === "failed") ?? [];
 
   return (
@@ -218,11 +221,14 @@ export function AnalysisConfirmationPanel({
               ) : null}
               <small style={s.sectionLabel}>代表事件</small>
               <div style={s.events}>
-                {orderedEvents.slice(0, 8).map((event) => (
+                {representativeEvents.map((event) => (
                   <article key={event.id} style={s.event}>
                     <div style={s.eventHeading}><strong>{event.subject} · {event.action}</strong><time>{formatTime(event.startMs)}-{formatTime(event.endMs)}</time></div>
                     <p>结果：{event.result}</p>
-                    <small>画面帧 {event.frameReferences.length} · 证据 {event.evidenceIds.length} 条 · 识别可信度 {Math.round(event.confidence * 100)}%</small>
+                    <small>
+                      画面帧 {event.frameReferences.length} · 证据 {event.evidenceIds.length} 条 · 识别可信度 {Math.round(event.confidence * 100)}%
+                      {event.confidence < 0.75 ? " · 待核对" : ""}
+                    </small>
                     {event.uncertainty.length > 0 ? <p style={s.uncertainty}>待核对：{event.uncertainty.join("；")}</p> : null}
                   </article>
                 ))}

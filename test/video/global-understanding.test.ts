@@ -12,7 +12,7 @@ const connection = {
   headers: { Authorization: "Bearer test" },
 };
 
-function event(index: number): VideoLocalEventObservation {
+function event(index: number, overrides: Partial<VideoLocalEventObservation> = {}): VideoLocalEventObservation {
   return {
     id: `event_${index}`,
     eventCandidateId: `candidate_${index}`,
@@ -34,6 +34,7 @@ function event(index: number): VideoLocalEventObservation {
     bestUse: "用作玩法结果证明",
     notGoodFor: ["世界观空镜"],
     editHint: "保留结果反馈",
+    ...overrides,
   };
 }
 
@@ -122,5 +123,50 @@ describe("global understanding", () => {
 
     expect(result.understanding).toMatchObject({ status: "needs_review", theme: "" });
     expect(result.warnings).toContain("invalid_global_understanding");
+  });
+
+  test("keeps at most five representative events and excludes confidence below 70 percent", async () => {
+    const events = [
+      event(0),
+      event(1, { confidence: 0.62 }),
+      event(2, { confidence: 0.72 }),
+      event(3),
+      event(4),
+      event(5),
+      event(6),
+    ];
+    const understand = createGlobalUnderstandingService({
+      resolveConnection: () => connection,
+      requestStructuredJson: vi.fn(async () => ({
+        ok: true,
+        data: {
+          theme: "角色持续探索不同区域",
+          keyEventIds: events.map((item) => item.id),
+          climaxEventId: "event_1",
+          evidenceIds: events.map((item) => item.evidenceIds[0]),
+          confidence: 0.8,
+        },
+      })),
+    });
+
+    const result = await understand({ events, transcriptExcerpts: [] });
+
+    expect(result.understanding?.keyEventIds).toEqual(["event_0", "event_2", "event_3", "event_4", "event_5"]);
+    expect(result.understanding?.climaxEventId).toBeUndefined();
+  });
+
+  test("filters low-confidence representatives when global understanding falls back to review", async () => {
+    const understand = createGlobalUnderstandingService({
+      resolveConnection: () => connection,
+      requestStructuredJson: vi.fn(async () => ({ ok: false, error: "provider failed" })),
+    });
+
+    const result = await understand({
+      events: [event(0, { confidence: 0.64 }), event(1, { confidence: 0.72 })],
+      transcriptExcerpts: [],
+    });
+
+    expect(result.understanding?.keyEventIds).toEqual(["event_1"]);
+    expect(result.understanding?.evidenceIds).toEqual(["evidence_1"]);
   });
 });

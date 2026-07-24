@@ -210,6 +210,24 @@ describe("video portrait service", () => {
     expect(portrait.status).toBe("needs_review");
   });
 
+  test("does not promote semantic events below 70 percent confidence into portrait units", async () => {
+    const arranged = arrangeConfirmedAnalysis([{
+      id: "semantic_uncertain",
+      startMs: 10_000,
+      endMs: 20_000,
+      summary: "人物可能从大厅走到室外",
+      evidenceIds: ["transcript_1"],
+      eventType: "movement",
+      confidence: 0.62,
+      evidenceKinds: ["visual"],
+    }]);
+
+    const portrait = await generateVideoPortrait({ jobId: arranged.job.id }, { aggregate: async () => null });
+
+    expect(portrait.timelineUnits).toEqual([]);
+    expect(portrait.status).toBe("needs_review");
+  });
+
   test("requires a confirmation for every stored analysis", async () => {
     const asset = createVideoAsset({ source: "local", inputType: "upload", ingestStatus: "ready", needsUpload: false, durationMs: 10_000 });
     const job = createVideoOpsJob({ sourceAssetIds: [asset.id] });

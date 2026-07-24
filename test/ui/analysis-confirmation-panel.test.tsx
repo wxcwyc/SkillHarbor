@@ -73,7 +73,7 @@ describe("AnalysisConfirmationPanel", () => {
         result: "完成三连击杀",
         evidenceIds: ["frame_1", "transcript_1"],
         frameReferences: [{ timestampMs: 12_000, role: "peak", evidenceIds: ["frame_1"] }],
-        confidence: 0.9,
+        confidence: 0.72,
         uncertainty: ["无法确认对手段位"],
       }],
       globalUnderstanding: {
@@ -108,7 +108,7 @@ describe("AnalysisConfirmationPanel", () => {
     expect(screen.getByText(/标题.*画面文字/)).toBeInTheDocument();
     expect(screen.getByText("代表事件")).toBeInTheDocument();
     expect(screen.getByText("事实识别可信度 82%")).toBeInTheDocument();
-    expect(screen.getByText(/识别可信度 90%/)).toBeInTheDocument();
+    expect(screen.getByText(/识别可信度 72% · 待核对/)).toBeInTheDocument();
     expect(screen.getByText("高冲突开场")).toBeInTheDocument();
     expect(screen.getByText(/在低血量时连续反击/)).toBeInTheDocument();
     expect(screen.getByText("结果：完成三连击杀")).toBeInTheDocument();

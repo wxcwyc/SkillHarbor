@@ -339,6 +339,7 @@ export async function generateVideoPortrait(
       .map((event) => event.id));
     return bundle.semanticSegments.flatMap((segment, index) => {
       if (incompleteLocalEventIds.has(segment.id)) return [];
+      if (typeof segment.confidence === "number" && segment.confidence < 0.7) return [];
       const segmentEvidenceIds = segment.evidenceIds.filter((id) => allowedVideoEvidence.has(id));
       if (segmentEvidenceIds.length === 0) return [];
       const unitEvidence = evidenceForUnit(evidence, bundle, segment.startMs, segment.endMs);
