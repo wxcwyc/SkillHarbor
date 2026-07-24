@@ -130,7 +130,7 @@ describe("AnalysisConfirmationPanel", () => {
     expect(await screen.findByText("已确认 Valorant")).toBeInTheDocument();
   });
 
-  test("allows a user correction when no candidate is reliable", async () => {
+  test("derives the entity type when the user corrects the content type", async () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(new Response(JSON.stringify({
         analysisId: "analysis_2",
@@ -152,14 +152,14 @@ describe("AnalysisConfirmationPanel", () => {
     render(<AnalysisConfirmationPanel analysisId="analysis_2" />);
     const name = await screen.findByLabelText("对象名称");
     fireEvent.change(screen.getByLabelText("内容分类"), { target: { value: "game" } });
-    fireEvent.change(screen.getByLabelText("对象类型"), { target: { value: "game" } });
+    expect(screen.getByLabelText("对象类型")).toHaveValue("game");
     fireEvent.change(name, { target: { value: "王者荣耀" } });
     fireEvent.click(screen.getByRole("button", { name: "确认视频信息" }));
 
     expect(await screen.findByText("已确认 王者荣耀")).toBeInTheDocument();
   });
 
-  test("shows a supporting-source-only candidate without selecting it by default", async () => {
+  test("prefills a supporting-source candidate without confirming it", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
       analysisId: "analysis_3",
       classification: {
@@ -180,7 +180,28 @@ describe("AnalysisConfirmationPanel", () => {
     render(<AnalysisConfirmationPanel analysisId="analysis_3" />);
 
     expect(await screen.findByText("Bellwright")).toBeInTheDocument();
+    expect(screen.getByLabelText("对象名称")).toHaveValue("Bellwright");
+    expect(screen.getByLabelText("对象类型")).toHaveValue("game");
+    expect(screen.getByRole("radio")).toBeChecked();
+    expect(screen.getByText("待确认")).toBeInTheDocument();
+  });
+
+  test("derives the initial entity type when no candidate is available", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+      analysisId: "analysis_4",
+      classification: {
+        contentType: "game",
+        confidence: 0.78,
+        reasons: ["视频证据命中关键词：游戏角色"],
+      },
+      candidates: [],
+      confirmation: null,
+    }), { status: 200, headers: { "content-type": "application/json" } }));
+
+    render(<AnalysisConfirmationPanel analysisId="analysis_4" />);
+
+    expect(await screen.findByLabelText("对象类型")).toHaveValue("game");
     expect(screen.getByLabelText("对象名称")).toHaveValue("");
-    expect(screen.getByRole("radio")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "确认视频信息" })).toBeDisabled();
   });
 });

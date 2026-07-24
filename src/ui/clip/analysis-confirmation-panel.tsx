@@ -76,6 +76,14 @@ const SOURCE_KIND_LABELS: Record<string, string> = {
   supporting_context: "补充资料",
 };
 
+function entityTypeForContentType(contentType: string) {
+  if (contentType === "game") return "game";
+  if (contentType === "seeding" || contentType === "product_review") return "product";
+  if (contentType === "local_life") return "place";
+  if (contentType === "interview") return "person";
+  return "topic";
+}
+
 export function AnalysisConfirmationPanel({
   analysisId,
   analysisBundle,
@@ -105,11 +113,11 @@ export function AnalysisConfirmationPanel({
       .then(async (response) => response.ok ? response.json() : Promise.reject(new Error("分析确认信息加载失败")))
       .then((body: Payload) => {
         if (cancelled) return;
-        const first = body.candidates.find((candidate) => candidate.confidence >= 0.75);
+        const first = body.candidates[0];
         setPayload(body);
         setContentType(body.classification.contentType);
         setCandidateId(first?.candidateId ?? "");
-        setEntityType(first?.entityType ?? "topic");
+        setEntityType(first?.entityType ?? entityTypeForContentType(body.classification.contentType));
         setLabel(first?.label ?? "");
         setConfirmation(body.confirmation ?? null);
         onConfirmationChange?.(body.confirmation ?? null);
@@ -217,7 +225,17 @@ export function AnalysisConfirmationPanel({
             </section>
           ) : null}
           <label style={s.field}>内容类型（可修正）
-            <select aria-label="内容分类" style={s.control} value={contentType} onChange={(event) => setContentType(event.target.value)}>
+            <select
+              aria-label="内容分类"
+              style={s.control}
+              value={contentType}
+              onChange={(event) => {
+                const nextContentType = event.target.value;
+                setContentType(nextContentType);
+                setCandidateId("");
+                setEntityType(entityTypeForContentType(nextContentType));
+              }}
+            >
               {CONTENT_TYPES.map((value) => <option key={value} value={value}>{CONTENT_TYPE_LABELS[value] ?? value}</option>)}
             </select>
           </label>
