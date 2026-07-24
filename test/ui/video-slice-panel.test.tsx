@@ -1,59 +1,214 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { VideoSlicePanel } from "../../src/ui/clip/video-slice-panel";
+import { VideoSlicePanel, type VideoSlicePanelValue } from "../../src/ui/clip/video-slice-panel";
+
+const selectedSlice: VideoSlicePanelValue = {
+  id: "slice_1",
+  sourceAssetId: "asset_1",
+  portraitTimelineUnitIds: ["unit_1"],
+  startMs: 10_125,
+  endMs: 22_875,
+  role: "hook",
+  semanticSummary: "残局反杀成功",
+  evidenceIds: ["visual_1"],
+  valueDimensions: ["skill"],
+  suggestedUses: ["hook"],
+  enabled: true,
+  integrityRisk: { constraints: [], riskFlags: [], avoidReasons: [] },
+};
+
+const secondSelectedSlice: VideoSlicePanelValue = {
+  ...selectedSlice,
+  id: "slice_2",
+  startMs: 30_000,
+  endMs: 40_000,
+  semanticSummary: "队友完成收尾",
+};
+
+const backupSlice: VideoSlicePanelValue = {
+  ...selectedSlice,
+  id: "slice_3",
+  startMs: 45_000,
+  endMs: 51_000,
+  semanticSummary: "准备阶段",
+  enabled: false,
+};
 
 beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("VideoSlicePanel", () => {
-  test("restores, selects, toggles, and adjusts semantic slices", async () => {
-    const slice = { id: "slice_1", sourceAssetId: "asset_1", portraitTimelineUnitIds: ["unit_1"], startMs: 10_000, endMs: 22_000, role: "hook", semanticSummary: "残局反杀成功", evidenceIds: ["visual_1"], valueDimensions: ["skill"], suggestedUses: ["hook"], enabled: true, integrityRisk: { constraints: [], riskFlags: [], avoidReasons: [] } };
-    const fetchMock = vi.mocked(fetch);
-    fetchMock.mockImplementation(async (input, init) => {
-      if (!init) return new Response(JSON.stringify({ slices: [slice] }), { status: 200 });
-      if (init.method === "PATCH") {
-        const body = JSON.parse(init.body as string);
-        return new Response(JSON.stringify({ slice: { ...slice, ...body } }), { status: 200 });
-      }
-      return new Response("{}", { status: 500 });
-    });
+  test("separates selected and backup slices and expands controls only for the current slice", () => {
     const onSelectRange = vi.fn();
-    const onReadyChange = vi.fn();
-    const onSlicesChange = vi.fn();
-    const view = render(<VideoSlicePanel jobId="job_1" portraitId="portrait_1" onSelectRange={onSelectRange} onReadyChange={onReadyChange} onSlicesChange={onSlicesChange} />);
+    const onSelectSlice = vi.fn();
 
-    const item = await screen.findByRole("button", { name: /残局反杀成功/ });
-    expect(screen.queryByText(/sceneChange|silenceBreak|speechActivity/)).not.toBeInTheDocument();
-    fireEvent.click(item);
-    expect(onSelectRange).toHaveBeenCalledWith({ sourceAssetId: "asset_1", startMs: 10_000, endMs: 22_000 });
-    expect(onReadyChange).toHaveBeenCalledWith(true);
-    expect(onSlicesChange).toHaveBeenLastCalledWith([slice]);
-
-    view.rerender(
+    render(
       <VideoSlicePanel
-        jobId="job_1"
-        portraitId="portrait_1"
-        slices={[{ ...slice, startMs: 12_000, endMs: 20_000 }]}
+        slices={[selectedSlice, secondSelectedSlice, backupSlice]}
+        selectedSliceId="slice_1"
         onSelectRange={onSelectRange}
-        onReadyChange={onReadyChange}
-        onSlicesChange={onSlicesChange}
+        onSelectSlice={onSelectSlice}
       />,
     );
-    expect(screen.getByLabelText("残局反杀成功 开始秒")).toHaveValue(12);
-    expect(screen.getByLabelText("残局反杀成功 结束秒")).toHaveValue(20);
 
-    fireEvent.click(screen.getByRole("button", { name: "停用片段" }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/video/slices", expect.objectContaining({ method: "PATCH" })));
-    await waitFor(() => expect(onReadyChange).toHaveBeenLastCalledWith(false));
-    expect(onSlicesChange).toHaveBeenLastCalledWith([{ ...slice, id: "slice_1", enabled: false }]);
-    fireEvent.change(screen.getByLabelText("残局反杀成功 开始秒"), { target: { value: "11" } });
-    fireEvent.change(screen.getByLabelText("残局反杀成功 结束秒"), { target: { value: "21" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存片段范围" }));
+    const selectedSection = screen.getByRole("region", { name: "已选片段" });
+    expect(within(selectedSection).getByRole("button", { name: /残局反杀成功/ })).toBeInTheDocument();
+    expect(within(selectedSection).getByRole("button", { name: /队友完成收尾/ })).toBeInTheDocument();
+    expect(within(selectedSection).queryByRole("button", { name: /准备阶段/ })).not.toBeInTheDocument();
+
+    const backupDetails = screen.getByText(/备选片段/).closest("details");
+    expect(backupDetails).not.toBeNull();
+    expect(backupDetails).not.toHaveAttribute("open");
+    expect(within(backupDetails!).getByRole("button", { name: /准备阶段/ })).toBeInTheDocument();
+
+    expect(screen.getByLabelText("残局反杀成功 开始秒")).toBeInTheDocument();
+    expect(screen.queryByLabelText("队友完成收尾 开始秒")).not.toBeInTheDocument();
+
+    fireEvent.click(within(selectedSection).getByRole("button", { name: /残局反杀成功/ }));
+    expect(onSelectRange).toHaveBeenCalledWith({
+      sourceAssetId: "asset_1",
+      startMs: 10_125,
+      endMs: 22_875,
+    });
+    expect(onSelectSlice).toHaveBeenCalledWith("slice_1");
+  });
+
+  test("orders selected and backup slices by source time", () => {
+    render(<VideoSlicePanel slices={[
+      { ...backupSlice, id: "backup_late", startMs: 60_000 },
+      secondSelectedSlice,
+      { ...backupSlice, id: "backup_early", startMs: 5_000 },
+      selectedSlice,
+    ]} />);
+
+    const selectedButtons = within(screen.getByRole("region", { name: "已选片段" }))
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label"));
+    expect(selectedButtons[0]).toContain("残局反杀成功");
+    expect(selectedButtons[1]).toContain("队友完成收尾");
+
+    const backupDetails = screen.getByText(/备选片段/).closest("details")!;
+    const backupButtons = within(backupDetails)
+      .getAllByRole("button")
+      .filter((button) => button.classList.contains("videoops-slice-select"))
+      .map((button) => button.getAttribute("aria-label"));
+    expect(backupButtons[0]).toContain("准备阶段");
+  });
+
+  test("adds an expanded backup slice through the existing PATCH API", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({
+      slice: { ...backupSlice, enabled: true },
+    }), { status: 200 }));
+    const onSlicesChange = vi.fn();
+
+    render(<VideoSlicePanel slices={[selectedSlice, backupSlice]} onSlicesChange={onSlicesChange} />);
+
+    const backupDetails = screen.getByText(/备选片段/).closest("details")!;
+    fireEvent.click(within(backupDetails).getByText(/备选片段/));
+    expect(backupDetails).toHaveAttribute("open");
+    fireEvent.click(within(backupDetails).getByRole("button", { name: "加入" }));
+
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/video/slices", expect.objectContaining({
       method: "PATCH",
-      body: JSON.stringify({ id: "slice_1", startMs: 11_000, endMs: 21_000 }),
+      body: JSON.stringify({ id: "slice_3", enabled: true }),
     })));
+    await waitFor(() => expect(onSlicesChange).toHaveBeenLastCalledWith([
+      selectedSlice,
+      { ...backupSlice, enabled: true },
+    ]));
+  });
+
+  test("continues with the enabled slice count and disables continuation at zero", () => {
+    const onContinue = vi.fn();
+    const view = render(<VideoSlicePanel slices={[selectedSlice, backupSlice]} onContinue={onContinue} />);
+
+    const continueButton = screen.getByRole("button", { name: "确认 1 个片段，进入运营策略" });
+    expect(continueButton).toBeEnabled();
+    fireEvent.click(continueButton);
+    expect(onContinue).toHaveBeenCalledTimes(1);
+
+    view.rerender(<VideoSlicePanel slices={[backupSlice]} onContinue={onContinue} />);
+    expect(screen.getByText("请先从备选片段中加入至少一个片段。")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "确认 0 个片段，进入运营策略" })).toBeDisabled();
+  });
+
+  test("preserves millisecond precision in boundary drafts and PATCHes", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementation(async (_input, init) => {
+      const body = JSON.parse(init?.body as string);
+      return new Response(JSON.stringify({ slice: { ...selectedSlice, ...body } }), { status: 200 });
+    });
+
+    render(<VideoSlicePanel slices={[selectedSlice]} selectedSliceId="slice_1" />);
+
+    const startInput = screen.getByLabelText("残局反杀成功 开始秒");
+    const endInput = screen.getByLabelText("残局反杀成功 结束秒");
+    expect(startInput).toHaveValue(10.125);
+    expect(endInput).toHaveValue(22.875);
+    expect(startInput).toHaveAttribute("step", "0.001");
+    expect(endInput).toHaveAttribute("step", "0.001");
+
+    fireEvent.change(startInput, { target: { value: "10.126" } });
+    fireEvent.change(endInput, { target: { value: "22.876" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存片段范围" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/video/slices", expect.objectContaining({
+      method: "PATCH",
+      body: JSON.stringify({ id: "slice_1", startMs: 10_126, endMs: 22_876 }),
+    })));
+  });
+
+  test("blocks invalid boundary drafts before calling the API", () => {
+    render(<VideoSlicePanel slices={[selectedSlice]} selectedSliceId="slice_1" />);
+
+    fireEvent.change(screen.getByLabelText("残局反杀成功 开始秒"), { target: { value: "23" } });
+    fireEvent.change(screen.getByLabelText("残局反杀成功 结束秒"), { target: { value: "22" } });
+
+    expect(screen.getByRole("button", { name: "保存片段范围" })).toBeDisabled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  test("shows a loading state while restoring slices", () => {
+    vi.mocked(fetch).mockImplementation(() => new Promise(() => undefined));
+    render(<VideoSlicePanel jobId="job_1" portraitId="portrait_1" />);
+
+    expect(screen.getByText("正在加载内容切片...")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "生成内容切片" })).not.toBeInTheDocument();
+  });
+
+  test("shows the generation state when no slices exist", async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({ slices: [] }), { status: 200 }));
+    render(<VideoSlicePanel jobId="job_1" portraitId="portrait_1" />);
+
+    expect(await screen.findByRole("button", { name: "生成内容切片" })).toBeEnabled();
+    expect(screen.getByText("尚未生成内容切片")).toBeInTheDocument();
+  });
+
+  test("shows an explicit restore error", async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response("{}", { status: 500 }));
+    render(<VideoSlicePanel jobId="job_1" portraitId="portrait_1" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("内容切片加载失败");
+  });
+
+  test("clears slices from the previous portrait when the next restore fails", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ slices: [selectedSlice] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response("{}", { status: 500 }));
+
+    const view = render(<VideoSlicePanel jobId="job_a" portraitId="portrait_a" />);
+    expect(await screen.findByRole("button", { name: /残局反杀成功/ })).toBeInTheDocument();
+
+    view.rerender(<VideoSlicePanel jobId="job_b" portraitId="portrait_b" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("内容切片加载失败");
+    expect(screen.queryByRole("button", { name: /残局反杀成功/ })).not.toBeInTheDocument();
   });
 });

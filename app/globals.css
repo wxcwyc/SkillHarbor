@@ -2661,6 +2661,207 @@ textarea:focus-visible {
 .videoops-slice-range button { padding: 0 9px; cursor: pointer; }
 .videoops-slice-error { margin: 0; color: #ef8e82; font-size: 11px; }
 
+.videoops-workflow-controls .videoops-slice-panel {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  align-content: stretch;
+  height: 100%;
+  min-height: 0;
+  gap: 0;
+  padding: 0;
+  background: #181b1f;
+}
+
+.videoops-workflow-controls .videoops-slice-panel > header {
+  min-height: 82px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--editor-line);
+  background: #1b1f24;
+}
+
+.videoops-workflow-controls .videoops-slice-panel > header > div {
+  gap: 2px;
+}
+
+.videoops-workflow-controls .videoops-slice-panel > header strong {
+  font-size: 14px;
+}
+
+.videoops-workflow-controls .videoops-slice-panel > header p {
+  max-width: 360px;
+  margin: 4px 0 0;
+  color: var(--editor-muted);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.videoops-workflow-controls .videoops-slice-panel > header b {
+  align-self: flex-start;
+  padding: 4px 7px;
+  border: 1px solid rgba(228, 111, 63, 0.32);
+  border-radius: 4px;
+  background: rgba(228, 111, 63, 0.1);
+  color: #f0a07c;
+}
+
+.videoops-workflow-controls .videoops-slice-list {
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
+  gap: 14px;
+  padding: 12px;
+}
+
+.videoops-slice-selected {
+  display: grid;
+  gap: 7px;
+}
+
+.videoops-slice-selected h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  color: #c8cdd2;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.videoops-slice-selected h3 span,
+.videoops-slice-backups summary span {
+  color: var(--editor-muted);
+  font: 600 10px/1 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.videoops-workflow-controls .videoops-slice-list article {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 10px;
+  padding: 10px;
+  border-color: rgba(255, 255, 255, 0.08);
+  background: #15181c;
+}
+
+.videoops-workflow-controls .videoops-slice-list article.is-current {
+  border-color: rgba(228, 111, 63, 0.58);
+  background: rgba(228, 111, 63, 0.075);
+  box-shadow: inset 2px 0 #e46f3f;
+}
+
+.videoops-workflow-controls .videoops-slice-list article.is-disabled {
+  opacity: 1;
+  border-style: dashed;
+  background: rgba(255, 255, 255, 0.018);
+}
+
+.videoops-workflow-controls .videoops-slice-select {
+  min-width: 0;
+}
+
+.videoops-workflow-controls .videoops-slice-select strong {
+  display: -webkit-box;
+  overflow: hidden;
+  color: #e7e9eb;
+  font-size: 11px;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.videoops-workflow-controls .videoops-slice-select span {
+  color: #8c949d;
+  font: 10px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.videoops-workflow-controls .videoops-slice-tags {
+  grid-column: 1;
+  overflow: hidden;
+  flex-wrap: nowrap;
+}
+
+.videoops-workflow-controls .videoops-slice-tags span {
+  overflow: hidden;
+  flex: 0 1 auto;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.videoops-slice-add {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  min-width: 46px;
+  min-height: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 4px;
+  background: #252a30;
+  color: #d8dce0;
+  font: 600 10px/1 inherit;
+  cursor: pointer;
+}
+
+.videoops-workflow-controls .videoops-slice-range {
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(74px, 1fr));
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.videoops-workflow-controls .videoops-slice-range button {
+  min-height: 30px;
+}
+
+.videoops-slice-backups {
+  border-top: 1px solid var(--editor-line);
+}
+
+.videoops-slice-backups summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  color: #aab0b7;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+
+.videoops-slice-backups summary::-webkit-details-marker { display: none; }
+
+.videoops-slice-backups summary::before {
+  margin-right: 7px;
+  color: #7e858e;
+  content: "›";
+  transform: rotate(0);
+}
+
+.videoops-slice-backups[open] summary::before { transform: rotate(90deg); }
+.videoops-slice-backups summary span { margin-left: auto; }
+.videoops-slice-backups > article { margin-top: 7px; }
+.videoops-slice-backups > p { color: var(--editor-muted); font-size: 10px; }
+
+.videoops-slice-footer {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--editor-line);
+  background: #1b1f24;
+}
+
+.videoops-slice-footer p {
+  margin: 0;
+  color: var(--editor-muted);
+  font-size: 10px;
+}
+
+.videoops-slice-footer .videoops-primary-action {
+  width: 100%;
+  min-height: 38px;
+  border-radius: 5px;
+  font-weight: 700;
+}
+
 .videoops-stage-workspace .videoops-analysis-stage {
   display: grid;
   grid-template-columns: 250px minmax(0, 1fr);
@@ -3242,6 +3443,227 @@ textarea:focus-visible {
   background: #14171a;
 }
 
+.videoops-source-timeline {
+  display: grid;
+  grid-template-rows: 38px minmax(0, 1fr);
+  height: 100%;
+  min-height: 174px;
+  color: var(--editor-text);
+  background: #121519;
+}
+
+.videoops-source-timeline-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--editor-line);
+  background: #181b1f;
+}
+
+.videoops-source-timeline-header > div:first-child {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
+.videoops-source-timeline-header strong {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.videoops-source-timeline-header span {
+  color: var(--editor-muted);
+  font-size: 10px;
+}
+
+.videoops-source-timeline-zoom {
+  display: flex;
+  gap: 4px;
+}
+
+.videoops-source-timeline-zoom button {
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--editor-line);
+  border-radius: 4px;
+  background: #22262b;
+  color: var(--editor-text);
+  font: 700 15px/1 inherit;
+  cursor: pointer;
+}
+
+.videoops-source-timeline-zoom button:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.videoops-source-timeline-viewport {
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: auto;
+}
+
+.videoops-source-timeline-canvas {
+  position: relative;
+  min-width: 100%;
+}
+
+.videoops-source-timeline-ruler {
+  position: relative;
+  height: 25px;
+  border-bottom: 1px solid var(--editor-line);
+  background: #15181c;
+  cursor: pointer;
+}
+
+.videoops-source-timeline-ruler span {
+  position: absolute;
+  top: 7px;
+  color: #737b84;
+  font: 9px/1 ui-monospace, SFMono-Regular, Consolas, monospace;
+  transform: translateX(4px);
+}
+
+.videoops-source-timeline-ruler span::before {
+  position: absolute;
+  top: -7px;
+  left: -4px;
+  width: 1px;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.18);
+  content: "";
+}
+
+.videoops-source-timeline-overview {
+  position: relative;
+  height: 18px;
+  margin: 6px 8px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+  background: #0d0f12;
+  cursor: pointer;
+}
+
+.videoops-source-timeline-overview:focus-visible {
+  outline: 2px solid #f19a74;
+  outline-offset: 2px;
+}
+
+.videoops-source-timeline-overview i {
+  position: absolute;
+  inset-block: 3px;
+  min-width: 2px;
+  border-radius: 2px;
+}
+
+.videoops-source-timeline-overview i.is-enabled {
+  background: #e46f3f;
+}
+
+.videoops-source-timeline-overview i.is-backup {
+  border: 1px solid #737b84;
+  background: transparent;
+}
+
+.videoops-source-timeline-track {
+  position: relative;
+  min-height: 34px;
+  border-top: 1px solid rgba(255, 255, 255, 0.055);
+  background-color: #101317;
+  background-image: linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 60px 100%;
+  cursor: pointer;
+}
+
+.videoops-source-slice-segment {
+  --slice-color: #e46f3f;
+  position: absolute;
+  height: 26px;
+  min-width: 10px;
+  overflow: visible;
+  border-radius: 4px;
+  z-index: 2;
+}
+
+.videoops-source-slice-segment.is-enabled {
+  border: 1px solid color-mix(in srgb, var(--slice-color), white 18%);
+  background: color-mix(in srgb, var(--slice-color), #15181c 35%);
+}
+
+.videoops-source-slice-segment.is-backup {
+  border: 1px dashed #707781;
+  background: rgba(112, 119, 129, 0.12);
+}
+
+.videoops-source-slice-segment.is-selected {
+  border-color: #f5f7f8;
+  box-shadow: 0 0 0 1px rgba(228, 111, 63, 0.75);
+  z-index: 4;
+}
+
+.videoops-source-slice-select {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  padding: 0 7px;
+  border: 0;
+  background: transparent;
+  color: #f2f3f4;
+  font: 600 10px/1 inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.videoops-source-slice-select span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.videoops-source-slice-segment.is-backup .videoops-source-slice-select {
+  color: #a6adb5;
+}
+
+.videoops-source-slice-trim {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  width: 7px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: #f4f5f6;
+  cursor: ew-resize;
+}
+
+.videoops-source-slice-trim.is-start { left: -3px; }
+.videoops-source-slice-trim.is-end { right: -3px; }
+
+.videoops-source-timeline-playhead {
+  position: absolute;
+  inset-block: 0;
+  width: 1px;
+  background: #f4c35c;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.videoops-source-timeline-playhead::before {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 9px;
+  height: 8px;
+  background: #f4c35c;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  content: "";
+}
+
 @media (max-width: 1000px) {
   .videoops-editor-root.is-editing .videoops-editor-workspace {
     grid-template-columns: minmax(300px, 1fr) 360px;
@@ -3259,6 +3681,8 @@ textarea:focus-visible {
   .videoops-workflow-controls { width: 100%; max-width: none; border-left: 0; border-top: 1px solid var(--editor-line); }
   .videoops-editor-inspector { min-height: 300px; }
   .videoops-inspector-tabs { grid-template-columns: repeat(7, minmax(52px, 1fr)); }
+  .videoops-source-timeline-header > div:first-child { gap: 8px; }
+  .videoops-source-timeline-header span { display: none; }
 }
 
 
@@ -4103,6 +4527,12 @@ textarea:focus-visible {
 .videoops-job-root .videoops-player-stage {
   min-height: 600px;
   background: #0a0c0f;
+}
+
+.videoops-job-root .videoops-player-stage > .videoops-stage-workspace {
+  grid-area: auto;
+  min-width: 0;
+  width: 100%;
 }
 
 .videoops-job-root .video-preview-shell {

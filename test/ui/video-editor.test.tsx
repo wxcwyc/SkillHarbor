@@ -259,6 +259,7 @@ describe("VideoEditor", () => {
   test("restores persisted staged workflow state before later panels are mounted", async () => {
     const fetchMock = vi.mocked(fetch);
     const onWorkflowStateChange = vi.fn();
+    const onWorkflowStageRequest = vi.fn();
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = input.toString();
       if (url === "/api/video/assets?assetId=video_asset_restore") {
@@ -322,6 +323,20 @@ describe("VideoEditor", () => {
           enabled: true,
           qualityScore: 0.72,
           integrityRisk: { constraints: [], riskFlags: [], avoidReasons: [] },
+        }, {
+          id: "slice_backup",
+          sourceAssetId: "video_asset_restore",
+          portraitTimelineUnitIds: ["unit_backup"],
+          startMs: 20_000,
+          endMs: 30_000,
+          role: "context",
+          semanticSummary: "城镇远景",
+          evidenceIds: ["visual_backup"],
+          valueDimensions: ["environment"],
+          suggestedUses: ["context"],
+          enabled: false,
+          qualityScore: 0.61,
+          integrityRisk: { constraints: [], riskFlags: [], avoidReasons: [] },
         }] }), { status: 200 });
       }
       if (url === "/api/video/briefs?jobId=job_restore") {
@@ -360,6 +375,7 @@ describe("VideoEditor", () => {
         initialAnalysisId="analysis_restore"
         workflowStage="slices"
         onWorkflowStateChange={onWorkflowStateChange}
+        onWorkflowStageRequest={onWorkflowStageRequest}
       />,
     );
 
@@ -374,8 +390,87 @@ describe("VideoEditor", () => {
         entityLabel: "Valorant",
       }));
     });
-    expect(screen.getByRole("region", { name: "多轨时间轴" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "选择片段 城堡探索" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "源片段时间轴" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "选择已选片段 城堡探索" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "选择备选片段 城镇远景" })).toBeInTheDocument();
+    expect(screen.queryByText("暂无解说")).not.toBeInTheDocument();
+    expect(screen.queryByText("暂无背景音乐")).not.toBeInTheDocument();
+    expect(screen.getByText(/1 个启用片段/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "确认 1 个片段，进入运营策略" }));
+    expect(onWorkflowStageRequest).toHaveBeenCalledWith("campaign");
+  });
+
+  test("surfaces a slice restore failure instead of showing an empty slice state", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url === "/api/video/assets?assetId=video_asset_restore_error") {
+        return new Response(JSON.stringify({ asset: {
+          id: "video_asset_restore_error",
+          source: "direct",
+          originalUrl: "https://cdn.example.com/restore-error.mp4",
+          platformMetadata: { playbackUrl: "https://cdn.example.com/restore-error.mp4" },
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/clip-assets?assetId=video_asset_restore_error") {
+        return new Response(JSON.stringify({ clipAssets: [] }), { status: 200 });
+      }
+      if (url === "/api/video/plans?assetId=video_asset_restore_error") {
+        return new Response(JSON.stringify({ plans: [] }), { status: 200 });
+      }
+      if (url === "/api/video/analyses/analysis_restore_error") {
+        return new Response(JSON.stringify({ bundle: {
+          id: "analysis_restore_error",
+          assetId: "video_asset_restore_error",
+          metadata: { durationMs: 60_000, source: "local" },
+          signals: [],
+          classification: { contentType: "game", confidence: 0.9, reasons: [] },
+          riskSignals: [],
+          createdAt: "2026-07-24T00:00:00.000Z",
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/analyses/analysis_restore_error/confirmation") {
+        return new Response(JSON.stringify({
+          confirmation: { entity: { label: "测试游戏" }, reuseScope: "same_source" },
+        }), { status: 200 });
+      }
+      if (url === "/api/video/portraits?jobId=job_restore_error") {
+        return new Response(JSON.stringify({ portraits: [{
+          id: "portrait_restore_error",
+          version: 1,
+          status: "confirmed",
+          summary: "已确认画像",
+          structure: [],
+          timelineUnits: [],
+          valueMap: [],
+          integrityConstraints: [],
+          risks: [],
+          quality: { score: 0.8, completeness: 0.8, timedEvidenceCoverage: 0.8 },
+          degradedReasons: [],
+          generation: { mode: "llm" },
+        }] }), { status: 200 });
+      }
+      if (url === "/api/video/slices?jobId=job_restore_error&portraitId=portrait_restore_error") {
+        return new Response(JSON.stringify({ error: "database unavailable" }), { status: 500 });
+      }
+      if (url === "/api/video/briefs?jobId=job_restore_error") {
+        return new Response(JSON.stringify({ briefs: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+    });
+
+    render(
+      <VideoEditor
+        videoId="video_asset_restore_error"
+        initialJobId="job_restore_error"
+        initialAnalysisId="analysis_restore_error"
+        workflowStage="slices"
+      />,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("内容切片加载失败");
+    expect(screen.queryByText("尚未生成内容切片")).not.toBeInTheDocument();
   });
 
   test("renders iframe playback for generic assets marked with iframe playbackKind", async () => {
