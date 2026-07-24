@@ -23,6 +23,7 @@ export type CreativeBrief = {
   tone: string;
   cta: string;
   strategySource: CreativeBriefStrategySource;
+  suggestionVersion?: number;
   portraitUpdatedAt: string;
   confirmedBy?: string;
   confirmedAt?: string;

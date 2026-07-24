@@ -6,8 +6,11 @@ import {
   createStoredCreativeBrief,
   getCreativeBrief,
   markCreativeBriefStale,
+  updateSystemSuggestedCreativeBrief,
 } from "./store";
 import type { CreateCreativeBriefRequest } from "./types";
+
+const SUGGESTION_VERSION = 2;
 
 function suggestedAudience(portrait: VideoPortrait) {
   const entity = portrait.contentIdentity.entityName;
@@ -98,6 +101,7 @@ export function createCreativeBrief(input: CreateCreativeBriefRequest) {
     tone: input.tone?.trim() || "清晰、紧凑、基于视频证据",
     cta: input.cta?.trim() || (input.objective === "conversion" ? "引导了解完整信息" : "引导继续关注相关内容"),
     strategySource: hasUserStrategy(input) ? "user_provided" : "system_suggested",
+    suggestionVersion: SUGGESTION_VERSION,
     portraitUpdatedAt: portrait.updatedAt,
   });
 }
@@ -112,5 +116,26 @@ export function refreshCreativeBriefStaleness(id: string) {
     return markCreativeBriefStale(id, "portrait_version_changed");
   }
   if (portrait.updatedAt !== brief.portraitUpdatedAt) return markCreativeBriefStale(id, "portrait_changed");
+  if (
+    brief.status === "needs_confirmation" &&
+    brief.strategySource === "system_suggested" &&
+    (brief.suggestionVersion ?? 0) < SUGGESTION_VERSION
+  ) {
+    const slices = listPortraitSlices({ jobId: brief.jobId, videoPortraitId: portrait.id })
+      .filter((slice) => slice.videoPortraitVersion === portrait.version);
+    const outputShape = suggestedOutputShape(slices);
+    const focusPoints = suggestedFocusPoints(portrait);
+    return updateSystemSuggestedCreativeBrief(id, {
+      audience: suggestedAudience(portrait),
+      outputCount: outputShape.outputCount,
+      durationRangeMs: outputShape.durationRangeMs,
+      focusPoints: focusPoints.length > 0 ? focusPoints : portrait.structure.slice(0, 4),
+      requiredExpressions: portrait.integrityConstraints,
+      forbiddenExpressions: portrait.risks,
+      tone: "清晰、紧凑、基于视频证据",
+      cta: brief.objective === "conversion" ? "引导了解完整信息" : "引导继续关注相关内容",
+      suggestionVersion: SUGGESTION_VERSION,
+    });
+  }
   return brief;
 }

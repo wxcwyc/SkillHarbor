@@ -112,6 +112,34 @@ export function updateCreativeBrief(id: string, update: UpdateCreativeBriefInput
   return clone(updated);
 }
 
+export function updateSystemSuggestedCreativeBrief(
+  id: string,
+  update: Pick<
+    CreativeBrief,
+    "audience" | "outputCount" | "durationRangeMs" | "focusPoints" |
+    "requiredExpressions" | "forbiddenExpressions" | "tone" | "cta" | "suggestionVersion"
+  >,
+) {
+  ensureLoaded();
+  const existing = briefs.get(id);
+  if (!existing) return null;
+  if (existing.status !== "needs_confirmation" || existing.strategySource !== "system_suggested") {
+    return clone(existing);
+  }
+  const updated: CreativeBrief = {
+    ...existing,
+    ...structuredClone(update),
+    focusPoints: unique(update.focusPoints),
+    requiredExpressions: unique(update.requiredExpressions),
+    forbiddenExpressions: unique(update.forbiddenExpressions),
+    updatedAt: nowIso(),
+  };
+  validate(updated);
+  briefs.set(id, updated);
+  persist();
+  return clone(updated);
+}
+
 export function confirmCreativeBrief(id: string, confirmedBy?: string) {
   ensureLoaded();
   const existing = briefs.get(id);

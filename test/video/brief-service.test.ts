@@ -3,10 +3,12 @@ import { beforeEach, describe, expect, test } from "vitest";
 import {
   __resetCreativeBriefStoreForTests,
   confirmCreativeBrief,
+  createStoredCreativeBrief,
   getCreativeBrief,
   updateCreativeBrief,
 } from "../../src/video/brief/store";
 import { createCreativeBrief, refreshCreativeBriefStaleness } from "../../src/video/brief/service";
+import type { CreateCreativeBriefInput } from "../../src/video/brief/types";
 import {
   __resetVideoPortraitStoreForTests,
   confirmVideoPortrait,
@@ -144,6 +146,74 @@ describe("creative brief service", () => {
     expect(brief.outputCount).toBe(2);
     expect(brief.durationRangeMs).toEqual({ min: 15_000, max: 26_000 });
     expect(brief.focusPoints).toEqual(expect.arrayContaining(["environment", "transition"]));
+  });
+
+  test("upgrades legacy system suggestions without overwriting user strategies", () => {
+    const input = portraitInput("中世纪城堡与海边栈道之间的环境探索");
+    input.timelineUnits[0] = {
+      ...input.timelineUnits[0]!,
+      role: "transition",
+      summary: "角色从城堡庭院进入海边栈道",
+      valueDimensions: ["environment", "transition"],
+    };
+    input.valueMap = [
+      { dimension: "environment", score: 0.9, evidenceIds: ["evidence_1"] },
+      { dimension: "transition", score: 0.82, evidenceIds: ["evidence_1"] },
+    ];
+    const portrait = createVideoPortrait(input);
+    const confirmedPortrait = confirmVideoPortrait(portrait.id)!;
+    replacePortraitSlices(portrait.id, [4_000, 18_000, 4_000, 12_000, 9_000].map((durationMs, index) => ({
+      jobId: portrait.jobId,
+      videoPortraitId: portrait.id,
+      videoPortraitVersion: portrait.version,
+      sourceAssetId: "video_asset_1",
+      portraitTimelineUnitIds: ["unit_1"],
+      startMs: index * 20_000,
+      endMs: index * 20_000 + durationMs,
+      role: "transition",
+      semanticSummary: `探索片段 ${index + 1}`,
+      evidenceIds: ["evidence_1"],
+      valueDimensions: ["environment", "transition"],
+      valueScores: [],
+      suggestedUses: ["transition"],
+      enabled: true,
+      qualityScore: 0.75,
+      integrityRisk: { constraints: [], riskFlags: [], avoidReasons: [] },
+    })));
+    const base: Omit<CreateCreativeBriefInput, "strategySource"> = {
+      jobId: portrait.jobId,
+      videoPortraitId: portrait.id,
+      videoPortraitVersion: portrait.version,
+      audience: "颂钟长鸣玩家及高光操作内容受众",
+      objective: "growth" as const,
+      targetPlatforms: ["douyin"],
+      outputCount: 1 as const,
+      durationRangeMs: { min: 15_000, max: 45_000 },
+      focusPoints: ["action", "setup", "payoff", "transition"],
+      reuseMode: "same_source" as const,
+      maxCrossOutputOverlap: 0.65,
+      requiredExpressions: [],
+      forbiddenExpressions: [],
+      tone: "清晰、紧凑、基于视频证据",
+      cta: "引导继续关注相关内容",
+      portraitUpdatedAt: confirmedPortrait.updatedAt,
+    };
+    const systemSuggested = createStoredCreativeBrief({ ...base, strategySource: "system_suggested" });
+    const userProvided = createStoredCreativeBrief({ ...base, strategySource: "user_provided" });
+
+    expect(refreshCreativeBriefStaleness(systemSuggested.id)).toMatchObject({
+      audience: expect.stringContaining("世界探索"),
+      outputCount: 2,
+      durationRangeMs: { min: 15_000, max: 26_000 },
+      strategySource: "system_suggested",
+      suggestionVersion: expect.any(Number),
+    });
+    expect(refreshCreativeBriefStaleness(userProvided.id)).toMatchObject({
+      audience: "颂钟长鸣玩家及高光操作内容受众",
+      outputCount: 1,
+      durationRangeMs: { min: 15_000, max: 45_000 },
+      strategySource: "user_provided",
+    });
   });
 
   test("records user strategy, validates same-source mode and output limits", () => {
