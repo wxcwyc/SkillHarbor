@@ -5,7 +5,7 @@ import { __resetVideoAnalysisStoreForTests, saveVideoAnalysisBundle } from "../.
 import { __resetVideoOpsJobStoreForTests, createVideoOpsJob } from "../../src/video/job-store";
 import { __resetEntityProfileStoreForTests, __resetVideoAnalysisConfirmationStoreForTests, confirmAnalysisEntity } from "../../src/video/entities/store";
 import { __resetEvidenceStoreForTests, createEvidenceRecord, updateEvidenceRecord } from "../../src/video/evidence/store";
-import { __resetVideoPortraitStoreForTests, confirmVideoPortrait } from "../../src/video/portrait/store";
+import { __resetVideoPortraitStoreForTests, confirmVideoPortrait, updateVideoPortrait } from "../../src/video/portrait/store";
 import { generateVideoPortrait } from "../../src/video/portrait/service";
 import { getVideoPortraitStaleReason, refreshVideoPortraitStaleness } from "../../src/video/portrait/staleness";
 
@@ -85,5 +85,36 @@ describe("video portrait staleness", () => {
     }, { jobId: job.id });
 
     expect(getVideoPortraitStaleReason(portrait)).toBe("analysis_changed");
+  });
+
+  test("keeps a corrected portrait current when it was generated from the latest analysis", async () => {
+    const asset = createVideoAsset({ source: "local", inputType: "upload", ingestStatus: "ready", needsUpload: false, durationMs: 20_000 });
+    const job = createVideoOpsJob({ sourceAssetIds: [asset.id] });
+    const classification = { contentType: "tutorial" as const, confidence: 0.9, objective: "education" as const, reasons: ["steps"] };
+    const first = saveVideoAnalysisBundle({
+      assetId: asset.id,
+      metadata: { durationMs: 20_000, source: "local" },
+      transcriptSegments: [{ id: "transcript_1", startMs: 0, endMs: 5_000, text: "旧步骤", source: "transcript" }],
+      semanticSegments: [{ id: "semantic_1", startMs: 0, endMs: 5_000, summary: "旧步骤", evidenceIds: ["transcript_1"] }],
+      signals: [], classification, riskSignals: [], createdAt: "2026-07-16T00:00:00.000Z",
+    }, { jobId: job.id });
+    confirmAnalysisEntity({ analysisId: first.id, assetId: asset.id, classification, entity: { label: "教程", entityType: "topic", confidence: 0.9 } });
+    const second = saveVideoAnalysisBundle({
+      assetId: asset.id,
+      metadata: { durationMs: 20_000, source: "local" },
+      transcriptSegments: [{ id: "transcript_2", startMs: 0, endMs: 6_000, text: "最新步骤", source: "transcript" }],
+      semanticSegments: [{ id: "semantic_2", startMs: 0, endMs: 6_000, summary: "最新步骤", evidenceIds: ["transcript_2"] }],
+      signals: [], classification, riskSignals: [], createdAt: "2026-07-16T01:00:00.000Z",
+    }, { jobId: job.id });
+    confirmAnalysisEntity({ analysisId: second.id, assetId: asset.id, classification, entity: { label: "教程", entityType: "topic", confidence: 0.9 } });
+
+    const portrait = await generateVideoPortrait({ jobId: job.id, analysisBundleIds: [second.id] }, { aggregate: async () => null });
+    updateVideoPortrait(portrait.id, { summary: "人工修正后的画像" });
+
+    expect(getVideoPortraitStaleReason(portrait)).toBeNull();
+    expect(refreshVideoPortraitStaleness(portrait.id)).toMatchObject({
+      status: "needs_confirmation",
+      summary: "人工修正后的画像",
+    });
   });
 });

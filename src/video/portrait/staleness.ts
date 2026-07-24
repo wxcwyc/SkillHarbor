@@ -7,7 +7,21 @@ import { getVideoOpsJob } from "../job-store";
 
 export function getVideoPortraitStaleReason(portrait: VideoPortrait) {
   const job = getVideoOpsJob(portrait.jobId);
-  if (!job || job.analysisBundleIds.some((id) => !portrait.analysisBundleIds.includes(id))) {
+  if (!job) return "analysis_changed";
+  const latestAnalysisByAsset = new Map<string, NonNullable<ReturnType<typeof getStoredVideoAnalysisBundle>>>();
+  for (const id of job.analysisBundleIds) {
+    const analysis = getStoredVideoAnalysisBundle(id);
+    if (!analysis) continue;
+    const current = latestAnalysisByAsset.get(analysis.assetId);
+    if (
+      !current ||
+      analysis.version > current.version ||
+      (analysis.version === current.version && analysis.createdAt > current.createdAt)
+    ) {
+      latestAnalysisByAsset.set(analysis.assetId, analysis);
+    }
+  }
+  if ([...latestAnalysisByAsset.values()].some((analysis) => !portrait.analysisBundleIds.includes(analysis.id))) {
     return "analysis_changed";
   }
   for (const dependency of portrait.dependencySnapshot.analyses) {
