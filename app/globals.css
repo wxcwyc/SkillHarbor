@@ -2633,6 +2633,111 @@ textarea:focus-visible {
   border-radius: 3px;
 }
 
+.videoops-slice-preview-list {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.videoops-slice-preview-list article {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 6px;
+  background: #15181c;
+}
+
+.videoops-slice-preview-list article.is-current {
+  border-color: rgba(228, 111, 63, 0.62);
+  background: rgba(228, 111, 63, 0.08);
+  box-shadow: inset 2px 0 #e46f3f;
+}
+
+.videoops-slice-preview-trigger {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.videoops-slice-preview-media {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  background: #0d1013;
+}
+
+.videoops-slice-preview-media img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.videoops-slice-preview-media > span {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 2px 4px;
+  border-radius: 3px;
+  background: rgba(7, 9, 11, 0.82);
+  color: #f1f2f3;
+  font: 9px/1.2 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.videoops-slice-preview-copy {
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.videoops-slice-preview-copy > span:first-child {
+  color: #e49a78;
+  font-size: 9px;
+  font-weight: 750;
+}
+
+.videoops-slice-preview-copy > strong {
+  display: -webkit-box;
+  overflow: hidden;
+  color: #e7e9eb;
+  font-size: 11px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.videoops-slice-preview-tags {
+  display: flex;
+  overflow: hidden;
+  gap: 4px;
+}
+
+.videoops-slice-preview-tags > span {
+  overflow: hidden;
+  padding: 2px 4px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  color: #8f969e;
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .videoops-slice-range {
   display: grid;
   grid-template-columns: repeat(2, minmax(80px, 1fr)) repeat(2, auto);
@@ -2735,9 +2840,9 @@ textarea:focus-visible {
 
 .videoops-workflow-controls .videoops-slice-list article {
   position: relative;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px 10px;
-  padding: 10px;
+  padding: 8px;
   border-color: rgba(255, 255, 255, 0.08);
   background: #15181c;
 }
@@ -2758,7 +2863,7 @@ textarea:focus-visible {
   min-width: 0;
 }
 
-.videoops-workflow-controls .videoops-slice-select strong {
+.videoops-workflow-controls .videoops-slice-preview-copy > strong {
   display: -webkit-box;
   overflow: hidden;
   color: #e7e9eb;
@@ -2768,29 +2873,9 @@ textarea:focus-visible {
   -webkit-line-clamp: 2;
 }
 
-.videoops-workflow-controls .videoops-slice-select span {
-  color: #8c949d;
-  font: 10px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
-}
-
-.videoops-workflow-controls .videoops-slice-tags {
-  grid-column: 1;
-  overflow: hidden;
-  flex-wrap: nowrap;
-}
-
-.videoops-workflow-controls .videoops-slice-tags span {
-  overflow: hidden;
-  flex: 0 1 auto;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .videoops-slice-add {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  align-self: center;
-  min-width: 46px;
+  justify-self: end;
+  min-width: 54px;
   min-height: 28px;
   border: 1px solid rgba(255, 255, 255, 0.13);
   border-radius: 4px;
@@ -2943,6 +3028,24 @@ textarea:focus-visible {
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.videoops-brief-material {
+  display: grid;
+  gap: 9px;
+  max-height: 260px;
+  padding: 12px 14px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--editor-line);
+  background: #171a1e;
+}
+
+.videoops-brief-material .videoops-slice-preview-trigger {
+  grid-template-columns: 104px minmax(0, 1fr);
+}
+
+.videoops-brief-material .videoops-slice-preview-list article {
+  padding: 7px;
 }
 
 .videoops-brief-loading,
@@ -3949,6 +4052,20 @@ textarea:focus-visible {
   }
   .videoops-brief-actions {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .videoops-slice-preview-list {
+    grid-auto-columns: minmax(260px, 82vw);
+    grid-auto-flow: column;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    scroll-snap-type: inline proximity;
+  }
+  .videoops-slice-preview-list article {
+    scroll-snap-align: start;
+  }
+  .videoops-brief-material {
+    max-height: none;
+    overflow-y: visible;
   }
 }
 

@@ -2,6 +2,8 @@
 
 import React, { useEffect, useState } from "react";
 
+import { SlicePreviewList } from "./slice-preview-list";
+
 export type VideoSlicePanelValue = {
   id: string;
   sourceAssetId: string;
@@ -153,7 +155,7 @@ export function VideoSlicePanel(props: {
     props.onSelectSlice?.(slice.id);
   }
 
-  function renderSliceCard(slice: VideoSlicePanelValue, backup: boolean) {
+  function renderSliceActions(slice: VideoSlicePanelValue, backup: boolean) {
     const isCurrent = props.selectedSliceId === slice.id;
     const draft = drafts[slice.id] ?? makeDraft(slice);
     const draftStartMs = Math.round(Number(draft.startSec) * 1000);
@@ -164,22 +166,7 @@ export function VideoSlicePanel(props: {
       && draftEndMs > draftStartMs;
 
     return (
-      <article
-        key={slice.id}
-        className={`${backup ? "is-disabled" : ""}${isCurrent ? " is-current" : ""}`.trim()}
-      >
-        <button
-          type="button"
-          className="videoops-slice-select"
-          aria-label={`${slice.semanticSummary} ${formatTime(slice.startMs)}-${formatTime(slice.endMs)}`}
-          onClick={() => selectSlice(slice)}
-        >
-          <strong>{slice.semanticSummary}</strong>
-          <span>{slice.role} · {formatTime(slice.startMs)}-{formatTime(slice.endMs)}</span>
-        </button>
-        <div className="videoops-slice-tags">
-          {slice.valueDimensions.map((value) => <span key={value}>{value}</span>)}
-        </div>
+      <>
         {backup ? (
           <button
             type="button"
@@ -235,7 +222,7 @@ export function VideoSlicePanel(props: {
             </button>
           </div>
         ) : null}
-      </article>
+      </>
     );
   }
 
@@ -283,7 +270,18 @@ export function VideoSlicePanel(props: {
             {selectedSlices.length === 0 ? (
               <p>当前没有已选片段。</p>
             ) : (
-              selectedSlices.map((slice) => renderSliceCard(slice, false))
+              <SlicePreviewList
+                items={selectedSlices}
+                selectedId={props.selectedSliceId}
+                onSelect={(item) => {
+                  const slice = selectedSlices.find((candidate) => candidate.id === item.id);
+                  if (slice) selectSlice(slice);
+                }}
+                renderActions={(item) => {
+                  const slice = selectedSlices.find((candidate) => candidate.id === item.id);
+                  return slice ? renderSliceActions(slice, false) : null;
+                }}
+              />
             )}
           </section>
 
@@ -295,7 +293,19 @@ export function VideoSlicePanel(props: {
             {backupSlices.length === 0 ? (
               <p>当前没有备选片段。</p>
             ) : (
-              backupSlices.map((slice) => renderSliceCard(slice, true))
+              <SlicePreviewList
+                items={backupSlices}
+                selectedId={props.selectedSliceId}
+                itemClassName={() => "is-disabled"}
+                onSelect={(item) => {
+                  const slice = backupSlices.find((candidate) => candidate.id === item.id);
+                  if (slice) selectSlice(slice);
+                }}
+                renderActions={(item) => {
+                  const slice = backupSlices.find((candidate) => candidate.id === item.id);
+                  return slice ? renderSliceActions(slice, true) : null;
+                }}
+              />
             )}
           </details>
         </div>

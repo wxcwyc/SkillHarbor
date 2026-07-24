@@ -16,6 +16,39 @@ const suggested = {
 };
 
 describe("BriefPanel", () => {
+  test("previews selected source slices and selects one for playback", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ briefs: [suggested] }), { status: 200 }),
+    );
+    const onSelectSlice = vi.fn();
+    const slice = {
+      id: "slice_1",
+      sourceAssetId: "asset_1",
+      startMs: 12_000,
+      endMs: 24_000,
+      role: "action",
+      semanticSummary: "穿过城门进入广场",
+      valueDimensions: ["transition"],
+      suggestedUses: ["process"],
+    };
+
+    render(
+      <BriefPanel
+        jobId="job_1"
+        portrait={{ id: "portrait_1", version: 1, status: "confirmed" }}
+        objective="growth"
+        targetPlatform="douyin"
+        slices={[slice]}
+        selectedSliceId="slice_1"
+        onSelectSlice={onSelectSlice}
+      />,
+    );
+
+    expect(await screen.findByText("本次使用素材")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /穿过城门进入广场/ }));
+    expect(onSelectSlice).toHaveBeenCalledWith(slice);
+  });
+
   test("creates, edits and confirms an operating brief", async () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock

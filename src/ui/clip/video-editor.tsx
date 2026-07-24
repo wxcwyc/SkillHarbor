@@ -1735,7 +1735,7 @@ export function VideoEditor({
                   slices={sourceSlices}
                   loading={sliceRestoreState.loading}
                   loadError={sliceRestoreState.error}
-                  selectedSliceId={selectedClip?.id}
+                  selectedSliceId={selectedClipId ?? undefined}
                   onReadyChange={setSlicesReady}
                   onSlicesChange={(next) => {
                     setSourceSlices(next);
@@ -1762,6 +1762,12 @@ export function VideoEditor({
                     selectedDurationMs={sourceSlices
                       .filter((slice) => slice.enabled !== false)
                       .reduce((sum, slice) => sum + Math.max(0, slice.endMs - slice.startMs), 0)}
+                    slices={sourceSlices.filter((slice) => slice.enabled !== false)}
+                    selectedSliceId={selectedClipId ?? undefined}
+                    onSelectSlice={(slice) => {
+                      const clip = sourceTimelineClips.find((candidate) => candidate.id === slice.id);
+                      if (clip) handleSelectClip(clip);
+                    }}
                     onStatusChange={handleBriefStatusChange}
                   />
                   {activeBrief?.status === "confirmed" ? (

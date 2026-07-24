@@ -8,6 +8,7 @@ import {
   objectiveLabel,
   platformLabel,
 } from "../../video/brief/presentation";
+import { SlicePreviewList, type SlicePreviewItem } from "./slice-preview-list";
 
 export type BriefPanelValue = {
   id: string;
@@ -35,6 +36,9 @@ type Props = {
   targetPlatform: string;
   selectedSliceCount?: number;
   selectedDurationMs?: number;
+  slices?: SlicePreviewItem[];
+  selectedSliceId?: string;
+  onSelectSlice?: (slice: SlicePreviewItem) => void;
   onStatusChange?: (brief: BriefPanelValue | null) => void;
 };
 
@@ -83,6 +87,9 @@ export function BriefPanel({
   targetPlatform,
   selectedSliceCount,
   selectedDurationMs,
+  slices = [],
+  selectedSliceId,
+  onSelectSlice,
   onStatusChange,
 }: Props) {
   const [brief, setBrief] = useState<BriefPanelValue | null>(null);
@@ -238,6 +245,21 @@ export function BriefPanel({
           <strong>{selectedSliceCount ?? 0} 段 · {formatDuration(selectedDurationMs ?? 0)}</strong>
         </div>
       </div>
+
+      {slices.length > 0 ? (
+        <section className="videoops-brief-material" aria-label="本次使用素材">
+          <div className="videoops-brief-section-title">
+            <div><strong>本次使用素材</strong><span>{slices.length} 段</span></div>
+            <p>点击片段可从对应位置播放，策略只会使用这些已确认素材。</p>
+          </div>
+          <SlicePreviewList
+            items={slices}
+            selectedId={selectedSliceId}
+            onSelect={onSelectSlice}
+            className="is-compact"
+          />
+        </section>
+      ) : null}
 
       {loading ? <div className="videoops-brief-loading" role="status">正在恢复运营策略...</div> : null}
 
