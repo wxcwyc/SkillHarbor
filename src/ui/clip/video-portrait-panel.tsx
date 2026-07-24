@@ -61,6 +61,14 @@ function degradedReasonText(reason: string) {
   return "分析证据存在缺口，请核对后使用。";
 }
 
+function staleReasonText(reason?: string) {
+  if (reason === "confirmation_changed") return "已确认的视频信息发生变化，需要重新生成画像。";
+  if (reason === "analysis_changed") return "视频分析结果发生变化，需要重新生成画像。";
+  if (reason === "evidence_changed") return "补充资料发生变化，需要重新生成画像。";
+  if (reason === "entity_changed") return "识别对象资料发生变化，需要重新生成画像。";
+  return "上游内容发生变化，需要重新生成画像。";
+}
+
 function roleText(role: string) {
   const labels: Record<string, string> = {
     setup: "铺垫",
@@ -286,11 +294,20 @@ export function VideoPortraitPanel({
         </>
       ) : (
         <>
-          {portrait.status === "stale" ? <p style={s.error}>上游内容已变化：{portrait.staleReason ?? "需要重新生成"}</p> : null}
+          {portrait.status === "stale" ? (
+            <>
+              <p style={s.error}>{staleReasonText(portrait.staleReason)}</p>
+              <button type="button" style={s.primary} disabled={busy || !jobId || !analysisId} onClick={() => void generate()}>
+                {busy ? "重新生成中..." : "重新生成视频画像"}
+              </button>
+            </>
+          ) : null}
           {portrait.status === "needs_review" ? <p style={s.error}>当前分析没有形成可由字幕、OCR 或画面证据验证的内容事件，请补充资料并重新分析。</p> : null}
           <textarea aria-label="画像摘要" style={s.textarea} value={summary} disabled={portrait.status === "confirmed" || portrait.status === "stale"} onChange={(event) => setSummary(event.target.value)} />
           <div style={s.actions}>
-            <button type="button" style={s.secondary} disabled={busy || portrait.status !== "needs_confirmation" || summary.trim() === portrait.summary} onClick={() => void patch({ summary: summary.trim() })}>保存修正</button>
+            {portrait.status === "needs_confirmation" ? (
+              <button type="button" style={s.secondary} disabled={busy || summary.trim() === portrait.summary} onClick={() => void patch({ summary: summary.trim() })}>保存修正</button>
+            ) : <span />}
             <span style={s.selectionCount}>已选 {selectedUnitIds.length}/{portrait.timelineUnits.length}</span>
           </div>
           <div style={s.meta}>

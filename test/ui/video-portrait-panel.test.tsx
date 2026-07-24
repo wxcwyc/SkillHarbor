@@ -7,7 +7,7 @@ import { VideoPortraitPanel } from "../../src/ui/clip/video-portrait-panel";
 beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-function portrait(status: "needs_review" | "needs_confirmation" | "confirmed" = "needs_confirmation") {
+function portrait(status: "needs_review" | "needs_confirmation" | "confirmed" | "stale" = "needs_confirmation") {
   return {
     id: "video_portrait_1",
     version: 1,
@@ -156,5 +156,36 @@ describe("VideoPortraitPanel", () => {
       expect(screen.getByRole("checkbox", { name: "保留 关键操作" })).not.toBeChecked();
       expect(screen.getByRole("checkbox", { name: "保留 普通赶路" })).toBeChecked();
     });
+  });
+
+  test("explains and regenerates a stale portrait from the current analysis", async () => {
+    const stalePortrait = {
+      ...portrait("stale"),
+      staleReason: "confirmation_changed",
+      summary: "旧画像摘要",
+    };
+    const regeneratedPortrait = {
+      ...portrait(),
+      id: "video_portrait_2",
+      version: 2,
+      summary: "基于最新确认信息生成的画像",
+    };
+    const fetchMock = vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ portraits: [stalePortrait] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ portrait: regeneratedPortrait }), { status: 201 }));
+
+    render(<VideoPortraitPanel jobId="job_1" analysisId="analysis_2" />);
+
+    expect(await screen.findByText("已确认的视频信息发生变化，需要重新生成画像。")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "保存修正" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "重新生成视频画像" }));
+
+    expect(await screen.findByDisplayValue("基于最新确认信息生成的画像")).toBeInTheDocument();
+    expect(screen.getByText("待确认 v2")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/video/portraits", expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ jobId: "job_1", analysisBundleIds: ["analysis_2"] }),
+    }));
   });
 });
