@@ -220,6 +220,7 @@ describe("VideoEditor", () => {
     expect(screen.getByRole("complementary", { name: "片段素材" })).toBeInTheDocument();
     expect(screen.getByRole("complementary", { name: "编辑检查器" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "多轨时间轴" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "专业时间轴" })).toBeInTheDocument();
     for (const tab of ["解说字幕", "AI 配音", "BGM", "画面", "发布"]) {
       expect(screen.getByRole("tab", { name: tab })).toBeInTheDocument();
     }
@@ -811,11 +812,15 @@ describe("VideoEditor", () => {
     expect(screen.getByRole("tab", { name: "片段" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("region", { name: "片段设置" })).toHaveTextContent("残局反杀");
     expect(screen.getByRole("region", { name: "片段设置" })).toHaveTextContent("0:00 - 0:12");
-    expect(screen.getByRole("button", { name: "从头预览" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "播放成片" })).toBeInTheDocument();
     const preview = screen.getByLabelText("视频预览");
-    Object.defineProperty(preview, "currentTime", { configurable: true, value: 6 });
+    Object.defineProperty(preview, "currentTime", { configurable: true, writable: true, value: 6 });
+    Object.defineProperty(preview, "play", {
+      configurable: true,
+      value: vi.fn().mockResolvedValue(undefined),
+    });
     fireEvent.timeUpdate(preview);
-    fireEvent.click(screen.getByRole("button", { name: "在播放头切分" }));
+    fireEvent.click(screen.getByRole("button", { name: "切割片段" }));
     expect(screen.getByRole("region", { name: "片段设置" })).toHaveTextContent("残局反杀 A");
     fireEvent.click(screen.getByRole("button", { name: "删除片段" }));
     expect(screen.getByRole("region", { name: "片段设置" })).toHaveTextContent("残局反杀 B");
@@ -828,8 +833,13 @@ describe("VideoEditor", () => {
       "/api/youtube/highlights"
     );
     expect((await screen.findAllByText(/^残局反杀/)).length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: /^方案 2/ }));
+    expect(screen.getByRole("region", { name: "成片方案预览" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "成片方案列表" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "预览方案 决策视角" }));
     expect((await screen.findAllByText("残局决策")).length).toBeGreaterThan(0);
+    await waitFor(() => {
+      expect(screen.getByLabelText("视频预览")).toHaveProperty("currentTime", 12);
+    });
     expect(await screen.findByText("r1")).toBeInTheDocument();
     fireEvent.click(screen.getByTitle("禁用"));
     await waitFor(() => {
@@ -844,7 +854,7 @@ describe("VideoEditor", () => {
       expect(JSON.parse(saves[1][1]?.body as string)).toMatchObject({ expectedRevision: 2, timeline: { clips: [{ enabled: true }] } });
     }, { timeout: 2_000 });
     expect(screen.getByText("已沉淀素材")).toBeInTheDocument();
-    expect(screen.getByText("决策视角")).toBeInTheDocument();
+    expect(screen.getAllByText("决策视角")).toHaveLength(2);
 
     fireEvent.click(screen.getByRole("tab", { name: "解说字幕" }));
     fireEvent.change(screen.getByLabelText("解说字幕文本"), { target: { value: "这一步关键决策改变了局面" } });
@@ -884,7 +894,7 @@ describe("VideoEditor", () => {
     fireEvent.click(screen.getByRole("tab", { name: "解说字幕" }));
     fireEvent.change(screen.getByLabelText("解说字幕文本"), { target: { value: "未保存的解说字幕草稿" } });
     fireEvent.click(screen.getByRole("button", { name: "复制输出" }));
-    expect(await screen.findByText("BGM 版本")).toBeInTheDocument();
+    expect((await screen.findAllByText("BGM 版本")).length).toBeGreaterThan(0);
     expect(screen.getByLabelText("解说字幕文本")).toHaveValue("");
     fireEvent.click(screen.getByRole("tab", { name: "BGM" }));
     expect(screen.getByLabelText("背景音乐 URL")).toHaveValue("https://cdn.example.com/new-bgm.mp3");

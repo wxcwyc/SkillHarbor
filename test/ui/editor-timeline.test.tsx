@@ -19,6 +19,102 @@ function makeClip(): TimelineClip {
 }
 
 describe("EditorTimeline", () => {
+  test("uses one professional four-track editing surface", () => {
+    render(
+      <EditorTimeline
+        durationMs={10_000}
+        currentMs={2_000}
+        clips={[makeClip()]}
+        subtitles={[{
+          id: "caption_1",
+          clipId: "clip_1",
+          startMs: 1_000,
+          endMs: 8_000,
+          text: "同一份解说字幕",
+          stylePreset: "clean",
+        }]}
+        narration={[{
+          id: "narration_1",
+          clipId: "clip_1",
+          startMs: 1_000,
+          endMs: 8_000,
+          text: "同一份解说字幕",
+          evidenceIds: ["evidence_1"],
+          voiceover: { status: "pending" },
+        }]}
+        onSeek={vi.fn()}
+        onSelectClip={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("region", { name: "专业时间轴" })).toBeInTheDocument();
+    for (const label of ["视频", "解说字幕", "AI 配音", "BGM"]) {
+      expect(screen.getByText(label, { selector: "[data-track-label]" })).toBeInTheDocument();
+    }
+    expect(screen.getAllByText("同一份解说字幕")).toHaveLength(1);
+    expect(screen.queryByText("字幕", { selector: "[data-track-label]" })).not.toBeInTheDocument();
+    expect(screen.getByText("待生成")).toBeInTheDocument();
+  });
+
+  test("exposes focused editing controls and clip reordering", () => {
+    const onTogglePlayback = vi.fn();
+    const onSplitClip = vi.fn();
+    const onDeleteClip = vi.fn();
+    const onUndo = vi.fn();
+    const onRedo = vi.fn();
+    const onMoveClip = vi.fn();
+    const onReorderClip = vi.fn();
+    const first = makeClip();
+    const second = { ...makeClip(), id: "clip_2", title: "Payoff clip", startMs: 8_000, endMs: 10_000 };
+    render(
+      <EditorTimeline
+        durationMs={10_000}
+        currentMs={2_000}
+        clips={[first, second]}
+        selectedClipId={first.id}
+        canSplit
+        canDelete
+        canUndo
+        canRedo
+        onTogglePlayback={onTogglePlayback}
+        onSplitClip={onSplitClip}
+        onDeleteClip={onDeleteClip}
+        onUndo={onUndo}
+        onRedo={onRedo}
+        onMoveClip={onMoveClip}
+        onReorderClip={onReorderClip}
+        onSeek={vi.fn()}
+        onSelectClip={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "播放成片" }));
+    fireEvent.click(screen.getByRole("button", { name: "切割片段" }));
+    fireEvent.click(screen.getByRole("button", { name: "删除片段" }));
+    fireEvent.click(screen.getByRole("button", { name: "撤销编辑" }));
+    fireEvent.click(screen.getByRole("button", { name: "重做编辑" }));
+    expect(screen.getByRole("button", { name: "片段前移" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "片段后移" }));
+
+    expect(onTogglePlayback).toHaveBeenCalledOnce();
+    expect(onSplitClip).toHaveBeenCalledOnce();
+    expect(onDeleteClip).toHaveBeenCalledOnce();
+    expect(onUndo).toHaveBeenCalledOnce();
+    expect(onRedo).toHaveBeenCalledOnce();
+    expect(onMoveClip).toHaveBeenCalledWith("clip_1", 1);
+
+    const dataTransfer = {
+      value: "",
+      setData: vi.fn((_type: string, value: string) => { dataTransfer.value = value; }),
+      getData: vi.fn(() => dataTransfer.value),
+    };
+    fireEvent.dragStart(screen.getByTestId("timeline-clip-clip_1"), { dataTransfer });
+    fireEvent.dragOver(screen.getByTestId("timeline-clip-clip_2"), { dataTransfer });
+    fireEvent.drop(screen.getByTestId("timeline-clip-clip_2"), { dataTransfer });
+
+    expect(onReorderClip).toHaveBeenCalledWith("clip_1", "clip_2");
+  });
+
   test("changes timeline zoom without mutating clip data", () => {
     const clip = makeClip();
     const onZoomChange = vi.fn();

@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EditorTimeline, type BgmTrack, type TimelineClip } from "./editor-timeline";
+import { OutputPreviewStrip, type OutputPreviewItem } from "./output-preview-strip";
 import { SourceSliceTimeline } from "./source-slice-timeline";
 import { VideoPreview } from "./video-preview";
 import { AnalysisConfirmationPanel } from "./analysis-confirmation-panel";
@@ -119,7 +120,14 @@ type CampaignOutputPayload = {
   hypothesis: string;
   targetPlatform: string;
   durationTargetMs: number;
-  timeline: Array<{ candidateId: string; startMs: number; endMs: number; title: string; role: string }>;
+  timeline: Array<{
+    candidateId: string;
+    sourceAssetId?: string;
+    startMs: number;
+    endMs: number;
+    title: string;
+    role: string;
+  }>;
   hook: string;
   storyline: string[];
   caption: string;
@@ -281,6 +289,7 @@ export function VideoEditor({
   const [exportTarget, setExportTarget] = useState<"local" | "youtube" | "tiktok">("local");
   const [compositionCurrentMs, setCompositionCurrentMs] = useState(0);
   const [compositionPlaying, setCompositionPlaying] = useState(false);
+  const [pendingOutputPreviewId, setPendingOutputPreviewId] = useState<string | null>(null);
   const compositionSegments = useMemo(
     () => buildCompositionSegments(activeOutputPlan?.timeline.clips ?? []),
     [activeOutputPlan?.timeline.clips],
@@ -1022,7 +1031,10 @@ export function VideoEditor({
     }
     if (videoRef.current) {
       videoRef.current.currentTime = ms / 1000;
-      if (play) void videoRef.current.play().catch(() => {});
+      if (play) {
+        const playback = videoRef.current.play();
+        void playback?.catch(() => {});
+      }
     }
   }, []);
 
@@ -1111,7 +1123,8 @@ export function VideoEditor({
     }
     if (videoRef.current) {
       videoRef.current.currentTime = clip.startMs / 1000;
-      void videoRef.current.play().catch(() => {});
+      const playback = videoRef.current.play();
+      void playback?.catch(() => {});
       clipStopRef.current = setInterval(() => {
         const current = Math.round((videoRef.current?.currentTime ?? 0) * 1000);
         setCurrentMs(current);
@@ -1253,6 +1266,21 @@ export function VideoEditor({
     setSelectedClipId(next.clips[Math.min(Math.max(0, selectedIndex), next.clips.length - 1)]?.id ?? null);
     applyOutputTimeline(next);
   }, [applyOutputTimeline, selectedClipId]);
+
+  const moveOutputClip = useCallback((clipId: string, direction: -1 | 1) => {
+    const outputPlan = outputPlanRef.current;
+    if (!outputPlan) return;
+    const index = outputPlan.timeline.clips.findIndex((clip) => clip.id === clipId);
+    const target = outputPlan.timeline.clips[index + direction];
+    if (index < 0 || !target) return;
+    applyOutputTimeline(reorderClip(outputPlan.timeline, clipId, target.id));
+  }, [applyOutputTimeline]);
+
+  const reorderOutputClip = useCallback((clipId: string, targetId: string) => {
+    const outputPlan = outputPlanRef.current;
+    if (!outputPlan) return;
+    applyOutputTimeline(reorderClip(outputPlan.timeline, clipId, targetId));
+  }, [applyOutputTimeline]);
 
   const undoOutputEdit = useCallback(() => {
     const outputPlan = outputPlanRef.current;
@@ -1511,6 +1539,53 @@ export function VideoEditor({
   const visibleCampaignOutputs = activeCampaign?.outputs.filter((output) => !deletedOutputIds.includes(output.id)) ?? [];
   const visibleExtraOutputs = extraOutputPlans.filter((output) => !deletedOutputIds.includes(output.id));
   const outputCount = visibleCampaignOutputs.length + visibleExtraOutputs.length;
+  const outputPreviewItems: OutputPreviewItem[] = [
+    ...visibleCampaignOutputs.map((output, index) => {
+      const firstClip = output.timeline[0];
+      return {
+        id: output.id,
+        label: `方案 ${index + 1}`,
+        title: output.angle,
+        targetPlatform: platformLabel(output.targetPlatform),
+        durationMs: output.timeline.reduce((sum, clip) => sum + Math.max(0, clip.endMs - clip.startMs), 0),
+        clipCount: output.timeline.length,
+        sourceAssetId: firstClip?.sourceAssetId ?? videoId,
+        thumbnailMs: firstClip?.startMs ?? 0,
+      };
+    }),
+    ...visibleExtraOutputs.map((output, index) => {
+      const firstClip = output.timeline.clips.find((clip) => clip.enabled) ?? output.timeline.clips[0];
+      return {
+        id: output.id,
+        label: `副本 ${index + 1}`,
+        title: output.angle,
+        targetPlatform: platformLabel(output.targetPlatform),
+        durationMs: output.timeline.clips
+          .filter((clip) => clip.enabled)
+          .reduce((sum, clip) => sum + Math.max(0, clip.endMs - clip.startMs), 0),
+        clipCount: output.timeline.clips.filter((clip) => clip.enabled).length,
+        sourceAssetId: firstClip?.sourceAssetId ?? videoId,
+        thumbnailMs: firstClip?.startMs ?? 0,
+      };
+    }),
+  ];
+  const selectOutputPreview = useCallback((outputId: string) => {
+    const campaignOutput = activeCampaign?.outputs.find((output) => output.id === outputId);
+    const copiedOutput = extraOutputPlans.find((output) => output.id === outputId);
+    if (!campaignOutput && !copiedOutput) return;
+    setPendingOutputPreviewId(outputId);
+    if (campaignOutput) {
+      void loadOutputPlan(campaignOutput);
+      return;
+    }
+    applyLoadedOutputPlan(copiedOutput!);
+  }, [activeCampaign, applyLoadedOutputPlan, extraOutputPlans, loadOutputPlan]);
+
+  useEffect(() => {
+    if (!pendingOutputPreviewId || activeOutputPlan?.id !== pendingOutputPreviewId || !compositionSegments.length) return;
+    startCompositionPreview(0);
+    setPendingOutputPreviewId(null);
+  }, [activeOutputPlan?.id, compositionSegments.length, pendingOutputPreviewId, startCompositionPreview]);
   const totalEnabledSec = Math.round(
     enabledClips.reduce((sum, c) => sum + (c.endMs - c.startMs), 0) / 1000
   );
@@ -1533,7 +1608,7 @@ export function VideoEditor({
     currentMs - activePlanClip.startMs >= 500 &&
     activePlanClip.endMs - currentMs >= 500,
   );
-  const timelineH = 28 + 52 * 5;
+  const timelineH = 36 + 28 + 48 * 4;
   const generateLabel = "生成高光";
   const regenerateLabel = isGenericAsset ? "重新分析" : "重新生成高光";
   const showsStage = (target: VideoOpsStage) => !usesStagedWorkflow || workflowStage === target;
@@ -1601,58 +1676,27 @@ export function VideoEditor({
 
       <div className="videoops-editor-workspace" style={s.workspace}>
         {showEditingTools ? <VideoClipBin enabledCount={enabledClips.length} totalCount={clips.length}>
-          {isGenericAsset && outputCount > 0 ? (
-            <section className="videoops-output-switcher" aria-label="成片方案">
-              <header>
-                <div><span>成片方案</span><strong>{outputCount} 个输出</strong></div>
-                <span>历史方案 {campaigns.length}</span>
-              </header>
-              <div className="videoops-output-list">
-                {visibleCampaignOutputs.map((output, index) => (
-                  <button
-                    key={output.id}
-                    type="button"
-                    className={selectedOutputId === output.id ? "is-active" : ""}
-                    onClick={() => void loadOutputPlan(output)}
-                  >
-                    <span>方案 {index + 1}</span>
-                    <strong>{output.angle}</strong>
-                    <small>{platformLabel(output.targetPlatform)} · {Math.round(output.durationTargetMs / 1000)} 秒</small>
-                  </button>
-                ))}
-                {visibleExtraOutputs.map((output, index) => (
-                  <button
-                    key={output.id}
-                    type="button"
-                    className={selectedOutputId === output.id ? "is-active" : ""}
-                    onClick={() => applyLoadedOutputPlan(output)}
-                  >
-                    <span>副本 {index + 1}</span>
-                    <strong>{output.angle}</strong>
-                    <small>{platformLabel(output.targetPlatform)} · {Math.round(output.timeline.clips.reduce((sum, clip) => sum + Math.max(0, clip.endMs - clip.startMs), 0) / 1000)} 秒</small>
-                  </button>
-                ))}
-              </div>
-              {activeOutputPlan ? (
-                <details className="videoops-output-menu">
-                  <summary>输出操作</summary>
-                  <div>
-                    <button type="button" disabled={outputSaveState === "saving"} onClick={() => void handleSave()}>创建版本</button>
-                    <button type="button" disabled={outputSaveState === "saving"} onClick={() => void duplicateActiveOutput().catch((error) => setGenerateError(error instanceof Error ? error.message : "复制失败"))}>复制输出</button>
-                    <button type="button" disabled={outputSaveState === "saving"} onClick={() => void deleteActiveOutput().catch((error) => setGenerateError(error instanceof Error ? error.message : "删除失败"))}>删除输出</button>
+          {isGenericAsset && activeOutputPlan ? (
+            <section className="videoops-output-actions" aria-label="当前输出操作">
+              <div><span>当前方案</span><strong>{activeOutputPlan.angle}</strong><small>历史方案 {campaigns.length} · 共 {outputCount} 个输出</small></div>
+              <details className="videoops-output-menu">
+                <summary>输出操作</summary>
+                <div>
+                  <button type="button" disabled={outputSaveState === "saving"} onClick={() => void handleSave()}>创建版本</button>
+                  <button type="button" disabled={outputSaveState === "saving"} onClick={() => void duplicateActiveOutput().catch((error) => setGenerateError(error instanceof Error ? error.message : "复制失败"))}>复制输出</button>
+                  <button type="button" disabled={outputSaveState === "saving"} onClick={() => void deleteActiveOutput().catch((error) => setGenerateError(error instanceof Error ? error.message : "删除失败"))}>删除输出</button>
+                </div>
+                {outputVersions.length ? (
+                  <div className="videoops-output-versions" aria-label="输出历史版本">
+                    <span>恢复历史版本</span>
+                    {outputVersions.map((version) => (
+                      <button key={version.id} type="button" onClick={() => void restoreOutputVersion(version.id).catch((error) => setGenerateError(error instanceof Error ? error.message : "恢复失败"))}>
+                        v{version.version} · r{version.revision}
+                      </button>
+                    ))}
                   </div>
-                  {outputVersions.length ? (
-                    <div className="videoops-output-versions" aria-label="输出历史版本">
-                      <span>恢复历史版本</span>
-                      {outputVersions.map((version) => (
-                        <button key={version.id} type="button" onClick={() => void restoreOutputVersion(version.id).catch((error) => setGenerateError(error instanceof Error ? error.message : "恢复失败"))}>
-                          v{version.version} · r{version.revision}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-                </details>
-              ) : null}
+                ) : null}
+              </details>
             </section>
           ) : null}
           {clips.length === 0 ? (
@@ -1747,7 +1791,7 @@ export function VideoEditor({
           {generateError && (
             <div style={s.generateError}>{generateError}</div>
           )}
-          <div style={s.previewFrame}>
+          <div className="videoops-preview-frame" style={s.previewFrame}>
             {isYoutubeSource ? (
               <div ref={containerRef} style={s.playerContainer} />
             ) : assetPreview ? (
@@ -1780,7 +1824,15 @@ export function VideoEditor({
               </div>
             )}
           </div>
-          <div style={s.previewFooter}>
+          {isGenericAsset && outputPreviewItems.length ? (
+            <OutputPreviewStrip
+              items={outputPreviewItems}
+              activeId={selectedOutputId}
+              playing={compositionPlaying}
+              onSelect={selectOutputPreview}
+            />
+          ) : null}
+          <div className="videoops-preview-footer" style={s.previewFooter}>
             <div>
               <span style={s.previewLabel}>当前片段</span>
               <strong style={s.previewTitle}>{selectedClip?.title ?? "未选择片段"}</strong>
@@ -1794,11 +1846,6 @@ export function VideoEditor({
             </div>
             {activeOutputPlan ? (
               <div style={s.editActions}>
-                <button type="button" style={s.miniBtn} onClick={() => startCompositionPreview(0)}>
-                  {compositionPlaying ? "重新预览" : "从头预览"}
-                </button>
-                <button type="button" style={s.miniBtn} disabled={!undoRef.current.length} onClick={undoOutputEdit}>撤销</button>
-                <button type="button" style={s.miniBtn} disabled={!redoRef.current.length} onClick={redoOutputEdit}>重做</button>
                 <span style={s.saveIndicator}>{outputSaveState === "saving" ? "自动保存中" : outputSaveState === "saved" ? "已自动保存" : outputSaveState === "error" ? "保存失败" : `r${activeOutputPlan.revision}`}</span>
               </div>
             ) : null}
@@ -1881,11 +1928,7 @@ export function VideoEditor({
                     <span>{activePlanClip.evidenceIds.length} 条证据</span>
                   </div>
                   {activePlanClip.reason ? <p>{activePlanClip.reason}</p> : null}
-                  <div className="videoops-property-row">
-                    <button type="button" disabled={!canSplitActivePlanClip} onClick={splitSelectedClip}>在播放头切分</button>
-                    <button type="button" onClick={deleteSelectedClip}>删除片段</button>
-                  </div>
-                  {!canSplitActivePlanClip ? <p>将播放头移到片段内部后可切分。</p> : null}
+                  <p>使用下方时间轴裁切、排序、切割或删除当前片段。</p>
                 </>
               ) : (
                 <div className="videoops-inspector-empty">
@@ -2140,7 +2183,25 @@ export function VideoEditor({
             narration={activeOutputPlan?.timeline.narration}
             selectedClipId={selectedClipId}
             zoom={timelineZoom}
+            playing={compositionPlaying}
+            canSplit={Boolean(activeOutputPlan) && canSplitActivePlanClip}
+            canDelete={Boolean(activeOutputPlan && activePlanClip)}
+            canUndo={Boolean(activeOutputPlan && undoRef.current.length)}
+            canRedo={Boolean(activeOutputPlan && redoRef.current.length)}
             onZoomChange={setTimelineZoom}
+            onTogglePlayback={activeOutputPlan ? () => {
+              if (compositionPlaying) {
+                stopCompositionPreview();
+                return;
+              }
+              startCompositionPreview(compositionCurrentMs >= compositionDurationMs ? 0 : compositionCurrentMs);
+            } : undefined}
+            onSplitClip={activeOutputPlan ? splitSelectedClip : undefined}
+            onDeleteClip={activeOutputPlan ? deleteSelectedClip : undefined}
+            onUndo={activeOutputPlan ? undoOutputEdit : undefined}
+            onRedo={activeOutputPlan ? redoOutputEdit : undefined}
+            onMoveClip={activeOutputPlan ? moveOutputClip : undefined}
+            onReorderClip={activeOutputPlan ? reorderOutputClip : undefined}
             onSeek={activeOutputPlan ? handleCompositionSeek : handleSeek}
             onSelectClip={activeOutputPlan ? (clip) => startCompositionPreview(clip.startMs) : handleSelectClip}
             onUpdateClip={activeOutputPlan ? updateCompositionClipRange : updateClipRange}

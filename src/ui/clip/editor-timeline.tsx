@@ -28,7 +28,19 @@ type Props = {
   narration?: NarrationItem[];
   selectedClipId?: string | null;
   zoom?: number;
+  playing?: boolean;
+  canSplit?: boolean;
+  canDelete?: boolean;
+  canUndo?: boolean;
+  canRedo?: boolean;
   onZoomChange?: (zoom: number) => void;
+  onTogglePlayback?: () => void;
+  onSplitClip?: () => void;
+  onDeleteClip?: () => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onMoveClip?: (clipId: string, direction: -1 | 1) => void;
+  onReorderClip?: (clipId: string, targetId: string) => void;
   onSeek: (ms: number) => void;
   onSelectClip: (clip: TimelineClip) => void;
   onUpdateClip?: (clipId: string, update: { startMs?: number; endMs?: number }) => void;
@@ -40,11 +52,11 @@ type Props = {
   onUpdateBgm?: (update: { startMs?: number; endMs?: number }) => void;
 };
 
-const TRACK_H = 52;
-const HEADER_W = 96;
+const TRACK_H = 48;
+const HEADER_W = 104;
 const RULER_H = 28;
 
-const TRACK_LABELS = ["视频片段", "解说", "配音", "背景音乐", "字幕"];
+const TRACK_LABELS = ["视频", "解说字幕", "AI 配音", "BGM"];
 
 function formatRulerTime(ms: number): string {
   const s = Math.floor(ms / 1000);
@@ -75,7 +87,19 @@ export function EditorTimeline({
   narration = [],
   selectedClipId,
   zoom = 1,
+  playing = false,
+  canSplit = false,
+  canDelete = false,
+  canUndo = false,
+  canRedo = false,
   onZoomChange,
+  onTogglePlayback,
+  onSplitClip,
+  onDeleteClip,
+  onUndo,
+  onRedo,
+  onMoveClip,
+  onReorderClip,
   onSeek,
   onSelectClip,
   onUpdateClip,
@@ -171,187 +195,146 @@ export function EditorTimeline({
 
   const playheadPct = durationMs > 0 ? (currentMs / durationMs) * 100 : 0;
   const canvasWidth = Math.max(Math.ceil(720 * zoom), Math.ceil((durationMs / 1000) * 12 * zoom));
+  const captionItems = narration.length
+    ? narration
+    : subtitles.map((subtitle) => ({
+      ...subtitle,
+      evidenceIds: [],
+    }));
+  const selectedIndex = clips.findIndex((clip) => clip.id === selectedClipId);
 
   return (
-    <div style={s.root}>
-      {/* Track labels */}
-      <div style={s.labelCol}>
-        <div style={s.zoomControls}>
-          <button
-            type="button"
-            aria-label="缩小时间轴"
-            style={s.zoomButton}
-            disabled={!onZoomChange || zoom <= 0.5}
-            onClick={() => onZoomChange?.(Math.max(0.5, Number((zoom * 0.8).toFixed(2))))}
-          >-</button>
-          <button
-            type="button"
-            aria-label="放大时间轴"
-            style={s.zoomButton}
-            disabled={!onZoomChange || zoom >= 4}
-            onClick={() => onZoomChange?.(Math.min(4, Number((zoom * 1.25).toFixed(2))))}
-          >+</button>
+    <section className="videoops-pro-timeline" role="region" aria-label="专业时间轴">
+      <div className="videoops-timeline-toolbar" role="toolbar" aria-label="时间轴编辑工具">
+        <div className="videoops-timeline-transport">
+          <button type="button" aria-label={playing ? "暂停成片" : "播放成片"} disabled={!onTogglePlayback} onClick={onTogglePlayback}>
+            {playing ? "Ⅱ" : "▶"}
+          </button>
+          <output>{formatRulerTime(currentMs)} / {formatRulerTime(durationMs)}</output>
         </div>
-        {TRACK_LABELS.map((label) => (
-          <div key={label} style={s.trackLabel}>{label}</div>
-        ))}
+        <div className="videoops-timeline-edit-actions">
+          <button type="button" aria-label="撤销编辑" disabled={!canUndo || !onUndo} onClick={onUndo}>↶</button>
+          <button type="button" aria-label="重做编辑" disabled={!canRedo || !onRedo} onClick={onRedo}>↷</button>
+          <span />
+          <button type="button" aria-label="片段前移" disabled={selectedIndex <= 0 || !onMoveClip || !selectedClipId} onClick={() => selectedClipId && onMoveClip?.(selectedClipId, -1)}>←</button>
+          <button type="button" aria-label="片段后移" disabled={selectedIndex < 0 || selectedIndex >= clips.length - 1 || !onMoveClip || !selectedClipId} onClick={() => selectedClipId && onMoveClip?.(selectedClipId, 1)}>→</button>
+          <button type="button" aria-label="切割片段" disabled={!canSplit || !onSplitClip} onClick={onSplitClip}>切割</button>
+          <button type="button" aria-label="删除片段" disabled={!canDelete || !onDeleteClip} onClick={onDeleteClip}>删除</button>
+        </div>
+        <div className="videoops-timeline-zoom">
+          <button type="button" aria-label="缩小时间轴" disabled={!onZoomChange || zoom <= 0.5} onClick={() => onZoomChange?.(Math.max(0.5, Number((zoom * 0.8).toFixed(2))))}>−</button>
+          <span>{Math.round(zoom * 100)}%</span>
+          <button type="button" aria-label="放大时间轴" disabled={!onZoomChange || zoom >= 4} onClick={() => onZoomChange?.(Math.min(4, Number((zoom * 1.25).toFixed(2))))}>+</button>
+        </div>
       </div>
 
-      {/* Rail area */}
-      <div style={s.timelineViewport}>
-        <div style={{ ...s.railArea, width: canvasWidth, minWidth: "100%" }}>
-        {/* Ruler */}
-        <div style={s.ruler} ref={railRef} onClick={handleRailClick}>
-          {rulerTicks.map((tick) => (
-            <div key={tick.ms} style={{ ...s.rulerTick, left: pct(tick.ms) }}>
-              <span style={s.rulerLabel}>{tick.label}</span>
-            </div>
+      <div style={s.root}>
+        <div style={s.labelCol}>
+          <div style={s.rulerCorner}>轨道</div>
+          {TRACK_LABELS.map((label) => (
+            <div key={label} data-track-label style={s.trackLabel}>{label}</div>
           ))}
         </div>
 
-        {/* Playhead (spans all tracks) */}
-        {durationMs > 0 && (
-          <div
-            style={{
-              ...s.playhead,
-              left: `${playheadPct}%`,
-              height: RULER_H + TRACK_H * TRACK_LABELS.length
-            }}
-          >
-            <div style={s.playheadHead} />
-          </div>
-        )}
+        <div style={s.timelineViewport}>
+          <div style={{ ...s.railArea, width: canvasWidth, minWidth: "100%" }}>
+            <div style={s.ruler} ref={railRef} onClick={handleRailClick}>
+              {rulerTicks.map((tick) => (
+                <div key={tick.ms} style={{ ...s.rulerTick, left: pct(tick.ms) }}>
+                  <span style={s.rulerLabel}>{tick.label}</span>
+                </div>
+              ))}
+            </div>
 
-        {/* Track 1: Highlight clips */}
-        <div style={s.track} onClick={handleRailClick} ref={trackRef} data-testid="clip-timeline-track">
-          {/* Density heatmap bg */}
-          <div style={s.heatmapRow}>
-            {density.map((d, i) => (
+            {durationMs > 0 && (
               <div
-                key={i}
                 style={{
-                  flex: 1,
-                  height: "100%",
-                  background: `rgba(191,90,54,${d * 0.22})`
+                  ...s.playhead,
+                  left: `${playheadPct}%`,
+                  height: RULER_H + TRACK_H * TRACK_LABELS.length
                 }}
-              />
-            ))}
-          </div>
-          {/* Clip segments */}
-          {clips.map((clip) => {
-            if (!clip.enabled || !durationMs) return null;
-            const left = (clip.startMs / durationMs) * 100;
-            const width = Math.max(((clip.endMs - clip.startMs) / durationMs) * 100, 0.5);
-            const isSelected = clip.id === selectedClipId;
-            return (
-              <div
-                key={clip.id}
-                style={{
-                  ...s.segment,
-                  left: `${left}%`,
-                  width: `${width}%`,
-                  background: clip.color,
-                  opacity: isSelected ? 1 : 0.72,
-                  outline: isSelected ? "2px solid #fff" : "none",
-                  outlineOffset: 1,
-                  zIndex: isSelected ? 4 : 2
-                }}
-                title={clip.title}
               >
-                <button
-                  type="button"
-                  aria-label={`选择片段 ${clip.title}`}
-                  style={s.segmentSelect}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onSelectClip(clip);
-                  }}
-                >
-                  {width > 4 ? <span style={s.segmentLabel}>{clip.title}</span> : null}
-                </button>
-                <button
-                  type="button"
-                  aria-label={`调整 ${clip.title} 开始时间`}
-                  style={{ ...s.trimHandle, left: 0 }}
-                  onPointerDown={(event) => startTrim(event, clip, "start")}
-                />
-                <button
-                  type="button"
-                  aria-label={`调整 ${clip.title} 结束时间`}
-                  style={{ ...s.trimHandle, right: 0 }}
-                  onPointerDown={(event) => startTrim(event, clip, "end")}
-                />
+                <div style={s.playheadHead} />
               </div>
-            );
-          })}
-        </div>
+            )}
 
-        {/* Track 2: Narration */}
-        <div style={s.track} onClick={handleRailClick}>
-          {narration.length > 0 && durationMs ? narration.map((item) => (
-            <div key={item.id} title={item.text} style={{ ...s.narrationSegment, left: pct(item.startMs), width: pct(item.endMs - item.startMs) }}>
-              <span style={s.segmentLabel}>{item.text}</span>
+            <div style={s.track} onClick={handleRailClick} ref={trackRef} data-testid="clip-timeline-track">
+              <div style={s.heatmapRow}>
+                {density.map((d, i) => <div key={i} style={{ flex: 1, height: "100%", background: `rgba(228,111,63,${d * 0.18})` }} />)}
+              </div>
+              {clips.map((clip) => {
+                if (!clip.enabled || !durationMs) return null;
+                const left = (clip.startMs / durationMs) * 100;
+                const width = Math.max(((clip.endMs - clip.startMs) / durationMs) * 100, 0.5);
+                const isSelected = clip.id === selectedClipId;
+                return (
+                  <div
+                    key={clip.id}
+                    data-testid={`timeline-clip-${clip.id}`}
+                    draggable={Boolean(onReorderClip)}
+                    style={{
+                      ...s.segment,
+                      left: `${left}%`,
+                      width: `${width}%`,
+                      background: clip.color,
+                      opacity: isSelected ? 1 : 0.76,
+                      outline: isSelected ? "2px solid #f4f6f8" : "none",
+                      outlineOffset: 1,
+                      zIndex: isSelected ? 4 : 2,
+                    }}
+                    title={`${clip.title}，拖动可调整顺序`}
+                    onDragStart={(event) => event.dataTransfer.setData("text/plain", clip.id)}
+                    onDragOver={(event) => { if (onReorderClip) event.preventDefault(); }}
+                    onDrop={(event) => {
+                      if (!onReorderClip) return;
+                      event.preventDefault();
+                      const sourceId = event.dataTransfer.getData("text/plain");
+                      if (sourceId && sourceId !== clip.id) onReorderClip(sourceId, clip.id);
+                    }}
+                  >
+                    <button type="button" aria-label={`选择片段 ${clip.title}`} style={s.segmentSelect} onClick={(event) => { event.stopPropagation(); onSelectClip(clip); }}>
+                      {width > 4 ? <span style={s.segmentLabel}>{clip.title}</span> : null}
+                    </button>
+                    <button type="button" aria-label={`调整 ${clip.title} 开始时间`} style={{ ...s.trimHandle, left: 0 }} onPointerDown={(event) => startTrim(event, clip, "start")} />
+                    <button type="button" aria-label={`调整 ${clip.title} 结束时间`} style={{ ...s.trimHandle, right: 0 }} onPointerDown={(event) => startTrim(event, clip, "end")} />
+                  </div>
+                );
+              })}
             </div>
-          )) : <span style={s.emptyHint}>暂无解说</span>}
-        </div>
 
-        {/* Track 3: Voiceover */}
-        <div style={s.track} onClick={handleRailClick}>
-          {narration.some((item) => item.voiceover?.status === "ready") && durationMs ? narration.filter((item) => item.voiceover?.status === "ready").map((item) => (
-            <div key={item.id} title={item.text} style={{ ...s.voiceoverSegment, left: pct(item.startMs), width: pct(item.endMs - item.startMs) }}>
-              <span style={s.segmentLabel}>配音</span>
+            <div style={s.track} onClick={handleRailClick}>
+              {captionItems.length > 0 && durationMs ? captionItems.map((item) => (
+                <div key={item.id} title={item.text} style={{ ...s.narrationSegment, left: pct(item.startMs), width: pct(item.endMs - item.startMs) }}>
+                  <span style={s.segmentLabel}>{item.text}</span>
+                </div>
+              )) : <span style={s.emptyHint}>尚未生成解说字幕</span>}
             </div>
-          )) : <span style={s.emptyHint}>未生成配音</span>}
-        </div>
 
-        {/* Track 4: BGM */}
-        <div style={s.track} onClick={handleRailClick}>
-          {bgm && durationMs ? (
-            <div
-              style={{
-                ...s.bgmSegment,
-                left: pct(bgm.startMs),
-                width: pct(bgm.endMs - bgm.startMs)
-              }}
-            >
-              <button
-                type="button"
-                aria-label="调整 BGM 开始时间"
-                style={{ ...s.trimHandle, left: 0 }}
-                onPointerDown={(event) => startBgmTrim(event, "start")}
-              />
-              <span style={s.segmentLabel}>♪ 背景音乐</span>
-              <button
-                type="button"
-                aria-label="调整 BGM 结束时间"
-                style={{ ...s.trimHandle, right: 0 }}
-                onPointerDown={(event) => startBgmTrim(event, "end")}
-              />
+            <div style={s.track} onClick={handleRailClick}>
+              {narration.length > 0 && durationMs ? narration.map((item) => {
+                const status = item.voiceover?.status;
+                const label = status === "ready" ? "已生成" : status === "failed" ? "生成失败" : status === "degraded" ? "不可用" : "待生成";
+                return (
+                  <div key={item.id} title={`${item.text} · ${label}`} style={{ ...s.voiceoverSegment, left: pct(item.startMs), width: pct(item.endMs - item.startMs) }}>
+                    <span style={s.segmentLabel}>{label}</span>
+                  </div>
+                );
+              }) : <span style={s.emptyHint}>尚未生成 AI 配音</span>}
             </div>
-          ) : (
-            <span style={s.emptyHint}>+ 添加背景音乐</span>
-          )}
-        </div>
 
-        {/* Track 5: Captions */}
-        <div style={s.track} onClick={handleRailClick}>
-          {subtitles.length > 0 && durationMs ? subtitles.map((subtitle) => (
-            <div
-              key={subtitle.id}
-              title={subtitle.text}
-              style={{
-                ...s.captionSegment,
-                left: pct(subtitle.startMs),
-                width: pct(subtitle.endMs - subtitle.startMs),
-              }}
-            >
-              <span style={s.segmentLabel}>{subtitle.text}</span>
+            <div style={s.track} onClick={handleRailClick}>
+              {bgm && durationMs ? (
+                <div style={{ ...s.bgmSegment, left: pct(bgm.startMs), width: pct(bgm.endMs - bgm.startMs) }}>
+                  <button type="button" aria-label="调整 BGM 开始时间" style={{ ...s.trimHandle, left: 0 }} onPointerDown={(event) => startBgmTrim(event, "start")} />
+                  <span style={s.segmentLabel}>BGM</span>
+                  <button type="button" aria-label="调整 BGM 结束时间" style={{ ...s.trimHandle, right: 0 }} onPointerDown={(event) => startBgmTrim(event, "end")} />
+                </div>
+              ) : <span style={s.emptyHint}>从右侧 BGM 面板加入音乐</span>}
             </div>
-          )) : <span style={s.emptyHint}>+ 添加字幕</span>}
-        </div>
+          </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -359,8 +342,8 @@ const s: Record<string, React.CSSProperties> = {
   root: {
     display: "flex",
     width: "100%",
-    background: "#18120f",
-    borderTop: "1px solid rgba(255,255,255,0.07)",
+    minHeight: 0,
+    background: "#111418",
     userSelect: "none"
   },
   labelCol: {
@@ -368,24 +351,15 @@ const s: Record<string, React.CSSProperties> = {
     flexShrink: 0,
     borderRight: "1px solid rgba(255,255,255,0.07)"
   },
-  zoomControls: {
+  rulerCorner: {
     height: RULER_H,
     display: "flex",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    background: "#120e0b",
-    borderBottom: "1px solid rgba(255,255,255,0.1)"
-  },
-  zoomButton: {
-    width: 24,
-    height: 22,
-    padding: 0,
-    border: "1px solid rgba(255,255,255,0.12)",
-    borderRadius: 4,
-    background: "rgba(255,255,255,0.04)",
-    color: "rgba(255,255,255,0.72)",
-    cursor: "pointer"
+    paddingLeft: 12,
+    borderBottom: "1px solid rgba(255,255,255,0.08)",
+    color: "rgba(255,255,255,0.35)",
+    fontSize: 10,
+    background: "#15191d"
   },
   trackLabel: {
     height: TRACK_H,
@@ -396,7 +370,7 @@ const s: Record<string, React.CSSProperties> = {
     fontWeight: 600,
     color: "rgba(255,255,255,0.45)",
     borderBottom: "1px solid rgba(255,255,255,0.06)",
-    letterSpacing: "0.04em"
+    background: "#15191d"
   },
   timelineViewport: {
     flex: 1,
@@ -413,7 +387,7 @@ const s: Record<string, React.CSSProperties> = {
     position: "relative",
     borderBottom: "1px solid rgba(255,255,255,0.1)",
     cursor: "crosshair",
-    background: "#120e0b"
+    background: "#15191d"
   },
   rulerTick: {
     position: "absolute",
@@ -434,7 +408,7 @@ const s: Record<string, React.CSSProperties> = {
     position: "absolute",
     top: 0,
     width: 2,
-    background: "#ef4444",
+    background: "#f4c35c",
     zIndex: 20,
     pointerEvents: "none",
     transform: "translateX(-1px)"
@@ -446,8 +420,8 @@ const s: Record<string, React.CSSProperties> = {
     transform: "translateX(-50%)",
     width: 10,
     height: 10,
-    borderRadius: "50%",
-    background: "#ef4444"
+    background: "#f4c35c",
+    clipPath: "polygon(0 0, 100% 0, 50% 100%)"
   },
   track: {
     height: TRACK_H,
