@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { getVideoAsset } from "../asset-store";
+import { narrationCaptions } from "../output-plan/captions";
 import { getOutputPlan } from "../output-plan/store";
 import type { OutputPlan } from "../output-plan/types";
 import { videoOpsStorePath } from "../persistence";
@@ -127,7 +128,7 @@ async function executeJob(renderId: string, deps: RenderServiceDeps) {
     updateRenderJob(renderId, { stage: "inspect", progress: 0.9 });
     const info = await (deps.inspectArtifact ?? defaultInspectArtifact)(rendered.outputPath);
     const subtitlePath = join(workDir, "subtitles.srt");
-    const activeSubtitleCount = outputPlan.timeline.subtitles.filter((item) => !item.clipId || enabledClipIds.has(item.clipId)).length;
+    const activeSubtitleCount = narrationCaptions(outputPlan).filter((item) => !item.clipId || enabledClipIds.has(item.clipId)).length;
     const subtitleInfo = job.subtitleMode === "sidecar" && activeSubtitleCount
       ? await stat(subtitlePath)
       : null;

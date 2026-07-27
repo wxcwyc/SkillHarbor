@@ -23,6 +23,7 @@ import {
   sourcePositionToComposition,
   type OutputCompositionSegment,
 } from "../../video/output-plan/composition";
+import { narrationCaptions } from "../../video/output-plan/captions";
 import { platformLabel } from "../../video/brief/presentation";
 import {
   addSubtitle,
@@ -1505,6 +1506,7 @@ export function VideoEditor({
     : activeOutputPlan
       ? compositionTimelineClips
       : clips;
+  const outputCaptions = activeOutputPlan ? narrationCaptions(activeOutputPlan) : undefined;
   const sourceEnabledClips = sourceTimelineClips.filter((clip) => clip.enabled);
   const visibleCampaignOutputs = activeCampaign?.outputs.filter((output) => !deletedOutputIds.includes(output.id)) ?? [];
   const visibleExtraOutputs = extraOutputPlans.filter((output) => !deletedOutputIds.includes(output.id));
@@ -1850,7 +1852,15 @@ export function VideoEditor({
             onApplyBgm={applyBgm}
             onRemoveBgm={removeBgm}
             onOriginalVolumeChange={(value) => applyOutputTimeline(updateAudio(outputPlanRef.current!.timeline, { originalVolume: value }))}
-            onBgmVolumeChange={setBgmVolume}
+            onBgmVolumeChange={(value) => {
+              setBgmVolume(value);
+              const current = outputPlanRef.current;
+              if (current?.timeline.audio.bgm) {
+                applyOutputTimeline(updateAudio(current.timeline, {
+                  bgm: { ...current.timeline.audio.bgm, volume: value },
+                }));
+              }
+            }}
             onAspectRatioChange={(value) => { setAspectRatio(value); if (outputPlanRef.current) applyOutputDelivery({ ...outputPlanRef.current.delivery, aspectRatio: value }); }}
             onSubtitleModeChange={(value) => { setSubtitleMode(value); if (outputPlanRef.current) applyOutputDelivery({ ...outputPlanRef.current.delivery, subtitleMode: value }); }}
             onDeliveryChange={applyOutputDelivery}
@@ -2126,7 +2136,7 @@ export function VideoEditor({
             currentMs={activeOutputPlan ? compositionCurrentMs : currentMs}
             clips={timelineClips}
             bgm={bgmTrack}
-            subtitles={activeOutputPlan?.timeline.subtitles}
+            subtitles={outputCaptions}
             narration={activeOutputPlan?.timeline.narration}
             selectedClipId={selectedClipId}
             zoom={timelineZoom}

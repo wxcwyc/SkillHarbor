@@ -27,6 +27,11 @@ export type CampaignOutputPlan = {
     candidateId: string;
     text: string;
   }>;
+  voice?: {
+    language: "zh-CN" | "en-US";
+    voice: string;
+    speed: number;
+  };
   caption: string;
   cta: string;
   riskNotes: string[];

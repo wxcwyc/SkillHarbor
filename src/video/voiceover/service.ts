@@ -28,31 +28,61 @@ export type VoiceoverAdapter = {
   }): Promise<Omit<VoiceoverArtifact, "id" | "jobId" | "outputPlanId" | "narrationId">>;
 };
 
-export function configuredVoiceoverAdapter(): VoiceoverAdapter | undefined {
+export const SUPPORTED_TTS_VOICES = ["alloy", "coral", "nova", "sage", "verse"] as const;
+
+type VoiceSettings = {
+  language: "zh-CN" | "en-US";
+  voice: string;
+  speed: number;
+};
+
+function configuredTts() {
   const apiKey = (process.env.OPENAI_API_KEY ?? process.env.SKILLHARBOR_LLM_API_KEY)?.trim();
-  if (!apiKey) return undefined;
-  const endpoint = process.env.SKILLHARBOR_TTS_BASE_URL ?? "https://api.openai.com/v1/audio/speech";
-  const model = process.env.SKILLHARBOR_TTS_MODEL ?? "gpt-4o-mini-tts";
+  if (!apiKey) return null;
   return {
-    id: `openai:${model}`,
+    apiKey,
+    endpoint: process.env.SKILLHARBOR_TTS_BASE_URL ?? "https://api.openai.com/v1/audio/speech",
+    model: process.env.SKILLHARBOR_TTS_MODEL ?? "gpt-4o-mini-tts",
+  };
+}
+
+async function requestConfiguredVoiceAudio(input: VoiceSettings & { text: string }) {
+  const config = configuredTts();
+  if (!config) throw new Error("tts_provider_unavailable");
+  const response = await fetch(config.endpoint, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: config.model,
+      voice: input.voice,
+      speed: input.speed,
+      input: input.text,
+      instructions: input.language === "en-US" ? "Use natural English pronunciation." : "使用自然、清晰的普通话。",
+      response_format: "mp3",
+    }),
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`TTS request failed (${response.status})${detail ? `: ${detail.slice(0, 240)}` : ""}`);
+  }
+  return Buffer.from(await response.arrayBuffer());
+}
+
+export async function synthesizeVoicePreview(input: VoiceSettings & { text: string }) {
+  const text = input.text.trim();
+  if (!text || text.length > 500) throw new Error("invalid_preview_text");
+  if (!SUPPORTED_TTS_VOICES.includes(input.voice as typeof SUPPORTED_TTS_VOICES[number])) throw new Error("invalid_voice");
+  if (!["zh-CN", "en-US"].includes(input.language) || input.speed < 0.5 || input.speed > 2) throw new Error("invalid_voice_settings");
+  return requestConfiguredVoiceAudio({ ...input, text });
+}
+
+export function configuredVoiceoverAdapter(): VoiceoverAdapter | undefined {
+  const config = configuredTts();
+  if (!config) return undefined;
+  return {
+    id: `openai:${config.model}`,
     async synthesize(input) {
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model,
-          voice: input.voice,
-          speed: input.speed,
-          input: input.text,
-          instructions: input.language === "en-US" ? "Use natural English pronunciation." : "使用自然、清晰的普通话。",
-          response_format: "mp3",
-        }),
-      });
-      if (!response.ok) {
-        const detail = await response.text().catch(() => "");
-        throw new Error(`TTS request failed (${response.status})${detail ? `: ${detail.slice(0, 240)}` : ""}`);
-      }
-      const audio = Buffer.from(await response.arrayBuffer());
+      const audio = await requestConfiguredVoiceAudio(input);
       await mkdir(dirname(input.outputPath), { recursive: true });
       await writeFile(input.outputPath, audio);
       return { storagePath: input.outputPath, mimeType: "audio/mpeg" as const, sizeBytes: audio.byteLength, durationMs: 0 };

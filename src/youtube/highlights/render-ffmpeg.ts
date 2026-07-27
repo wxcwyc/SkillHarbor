@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { narrationCaptions } from "../../video/output-plan/captions";
 import type { OutputPlan } from "../../video/output-plan/types";
 import type { RenderAspectRatio, SubtitleRenderMode } from "../../video/render/types";
 import type { YoutubeCompositionPlan } from "./composer-types";
@@ -131,7 +132,7 @@ export function buildOutputPlanFfmpegRenderPlan(input: BuildOutputPlanRenderInpu
   const concatListPath = join(input.workDir, "concat.txt");
   const subtitlePath = join(input.workDir, "subtitles.srt");
   const enabledClipIds = new Set(clips.map((clip) => clip.id));
-  const subtitles = input.outputPlan.timeline.subtitles.filter((item) => !item.clipId || enabledClipIds.has(item.clipId));
+  const subtitles = narrationCaptions(input.outputPlan).filter((item) => !item.clipId || enabledClipIds.has(item.clipId));
   const hasSubtitles = subtitles.length > 0;
   const bgm = input.outputPlan.timeline.audio.bgm;
   const voiceovers = input.outputPlan.timeline.narration.filter((item) =>

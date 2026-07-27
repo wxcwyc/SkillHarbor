@@ -220,7 +220,7 @@ describe("VideoEditor", () => {
     expect(screen.getByRole("complementary", { name: "片段素材" })).toBeInTheDocument();
     expect(screen.getByRole("complementary", { name: "编辑检查器" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "多轨时间轴" })).toBeInTheDocument();
-    for (const tab of ["字幕", "解说", "音频", "画面", "发布"]) {
+    for (const tab of ["解说字幕", "AI 配音", "BGM", "画面", "发布"]) {
       expect(screen.getByRole("tab", { name: tab })).toBeInTheDocument();
     }
     expect(screen.queryByRole("tab", { name: "方案" })).not.toBeInTheDocument();
@@ -846,14 +846,14 @@ describe("VideoEditor", () => {
     expect(screen.getByText("已沉淀素材")).toBeInTheDocument();
     expect(screen.getByText("决策视角")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "解说" }));
-    fireEvent.change(screen.getByLabelText("解说文本"), { target: { value: "这一步关键决策改变了局面" } });
+    fireEvent.click(screen.getByRole("tab", { name: "解说字幕" }));
+    fireEvent.change(screen.getByLabelText("解说字幕文本"), { target: { value: "这一步关键决策改变了局面" } });
     fireEvent.click(screen.getByRole("button", { name: "添加到当前片段" }));
     await waitFor(() => {
       const saves = fetchMock.mock.calls.filter(([input, request]) => input.toString() === "/api/video/output-plans/output_2" && request?.method === "PATCH");
       expect(JSON.parse(saves.at(-1)?.[1]?.body as string)).toMatchObject({ timeline: { narration: [{ text: "这一步关键决策改变了局面", evidenceIds: ["evidence_2"], voiceover: { status: "pending" } }] } });
     }, { timeout: 2_000 });
-    fireEvent.click(screen.getByRole("tab", { name: "音频" }));
+    fireEvent.click(screen.getByRole("tab", { name: "AI 配音" }));
     expect(screen.getByText("导出时生成配音")).toBeInTheDocument();
 
     expect(screen.getByText(/历史方案 1/)).toBeInTheDocument();
@@ -881,12 +881,12 @@ describe("VideoEditor", () => {
     expect(screen.getByRole("link", { name: "下载字幕" })).toHaveAttribute("href", "/api/video/artifacts/artifact_srt");
     expect(screen.getByRole("link", { name: "下载发布清单" })).toHaveAttribute("href", "/api/video/artifacts/artifact_delivery");
 
-    fireEvent.click(screen.getByRole("tab", { name: "字幕" }));
-    fireEvent.change(screen.getByLabelText("字幕文本"), { target: { value: "未保存的字幕草稿" } });
+    fireEvent.click(screen.getByRole("tab", { name: "解说字幕" }));
+    fireEvent.change(screen.getByLabelText("解说字幕文本"), { target: { value: "未保存的解说字幕草稿" } });
     fireEvent.click(screen.getByRole("button", { name: "复制输出" }));
     expect(await screen.findByText("BGM 版本")).toBeInTheDocument();
-    expect(screen.getByLabelText("字幕文本")).toHaveValue("");
-    fireEvent.click(screen.getByRole("tab", { name: "音频" }));
+    expect(screen.getByLabelText("解说字幕文本")).toHaveValue("");
+    fireEvent.click(screen.getByRole("tab", { name: "BGM" }));
     expect(screen.getByLabelText("背景音乐 URL")).toHaveValue("https://cdn.example.com/new-bgm.mp3");
     expect(screen.queryByText(/v1 · r3/)).not.toBeInTheDocument();
 

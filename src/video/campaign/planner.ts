@@ -79,7 +79,7 @@ function configuredStrategist(): CampaignPlannerDependencies["strategize"] {
       systemPrompt: [
         "你是视频运营策略规划器。只可使用输入中提供的 candidate id、平台和事实。",
         "输出 JSON {outputs:[{angle,hypothesis,targetPlatform,candidateIds,hook,storyline,narration:[{candidateId,text}],caption,cta}]}。",
-        "narration 必须为中文，并为每个 candidate 生成一条基于视频证据的简短解说。",
+        "narration 必须为中文，并为每个 candidate 生成一条基于视频证据、同时适合作为画面字幕和 AI 配音的简短文案。",
         "不得创造时间、来源资产、证据或视频中未发生的事实。输出数量必须等于 Brief.outputCount。",
       ].join("\n"),
       usageSource: "llm.video_campaign",
@@ -132,6 +132,19 @@ function deterministicNarration(candidates: CampaignCandidate[]) {
   }));
 }
 
+function recommendedVoice(brief: CreativeBrief) {
+  if (brief.objective === "growth" || brief.objective === "entertainment") {
+    return { language: "zh-CN" as const, voice: "coral", speed: 1.08 };
+  }
+  if (brief.objective === "conversion" || brief.objective === "seeding") {
+    return { language: "zh-CN" as const, voice: "nova", speed: 1 };
+  }
+  if (brief.objective === "education") {
+    return { language: "zh-CN" as const, voice: "sage", speed: 0.95 };
+  }
+  return { language: "zh-CN" as const, voice: "alloy", speed: 0.95 };
+}
+
 function deterministicOutputs(candidates: CampaignCandidate[], brief: CreativeBrief): CampaignOutputPlan[] {
   const sorted = [...candidates].sort((left, right) => (right.objectiveScore - right.riskScore * 0.25) - (left.objectiveScore - left.riskScore * 0.25));
   if (sorted.length === 0) return [];
@@ -161,6 +174,7 @@ function deterministicOutputs(candidates: CampaignCandidate[], brief: CreativeBr
       hook: `${selected[0]!.title}：从${angleBase}切入`,
       storyline: selected.map((candidate) => candidate.role),
       narration: deterministicNarration(selected),
+      voice: recommendedVoice(brief),
       caption: `${angleBase}决定了这段内容的价值`,
       cta: brief.cta,
       riskNotes: riskNotes(selected, brief),
@@ -214,6 +228,7 @@ function validateStrategy(
       hook: output.hook.trim(),
       storyline: Array.isArray(output.storyline) ? output.storyline.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim()) : [],
       narration,
+      voice: recommendedVoice(brief),
       caption: output.caption.trim(),
       cta: output.cta.trim(),
       riskNotes: riskNotes(selected, brief),

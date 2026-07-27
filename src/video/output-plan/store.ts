@@ -193,7 +193,6 @@ export function createOutputPlansForCampaign(campaign: CampaignPlan) {
     const draftByCandidate = new Map((output.narration ?? []).map((item) => [item.candidateId, item.text.trim()]));
     let outputCursorMs = 0;
     const narration: OutputPlan["timeline"]["narration"] = [];
-    const subtitles: OutputPlan["timeline"]["subtitles"] = [];
     for (const clip of clips) {
       const startMs = outputCursorMs;
       const endMs = startMs + Math.max(0, clip.endMs - clip.startMs);
@@ -208,18 +207,10 @@ export function createOutputPlansForCampaign(campaign: CampaignPlan) {
         evidenceIds: [...clip.evidenceIds],
         voiceover: { status: "pending" },
       });
-      subtitles.push({
-        id: `subtitle_${clip.id}`,
-        clipId: clip.id,
-        startMs,
-        endMs,
-        text,
-        stylePreset: "clean",
-      });
     }
     const timeline = defaultTimeline(clips);
     timeline.narration = narration;
-    timeline.subtitles = subtitles;
+    timeline.audio.voice = output.voice ?? timeline.audio.voice;
     const plan: OutputPlan = {
       id: output.id,
       campaignId: campaign.id,

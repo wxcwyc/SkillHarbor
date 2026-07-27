@@ -2,11 +2,17 @@
 
 import "@testing-library/jest-dom/vitest";
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, test, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { VideoEditorOutputPanel } from "../../src/ui/clip/video-editor-output-panel";
 import type { OutputPlan } from "../../src/video/output-plan/types";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 function plan(): OutputPlan {
   return {
@@ -58,7 +64,7 @@ function plan(): OutputPlan {
   };
 }
 
-function props(tab: "音频" | "字幕") {
+function props(tab: "AI 配音" | "解说字幕" | "BGM") {
   return {
     tab,
     plan: plan(),
@@ -98,7 +104,7 @@ function props(tab: "音频" | "字幕") {
 
 describe("VideoEditorOutputPanel", () => {
   test("edits AI voice language, voice and speed at output-plan level", () => {
-    const value = props("音频");
+    const value = props("AI 配音");
     render(<VideoEditorOutputPanel {...value} />);
 
     fireEvent.change(screen.getByLabelText("配音语言"), { target: { value: "en-US" } });
@@ -111,7 +117,7 @@ describe("VideoEditorOutputPanel", () => {
   });
 
   test("edits subtitle color and position used by render", () => {
-    const value = props("字幕");
+    const value = props("解说字幕");
     render(<VideoEditorOutputPanel {...value} />);
 
     fireEvent.change(screen.getByLabelText("字幕颜色"), { target: { value: "#FFE066" } });
@@ -119,5 +125,40 @@ describe("VideoEditorOutputPanel", () => {
 
     expect(value.onSubtitleAppearanceChange).toHaveBeenCalledWith(expect.objectContaining({ fontColor: "#FFE066" }));
     expect(value.onSubtitleAppearanceChange).toHaveBeenCalledWith(expect.objectContaining({ position: "center" }));
+  });
+
+  test("shows one narration-caption editor instead of separate subtitle and narration blocks", () => {
+    const value = props("解说字幕");
+    render(<VideoEditorOutputPanel {...value} />);
+
+    expect(screen.getByRole("region", { name: "解说字幕编辑" })).toBeInTheDocument();
+    expect(screen.getByLabelText("解说字幕文本")).toBeInTheDocument();
+    expect(screen.queryByLabelText("字幕文本")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("解说文本")).not.toBeInTheDocument();
+  });
+
+  test("previews the same narration-caption text with the selected AI voice", async () => {
+    const value = props("AI 配音");
+    value.plan.timeline.narration = [{
+      id: "narration_1",
+      startMs: 0,
+      endMs: 3_000,
+      text: "同一份解说字幕文案",
+      evidenceIds: ["evidence_1"],
+      voiceover: { status: "pending" },
+    }];
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: vi.fn(() => "blob:voice-preview") });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(new Blob(["audio"]), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<VideoEditorOutputPanel {...value} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "试听" }));
+
+    await waitFor(() => expect(screen.getByLabelText("AI 配音试听")).toHaveAttribute("src", "blob:voice-preview"));
+    expect(fetchMock).toHaveBeenCalledWith("/api/video/voiceover-preview", expect.objectContaining({
+      method: "POST",
+      body: expect.stringContaining("同一份解说字幕文案"),
+    }));
   });
 });

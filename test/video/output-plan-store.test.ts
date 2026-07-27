@@ -38,7 +38,7 @@ describe("output plan store", () => {
     expect(plan).toMatchObject({ id: "campaign_1_output_1", campaignId: "campaign_1", revision: 1, schemaVersion: 1 });
     expect(plan?.timeline.clips[0]).toMatchObject({ id: "candidate_1", sourceAssetId: "asset_1", enabled: true });
     expect(plan?.timeline).toMatchObject({
-      subtitles: [{ startMs: 0, endMs: 10_000, text: "关键操作出现，局面从这里发生变化。", stylePreset: "clean" }],
+      subtitles: [],
       narration: [{ startMs: 0, endMs: 10_000, text: "关键操作出现，局面从这里发生变化。", evidenceIds: ["evidence_1"], voiceover: { status: "pending" } }],
       audio: {
         originalVolume: 1,

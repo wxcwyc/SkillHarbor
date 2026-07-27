@@ -73,6 +73,7 @@ describe("campaign planner", () => {
     expect(campaign.outputs[0]?.hook).not.toBe(campaign.outputs[1]?.hook);
     expect(campaign.outputs[0]?.timeline[0]?.candidateId).not.toBe(campaign.outputs[1]?.timeline[0]?.candidateId);
     for (const output of campaign.outputs) {
+      expect(output.voice).toEqual({ language: "zh-CN", voice: "coral", speed: 1.08 });
       expect(output.timeline.length).toBeGreaterThan(0);
       expect(output.narration).toHaveLength(output.timeline.length);
       expect(output.narration!.every((item) => output.timeline.some((clip) => clip.candidateId === item.candidateId))).toBe(true);

@@ -85,6 +85,7 @@ describe("buildFfmpegRenderPlan", () => {
     expect(renderPlan.commands.at(-1)?.args.join(" ")).toContain("force_style=");
     expect(renderPlan.commands.at(-1)?.args.join(" ")).toContain("PrimaryColour=&H0066E0FF");
     expect(renderPlan.generatedFiles?.[0]).toMatchObject({ path: "/render/subtitles.srt" });
-    expect(renderPlan.generatedFiles?.[0]?.content).toContain("关键时刻");
+    expect(renderPlan.generatedFiles?.[0]?.content).toContain("关键操作");
+    expect(renderPlan.generatedFiles?.[0]?.content).not.toContain("关键时刻");
   });
 });
