@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "vitest";
+import { join } from "node:path";
 
 import {
   __resetOutputPlanStoreForTests,
@@ -12,8 +13,11 @@ import {
   migrateOutputPlan,
   restoreOutputPlanVersion,
   updateOutputPlan,
+  updateOutputPlanVoiceovers,
 } from "../../src/video/output-plan/store";
 import type { CampaignPlan } from "../../src/video/campaign/types";
+import { videoOpsStorePath } from "../../src/video/persistence";
+import { createNarrationVoiceoverFingerprint } from "../../src/video/voiceover/service";
 
 function campaign(): CampaignPlan {
   return {
@@ -30,6 +34,36 @@ function campaign(): CampaignPlan {
   };
 }
 
+function campaignWithTwoNarrations(): CampaignPlan {
+  const base = campaign();
+  return {
+    ...base,
+    outputs: [{
+      ...base.outputs[0]!,
+      timeline: [
+        ...base.outputs[0]!.timeline,
+        {
+          candidateId: "candidate_2",
+          sourceAssetId: "asset_1",
+          videoPortraitId: "portrait_1",
+          portraitTimelineUnitIds: ["unit_2"],
+          evidenceIds: ["evidence_2"],
+          startMs: 11_000,
+          endMs: 19_000,
+          role: "payoff",
+          title: "第二个关键操作",
+          reason: "形成结果",
+          riskFlags: [],
+        },
+      ],
+      narration: [
+        ...(base.outputs[0]!.narration ?? []),
+        { candidateId: "candidate_2", text: "第二个关键操作补全了整个结果。" },
+      ],
+    }],
+  };
+}
+
 beforeEach(() => __resetOutputPlanStoreForTests());
 
 describe("output plan store", () => {
@@ -39,7 +73,7 @@ describe("output plan store", () => {
     expect(plan?.timeline.clips[0]).toMatchObject({ id: "candidate_1", sourceAssetId: "asset_1", enabled: true });
     expect(plan?.timeline).toMatchObject({
       subtitles: [],
-      narration: [{ startMs: 0, endMs: 10_000, text: "关键操作出现，局面从这里发生变化。", evidenceIds: ["evidence_1"], voiceover: { status: "pending" } }],
+      narration: [{ startMs: 0, endMs: 10_000, text: "关键操作出现，局面从这里发生变化。", evidenceIds: ["evidence_1"], voiceover: { status: "queued" } }],
       audio: {
         originalVolume: 1,
         voiceoverVolume: 1,
@@ -78,11 +112,54 @@ describe("output plan store", () => {
     expect(version).toMatchObject({ outputPlanId: plan!.id, version: 1, revision: 1 });
     expect(listOutputPlanVersions(plan!.id)).toHaveLength(1);
 
+    const legacyStoragePath = videoOpsStorePath(join("media", "voiceovers", "legacy_output", "legacy_narration.mp3"));
     const migrated = migrateOutputPlan({
       id: "legacy_output", campaignId: "campaign_old", jobId: "job_old", targetPlatform: "douyin",
-      timeline: [{ candidateId: "candidate_old", sourceAssetId: "asset_old", videoPortraitId: "portrait_old", portraitTimelineUnitIds: [], evidenceIds: [], startMs: 0, endMs: 5_000, role: "hook", title: "旧片段", reason: "旧数据", riskFlags: [] }],
+      timeline: {
+        clips: [{ candidateId: "candidate_old", sourceAssetId: "asset_old", videoPortraitId: "portrait_old", portraitTimelineUnitIds: [], evidenceIds: [], startMs: 0, endMs: 5_000, role: "hook", title: "旧片段", reason: "旧数据", riskFlags: [] }],
+        narration: [{
+          id: "legacy_narration",
+          startMs: 0,
+          endMs: 5_000,
+          text: "旧解说",
+          evidenceIds: [],
+          voiceover: {
+            status: "ready",
+            artifactId: "artifact_legacy",
+            storagePath: legacyStoragePath,
+          },
+        }, {
+          id: "legacy_pending",
+          startMs: 0,
+          endMs: 5_000,
+          text: "旧排队解说",
+          evidenceIds: [],
+          voiceover: {
+            status: "pending",
+            artifactId: "artifact_stale",
+            storagePath: legacyStoragePath,
+          },
+        }],
+      },
     });
-    expect(migrated).toMatchObject({ schemaVersion: 1, revision: 1, timeline: { clips: [{ id: "candidate_old", enabled: true }], narration: [] } });
+    expect(migrated).toMatchObject({
+      schemaVersion: 1,
+      revision: 1,
+      timeline: {
+        clips: [{ id: "candidate_old", enabled: true }],
+        narration: [{
+          id: "legacy_narration",
+          voiceover: {
+            status: "ready",
+            artifactId: "artifact_legacy",
+            storagePath: legacyStoragePath,
+          },
+        }, {
+          id: "legacy_pending",
+          voiceover: { status: "queued" },
+        }],
+      },
+    });
   });
 
   test("accepts only evidence-backed narration inside the output plan boundary", () => {
@@ -100,10 +177,204 @@ describe("output plan store", () => {
     };
 
     const updated = updateOutputPlan(plan!.id, plan!.revision, { timeline })!;
-    expect(updated.timeline.narration).toEqual([expect.objectContaining({ voiceover: { status: "pending" } })]);
+    expect(updated.timeline.narration).toEqual([expect.objectContaining({ voiceover: { status: "queued" } })]);
     expect(() => updateOutputPlan(plan!.id, updated.revision, {
       timeline: { ...timeline, narration: [{ ...timeline.narration[0]!, evidenceIds: ["evidence_outside_plan"] }] },
     })).toThrow(/narration evidence/i);
+  });
+
+  test("preserves server-owned voiceovers unless the matching narration or voice settings change", () => {
+    const [plan] = createOutputPlansForCampaign(campaignWithTwoNarrations());
+    const [first, second] = plan!.timeline.narration;
+    const voice = plan!.timeline.audio.voice!;
+
+    updateOutputPlanVoiceovers(plan!.id, {
+      expectedRevision: plan!.revision,
+      updates: [first, second].map((item, index) => ({
+        narrationId: item!.id,
+        expectedFingerprint: createNarrationVoiceoverFingerprint(item!, voice),
+        voiceover: { status: "generating" as const, generationId: `generation_${index + 1}` },
+      })),
+    });
+    const withVoiceovers = updateOutputPlanVoiceovers(plan!.id, {
+      expectedRevision: plan!.revision,
+      updates: [first, second].map((item, index) => ({
+        narrationId: item!.id,
+        expectedFingerprint: createNarrationVoiceoverFingerprint(item!, voice),
+        expectedGenerationId: `generation_${index + 1}`,
+        voiceover: {
+          status: "ready" as const,
+          artifactId: `artifact_${index + 1}`,
+          storagePath: videoOpsStorePath(join("media", "voiceovers", plan!.id, `${item!.id}.mp3`)),
+        },
+      })),
+    })!;
+
+    const contentEdited = updateOutputPlan(withVoiceovers.id, withVoiceovers.revision, {
+      timeline: {
+        ...withVoiceovers.timeline,
+        narration: withVoiceovers.timeline.narration.map((item) => item.id === first!.id
+          ? {
+            ...item,
+            text: `${item.text}补一句`,
+            voiceover: { status: "ready", artifactId: "forged", storagePath: "voiceovers/forged.mp3" },
+          }
+          : {
+            ...item,
+            voiceover: { status: "ready", artifactId: "forged_2", storagePath: "voiceovers/forged-2.mp3" },
+          }),
+      },
+    })!;
+
+    expect(contentEdited.timeline.narration).toEqual([
+      expect.objectContaining({ id: first!.id, voiceover: { status: "queued" } }),
+      expect.objectContaining({
+        id: second!.id,
+        voiceover: {
+          status: "ready",
+          artifactId: "artifact_2",
+          storagePath: videoOpsStorePath(join("media", "voiceovers", plan!.id, `${second!.id}.mp3`)),
+        },
+      }),
+    ]);
+
+    const cosmeticOnly = updateOutputPlan(contentEdited.id, contentEdited.revision, {
+      timeline: {
+        ...contentEdited.timeline,
+        audio: {
+          ...contentEdited.timeline.audio,
+          originalVolume: 0.25,
+          bgm: {
+            url: "bgm.mp3",
+            volume: 0.3,
+            startMs: 0,
+            endMs: 4_000,
+            fadeInMs: 200,
+            fadeOutMs: 200,
+          },
+        },
+        subtitleStyle: {
+          preset: "emphasis",
+          fontColor: "#000000",
+          backgroundColor: "#FFFFFF",
+          position: "top",
+        },
+      },
+    })!;
+    expect(cosmeticOnly.timeline.narration[1]?.voiceover).toEqual(contentEdited.timeline.narration[1]?.voiceover);
+
+    const voiceChanged = updateOutputPlan(cosmeticOnly.id, cosmeticOnly.revision, {
+      timeline: {
+        ...cosmeticOnly.timeline,
+        audio: {
+          ...cosmeticOnly.timeline.audio,
+          voice: { language: "en-US", voice: "sage", speed: 1.1 },
+        },
+      },
+    })!;
+    expect(voiceChanged.timeline.narration.map((item) => item.voiceover)).toEqual([
+      { status: "queued" },
+      { status: "queued" },
+    ]);
+  });
+
+  test("updates voiceovers atomically without changing revision and rejects stale or invalid server writes", () => {
+    const [plan] = createOutputPlansForCampaign(campaign());
+    const narration = plan!.timeline.narration[0]!;
+    const fingerprint = createNarrationVoiceoverFingerprint(narration, plan!.timeline.audio.voice!);
+
+    const generating = updateOutputPlanVoiceovers(plan!.id, {
+      expectedRevision: plan!.revision,
+      updates: [{
+        narrationId: narration.id,
+        expectedFingerprint: fingerprint,
+        voiceover: { status: "generating", generationId: "generation_1" },
+      }],
+    })!;
+    expect(generating.revision).toBe(plan!.revision);
+    expect(generating.timeline.narration[0]?.voiceover).toEqual({ status: "generating", generationId: "generation_1" });
+
+    expect(() => updateOutputPlanVoiceovers(plan!.id, {
+      expectedRevision: generating.revision,
+      updates: [{
+        narrationId: "narration_missing",
+        expectedFingerprint: fingerprint,
+        expectedGenerationId: "generation_1",
+        voiceover: {
+          status: "ready",
+          artifactId: "artifact_missing",
+          storagePath: videoOpsStorePath(join("media", "voiceovers", plan!.id, "missing.mp3")),
+        },
+      }],
+    })).toThrow(/narration id/i);
+
+    expect(() => updateOutputPlanVoiceovers(plan!.id, {
+      expectedRevision: generating.revision,
+      updates: [{
+        narrationId: narration.id,
+        expectedFingerprint: fingerprint,
+        expectedGenerationId: "generation_1",
+        voiceover: { status: "ready", artifactId: "artifact_bad", storagePath: "/etc/passwd" },
+      }],
+    })).toThrow(/storagePath/i);
+
+    const edited = updateOutputPlan(generating.id, generating.revision, {
+      timeline: {
+        ...generating.timeline,
+        narration: [{ ...generating.timeline.narration[0]!, text: "新的解说文本" }],
+      },
+    })!;
+
+    expect(() => updateOutputPlanVoiceovers(edited.id, {
+      expectedRevision: edited.revision,
+      updates: [{
+        narrationId: narration.id,
+        expectedFingerprint: fingerprint,
+        expectedGenerationId: "generation_1",
+        voiceover: {
+          status: "ready",
+          artifactId: "artifact_stale",
+          storagePath: videoOpsStorePath(join("media", "voiceovers", plan!.id, "stale.mp3")),
+        },
+      }],
+    })).toThrow(/fingerprint/i);
+  });
+
+  test("rejects an older generation attempt for unchanged narration content", () => {
+    const [plan] = createOutputPlansForCampaign(campaign());
+    const narration = plan!.timeline.narration[0]!;
+    const expectedFingerprint = createNarrationVoiceoverFingerprint(narration, plan!.timeline.audio.voice);
+
+    updateOutputPlanVoiceovers(plan!.id, {
+      expectedRevision: plan!.revision,
+      updates: [{
+        narrationId: narration.id,
+        expectedFingerprint,
+        voiceover: { status: "generating", generationId: "generation_old" },
+      }],
+    });
+    updateOutputPlanVoiceovers(plan!.id, {
+      expectedRevision: plan!.revision,
+      updates: [{
+        narrationId: narration.id,
+        expectedFingerprint,
+        voiceover: { status: "generating", generationId: "generation_new" },
+      }],
+    });
+
+    expect(() => updateOutputPlanVoiceovers(plan!.id, {
+      expectedRevision: plan!.revision,
+      updates: [{
+        narrationId: narration.id,
+        expectedFingerprint,
+        expectedGenerationId: "generation_old",
+        voiceover: {
+          status: "ready",
+          artifactId: "artifact_old",
+          storagePath: videoOpsStorePath(join("media", "voiceovers", plan!.id, "old.mp3")),
+        },
+      }],
+    })).toThrow(/generation conflict/i);
   });
 
   test("duplicates, soft-deletes and restores editable output plans", () => {

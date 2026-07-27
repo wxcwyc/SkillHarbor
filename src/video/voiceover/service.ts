@@ -36,6 +36,41 @@ type VoiceSettings = {
   speed: number;
 };
 
+const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
+  language: "zh-CN",
+  voice: "alloy",
+  speed: 1,
+};
+
+function normalizeVoiceSettings(voice?: Partial<VoiceSettings> | null): VoiceSettings {
+  const language = voice?.language;
+  const voiceName = voice?.voice;
+  const speed = voice?.speed;
+  return {
+    language: language === "en-US" ? "en-US" : "zh-CN",
+    voice: typeof voiceName === "string" && voiceName.trim() ? voiceName.trim() : DEFAULT_VOICE_SETTINGS.voice,
+    speed: Number.isFinite(speed) ? Number(speed) : DEFAULT_VOICE_SETTINGS.speed,
+  };
+}
+
+function normalizeEvidenceIds(evidenceIds: string[]) {
+  return [...new Set(evidenceIds.filter(Boolean))].sort();
+}
+
+export function createNarrationVoiceoverFingerprint(narration: Pick<NarrationItem, "id" | "text" | "startMs" | "endMs" | "evidenceIds">, voice?: Partial<VoiceSettings> | null) {
+  const normalizedVoice = normalizeVoiceSettings(voice);
+  return JSON.stringify({
+    narrationId: narration.id,
+    text: narration.text,
+    startMs: narration.startMs,
+    endMs: narration.endMs,
+    evidenceIds: normalizeEvidenceIds(narration.evidenceIds),
+    language: normalizedVoice.language,
+    voice: normalizedVoice.voice,
+    speed: normalizedVoice.speed,
+  });
+}
+
 function configuredTts() {
   const apiKey = (process.env.OPENAI_API_KEY ?? process.env.SKILLHARBOR_LLM_API_KEY)?.trim();
   if (!apiKey) return null;
@@ -110,11 +145,10 @@ export async function synthesizeNarrationVoiceover(input: Input, adapter?: Voice
 
   const items: NarrationItem[] = [];
   const artifacts: VoiceoverArtifact[] = [];
-  const voice = input.outputPlan.timeline.audio.voice ?? {
-    language: "zh-CN" as const,
-    voice: process.env.SKILLHARBOR_TTS_VOICE ?? "alloy",
-    speed: 1,
-  };
+  const voice = normalizeVoiceSettings(input.outputPlan.timeline.audio.voice ?? {
+    ...DEFAULT_VOICE_SETTINGS,
+    voice: process.env.SKILLHARBOR_TTS_VOICE ?? DEFAULT_VOICE_SETTINGS.voice,
+  });
   for (const item of input.narration) {
     try {
       const generated = await adapter.synthesize({

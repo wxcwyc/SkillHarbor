@@ -25,6 +25,16 @@ export type OutputSubtitle = {
   stylePreset: "clean" | "emphasis" | "minimal";
 };
 
+export type NarrationVoiceoverStatus = "queued" | "generating" | "ready" | "failed" | "degraded";
+
+export type NarrationVoiceover = {
+  status: NarrationVoiceoverStatus;
+  generationId?: string;
+  artifactId?: string;
+  storagePath?: string;
+  reason?: string;
+};
+
 export type NarrationItem = {
   id: string;
   clipId?: string;
@@ -32,12 +42,7 @@ export type NarrationItem = {
   endMs: number;
   text: string;
   evidenceIds: string[];
-  voiceover?: {
-    status: "pending" | "ready" | "degraded" | "failed";
-    artifactId?: string;
-    storagePath?: string;
-    reason?: string;
-  };
+  voiceover?: NarrationVoiceover;
 };
 
 export type OutputAudioSettings = {
@@ -117,4 +122,14 @@ export type OutputPlanVersion = {
   revision: number;
   snapshot: OutputPlan;
   createdAt: string;
+};
+
+export type UpdateOutputPlanVoiceoversInput = {
+  expectedRevision: number;
+  updates: Array<{
+    narrationId: string;
+    expectedFingerprint: string;
+    expectedGenerationId?: string;
+    voiceover: NarrationVoiceover;
+  }>;
 };

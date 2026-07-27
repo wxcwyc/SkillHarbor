@@ -1,17 +1,30 @@
 import type { CampaignPlan } from "../campaign/types";
+import { isAbsolute, relative, resolve } from "node:path";
 import {
+  VIDEOOPS_DATA_DIR,
   readJsonRecordFile,
   removeJsonRecordFile,
   videoOpsStorePath,
   writeJsonRecordFile,
 } from "../persistence";
-import type { OutputPlan, OutputPlanVersion, OutputTimelineClip, UpdateOutputPlanInput } from "./types";
+import { createNarrationVoiceoverFingerprint } from "../voiceover/service";
+import type {
+  NarrationItem,
+  NarrationVoiceover,
+  OutputPlan,
+  OutputPlanVersion,
+  OutputTimelineClip,
+  UpdateOutputPlanInput,
+  UpdateOutputPlanVoiceoversInput,
+} from "./types";
 
 const STORE_PATH = videoOpsStorePath("output-plans.json");
 const VERSION_STORE_PATH = videoOpsStorePath("output-plan-versions.json");
 const plans = new Map<string, OutputPlan>();
 const versions = new Map<string, OutputPlanVersion>();
 let loaded = false;
+const DEFAULT_VOICE = { language: "zh-CN" as const, voice: "alloy", speed: 1 };
+const VOICEOVER_STATUSES = new Set(["queued", "generating", "ready", "failed", "degraded"]);
 
 function clone<T>(value: T): T {
   return structuredClone(value);
@@ -19,6 +32,107 @@ function clone<T>(value: T): T {
 
 function unique(values: string[]) {
   return [...new Set(values.filter(Boolean))];
+}
+
+function sortedUnique(values: string[]) {
+  return unique(values).sort();
+}
+
+function queuedVoiceover(): NarrationVoiceover {
+  return { status: "queued" };
+}
+
+function normalizeVoice(voice?: Partial<OutputPlan["timeline"]["audio"]["voice"]> | null) {
+  const language = voice?.language;
+  const voiceName = voice?.voice;
+  const speed = voice?.speed;
+  return {
+    language: language === "en-US" ? "en-US" as const : "zh-CN" as const,
+    voice: typeof voiceName === "string" && voiceName.trim() ? voiceName.trim() : DEFAULT_VOICE.voice,
+    speed: Number.isFinite(speed) ? Number(speed) : DEFAULT_VOICE.speed,
+  };
+}
+
+function voiceSettingsKey(voice?: Partial<OutputPlan["timeline"]["audio"]["voice"]> | null) {
+  const normalized = normalizeVoice(voice);
+  return `${normalized.language}\0${normalized.voice}\0${normalized.speed}`;
+}
+
+function isVoiceoverStoragePath(value: unknown, outputPlanId: string): value is string {
+  if (typeof value !== "string" || !value.trim() || value.includes("\0")) return false;
+  const root = resolve(VIDEOOPS_DATA_DIR, "media", "voiceovers", outputPlanId);
+  const candidate = resolve(value);
+  const child = relative(root, candidate);
+  return Boolean(child) && !child.startsWith("..") && !isAbsolute(child);
+}
+
+function normalizeMigratedVoiceover(value: unknown, outputPlanId: string): NarrationVoiceover {
+  const record = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const rawStatus = record.status;
+  if (
+    rawStatus === "ready" &&
+    typeof record.artifactId === "string" &&
+    record.artifactId.trim() &&
+    isVoiceoverStoragePath(record.storagePath, outputPlanId)
+  ) {
+    return {
+      status: "ready",
+      artifactId: record.artifactId.trim(),
+      storagePath: record.storagePath.trim(),
+    };
+  }
+  if (rawStatus === "failed" || rawStatus === "degraded") {
+    return typeof record.reason === "string" && record.reason.trim()
+      ? { status: rawStatus, reason: record.reason.trim() }
+      : { status: rawStatus };
+  }
+  return queuedVoiceover();
+}
+
+function validateVoiceover(voiceover: NarrationVoiceover | undefined, outputPlanId: string) {
+  if (!voiceover) return;
+  if (!VOICEOVER_STATUSES.has(voiceover.status)) throw new Error("Output narration voiceover status is invalid");
+  if (voiceover.status === "generating" && !voiceover.generationId?.trim()) {
+    throw new Error("Generating narration voiceover requires generationId");
+  }
+  if (voiceover.status === "ready" && (!voiceover.artifactId?.trim() || !isVoiceoverStoragePath(voiceover.storagePath, outputPlanId))) {
+    throw new Error("Ready narration voiceover requires artifact metadata");
+  }
+}
+
+function narrationContentFingerprint(narration: Pick<NarrationItem, "id" | "text" | "startMs" | "endMs" | "evidenceIds">) {
+  return JSON.stringify({
+    narrationId: narration.id,
+    text: narration.text,
+    startMs: narration.startMs,
+    endMs: narration.endMs,
+    evidenceIds: sortedUnique(narration.evidenceIds),
+  });
+}
+
+function sanitizeServerVoiceoverUpdate(outputPlanId: string, value: NarrationVoiceover): NarrationVoiceover {
+  switch (value.status) {
+    case "queued":
+      return { status: "queued" };
+    case "generating":
+      if (!value.generationId?.trim()) throw new Error("Generating narration voiceover requires generationId");
+      return { status: "generating", generationId: value.generationId.trim() };
+    case "failed":
+    case "degraded":
+      return typeof value.reason === "string" && value.reason.trim()
+        ? { status: value.status, reason: value.reason.trim() }
+        : { status: value.status };
+    case "ready":
+      if (!value.artifactId?.trim() || !isVoiceoverStoragePath(value.storagePath, outputPlanId)) {
+        throw new Error("Ready narration voiceover requires valid artifactId and storagePath");
+      }
+      return {
+        status: "ready",
+        artifactId: value.artifactId.trim(),
+        storagePath: value.storagePath.trim(),
+        ...(typeof value.reason === "string" && value.reason.trim() ? { reason: value.reason.trim() } : {}),
+      };
+  }
 }
 
 function defaultTimeline(clips: OutputTimelineClip[] = []): OutputPlan["timeline"] {
@@ -94,7 +208,7 @@ export function migrateOutputPlan(value: unknown): OutputPlan {
       endMs: Number(value.endMs ?? 0),
       text: String(value.text ?? ""),
       evidenceIds: Array.isArray(value.evidenceIds) ? value.evidenceIds.filter((id): id is string => typeof id === "string") : [],
-      voiceover: { status: "pending" as const },
+      voiceover: normalizeMigratedVoiceover(value.voiceover, String(record.id ?? "")),
     };
   }) : [];
   return {
@@ -157,6 +271,7 @@ function validate(plan: OutputPlan) {
     if (!narration.text.trim() || narration.startMs < 0 || narration.endMs <= narration.startMs) throw new Error("Output narration is invalid");
     if (narration.clipId && !plan.timeline.clips.some((clip) => clip.id === narration.clipId)) throw new Error("Output narration clip is outside the plan boundary");
     if (!narration.evidenceIds.length || narration.evidenceIds.some((id) => !allowedEvidenceIds.has(id))) throw new Error("Output narration evidence is outside the plan boundary");
+    validateVoiceover(narration.voiceover, plan.id);
   }
   const audio = plan.timeline.audio;
   if (audio.originalVolume < 0 || audio.originalVolume > 1) throw new Error("Original volume must be between 0 and 1");
@@ -205,7 +320,7 @@ export function createOutputPlansForCampaign(campaign: CampaignPlan) {
         endMs,
         text,
         evidenceIds: [...clip.evidenceIds],
-        voiceover: { status: "pending" },
+        voiceover: queuedVoiceover(),
       });
     }
     const timeline = defaultTimeline(clips);
@@ -311,10 +426,14 @@ export function updateOutputPlan(id: string, expectedRevision: number, update: U
   const timeline = clone(update.timeline ?? existing.timeline);
   if (update.timeline) {
     const existingNarration = new Map(existing.timeline.narration.map((item) => [item.id, item]));
+    const resetAllVoiceovers = voiceSettingsKey(existing.timeline.audio.voice) !== voiceSettingsKey(timeline.audio.voice);
     timeline.narration = timeline.narration.map((item) => {
       const previous = existingNarration.get(item.id);
-      const unchanged = previous && previous.clipId === item.clipId && previous.text === item.text && previous.startMs === item.startMs && previous.endMs === item.endMs && previous.evidenceIds.join("\0") === item.evidenceIds.join("\0");
-      return { ...item, voiceover: unchanged ? clone(previous.voiceover ?? { status: "pending" }) : { status: "pending" } };
+      const unchanged = previous && narrationContentFingerprint(previous) === narrationContentFingerprint(item);
+      return {
+        ...item,
+        voiceover: !resetAllVoiceovers && unchanged ? clone(previous.voiceover ?? queuedVoiceover()) : queuedVoiceover(),
+      };
     });
   }
   const updated: OutputPlan = {
@@ -331,6 +450,50 @@ export function updateOutputPlan(id: string, expectedRevision: number, update: U
     timeline,
     delivery: clone(update.delivery ?? existing.delivery),
     revision: existing.revision + 1,
+    updatedAt: new Date().toISOString(),
+  };
+  validate(updated);
+  plans.set(id, updated);
+  persist();
+  return clone(updated);
+}
+
+export function updateOutputPlanVoiceovers(id: string, input: UpdateOutputPlanVoiceoversInput) {
+  ensureLoaded();
+  const existing = plans.get(id);
+  if (!existing) return null;
+  if (existing.revision !== input.expectedRevision) throw new Error(`Output plan revision conflict: expected ${input.expectedRevision}, current ${existing.revision}`);
+  if (existing.status !== "active") throw new Error("Only active output plans can be updated");
+
+  const existingNarration = new Map(existing.timeline.narration.map((item) => [item.id, item]));
+  const updates = new Map(input.updates.map((item) => [item.narrationId, item]));
+  for (const update of input.updates) {
+    const narration = existingNarration.get(update.narrationId);
+    if (!narration) throw new Error(`Narration id is outside the output plan boundary: ${update.narrationId}`);
+    const currentFingerprint = createNarrationVoiceoverFingerprint(narration, existing.timeline.audio.voice);
+    if (currentFingerprint !== update.expectedFingerprint) {
+      throw new Error(`Narration voiceover fingerprint conflict: ${update.narrationId}`);
+    }
+    if (update.voiceover.status !== "queued" && update.voiceover.status !== "generating") {
+      if (!update.expectedGenerationId || narration.voiceover?.status !== "generating" || narration.voiceover.generationId !== update.expectedGenerationId) {
+        throw new Error(`Narration voiceover generation conflict: ${update.narrationId}`);
+      }
+    }
+    sanitizeServerVoiceoverUpdate(existing.id, update.voiceover);
+  }
+
+  const updatedNarration = existing.timeline.narration.map((item) => {
+    const update = updates.get(item.id);
+    if (!update) return clone(item);
+    return { ...clone(item), voiceover: sanitizeServerVoiceoverUpdate(existing.id, update.voiceover) };
+  });
+
+  const updated: OutputPlan = {
+    ...existing,
+    timeline: {
+      ...clone(existing.timeline),
+      narration: updatedNarration,
+    },
     updatedAt: new Date().toISOString(),
   };
   validate(updated);

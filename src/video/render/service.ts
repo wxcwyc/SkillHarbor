@@ -17,7 +17,7 @@ import { createRenderArtifact, createRenderJob, findRenderJobByFingerprint, getR
 import type { RenderAspectRatio, RenderJob, RenderRequest, SubtitleRenderMode } from "./types";
 import { recordVideoAuditEventSafe } from "../audit/store";
 import { isSafePublicHttpsUrl } from "../research/registry";
-import { synthesizeNarrationVoiceover, type VoiceoverAdapter, type VoiceoverArtifact } from "../voiceover/service";
+import { createNarrationVoiceoverFingerprint, synthesizeNarrationVoiceover, type VoiceoverAdapter, type VoiceoverArtifact } from "../voiceover/service";
 
 export type RenderExecutionInput = {
   renderId: string;
@@ -82,6 +82,19 @@ function fingerprint(request: RenderRequest, voiceoverKey: string) {
   return [request.outputPlanId, request.expectedRevision, request.aspectRatio, request.subtitleMode, voiceoverKey].join(":");
 }
 
+function renderVoiceoverKey(outputPlan: OutputPlan, adapter?: VoiceoverAdapter) {
+  const ready = outputPlan.timeline.narration
+    .filter((item) => item.voiceover?.status === "ready" && item.voiceover.storagePath)
+    .map((item) => ({
+      fingerprint: createNarrationVoiceoverFingerprint(item, outputPlan.timeline.audio.voice),
+      artifactId: item.voiceover!.artifactId,
+      storagePath: item.voiceover!.storagePath,
+    }));
+  const missingCount = outputPlan.timeline.narration.length - ready.length;
+  const provider = missingCount > 0 ? adapter?.id ?? (adapter ? "configured" : "unavailable") : "persisted";
+  return ready.length > 0 ? JSON.stringify({ ready, provider }) : provider;
+}
+
 async function executeJob(renderId: string, deps: RenderServiceDeps) {
   const job = getRenderJob(renderId);
   if (!job || job.status === "cancelled") return;
@@ -113,13 +126,22 @@ async function executeJob(renderId: string, deps: RenderServiceDeps) {
     const enabledClipIds = new Set(outputPlan.timeline.clips.filter((clip) => clip.enabled).map((clip) => clip.id));
     const activeNarration = outputPlan.timeline.narration.filter((item) => !item.clipId || enabledClipIds.has(item.clipId));
     if (activeNarration.length > 0) {
-      const voiceover = await synthesizeNarrationVoiceover({ outputPlan, narration: activeNarration, workDir }, deps.voiceoverAdapter);
-      voiceoverArtifacts = voiceover.artifacts;
-      renderOutputPlan = { ...outputPlan, timeline: { ...outputPlan.timeline, narration: voiceover.items } };
-      const statuses = voiceover.items.map((item) => item.voiceover?.status);
+      const missingNarration = activeNarration.filter((item) => item.voiceover?.status !== "ready" || !item.voiceover.storagePath);
+      let degradedReason: string | undefined;
+      const generatedById = new Map<string, OutputPlan["timeline"]["narration"][number]>();
+      if (missingNarration.length > 0) {
+        const voiceover = await synthesizeNarrationVoiceover({ outputPlan, narration: missingNarration, workDir }, deps.voiceoverAdapter);
+        voiceoverArtifacts = voiceover.artifacts;
+        degradedReason = voiceover.degradedReason;
+        for (const item of voiceover.items) generatedById.set(item.id, item);
+      }
+      const narration = outputPlan.timeline.narration.map((item) => generatedById.get(item.id) ?? item);
+      renderOutputPlan = { ...outputPlan, timeline: { ...outputPlan.timeline, narration } };
+      const activeIds = new Set(activeNarration.map((item) => item.id));
+      const statuses = narration.filter((item) => activeIds.has(item.id)).map((item) => item.voiceover?.status);
       updateRenderJob(renderId, {
         voiceoverStatus: statuses.every((status) => status === "ready") ? "ready" : statuses.some((status) => status === "failed") ? "failed" : "degraded",
-        voiceoverReason: voiceover.degradedReason,
+        voiceoverReason: degradedReason,
       });
     }
     updateRenderJob(renderId, { stage: "ffmpeg", progress: 0.25 });
@@ -179,7 +201,7 @@ export function requestOutputPlanRender(request: RenderRequest, deps: RenderServ
   if (outputPlan.status !== "active") throw new Error("Only active output plans can be rendered");
   if (outputPlan.revision !== request.expectedRevision) throw new Error(`Output plan revision conflict: expected ${request.expectedRevision}, current ${outputPlan.revision}`);
   if (!outputPlan.timeline.clips.some((clip) => clip.enabled)) throw new Error("Output plan has no enabled clips");
-  const voiceoverKey = outputPlan.timeline.narration.length ? deps.voiceoverAdapter?.id ?? (deps.voiceoverAdapter ? "configured" : "unavailable") : "none";
+  const voiceoverKey = outputPlan.timeline.narration.length ? renderVoiceoverKey(outputPlan, deps.voiceoverAdapter) : "none";
   const key = fingerprint(request, voiceoverKey);
   const existing = findRenderJobByFingerprint(key);
   if (existing) return { job: existing, reused: true };

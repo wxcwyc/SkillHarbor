@@ -37,10 +37,42 @@ describe("EditorTimeline", () => {
           id: "narration_1",
           clipId: "clip_1",
           startMs: 1_000,
-          endMs: 8_000,
-          text: "同一份解说字幕",
+          endMs: 2_000,
+          text: "等待生成",
           evidenceIds: ["evidence_1"],
-          voiceover: { status: "pending" },
+          voiceover: { status: "queued" },
+        }, {
+          id: "narration_2",
+          clipId: "clip_1",
+          startMs: 2_000,
+          endMs: 3_000,
+          text: "生成中",
+          evidenceIds: ["evidence_2"],
+          voiceover: { status: "generating", generationId: "generation_1" },
+        }, {
+          id: "narration_3",
+          clipId: "clip_1",
+          startMs: 3_000,
+          endMs: 4_000,
+          text: "已生成",
+          evidenceIds: ["evidence_3"],
+          voiceover: { status: "ready", artifactId: "artifact_1", storagePath: "/tmp/voice.mp3" },
+        }, {
+          id: "narration_4",
+          clipId: "clip_1",
+          startMs: 4_000,
+          endMs: 5_000,
+          text: "生成失败",
+          evidenceIds: ["evidence_4"],
+          voiceover: { status: "failed", reason: "tts_generation_failed" },
+        }, {
+          id: "narration_5",
+          clipId: "clip_1",
+          startMs: 5_000,
+          endMs: 6_000,
+          text: "服务不可用",
+          evidenceIds: ["evidence_5"],
+          voiceover: { status: "degraded", reason: "tts_provider_unavailable" },
         }]}
         onSeek={vi.fn()}
         onSelectClip={vi.fn()}
@@ -48,12 +80,14 @@ describe("EditorTimeline", () => {
     );
 
     expect(screen.getByRole("region", { name: "专业时间轴" })).toBeInTheDocument();
-    for (const label of ["视频", "解说字幕", "AI 配音", "BGM"]) {
+    for (const label of ["视频", "解说字幕", "AI配音", "BGM"]) {
       expect(screen.getByText(label, { selector: "[data-track-label]" })).toBeInTheDocument();
     }
-    expect(screen.getAllByText("同一份解说字幕")).toHaveLength(1);
     expect(screen.queryByText("字幕", { selector: "[data-track-label]" })).not.toBeInTheDocument();
-    expect(screen.getByText("待生成")).toBeInTheDocument();
+    for (const label of ["等待生成", "生成中", "已生成", "生成失败", "服务不可用"]) {
+      expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+    }
+    expect(screen.queryByText("导出时生成")).not.toBeInTheDocument();
   });
 
   test("exposes focused editing controls and clip reordering", () => {

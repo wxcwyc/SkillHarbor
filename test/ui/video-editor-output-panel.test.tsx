@@ -64,7 +64,7 @@ function plan(): OutputPlan {
   };
 }
 
-function props(tab: "AI 配音" | "解说字幕" | "BGM") {
+function props(tab: "AI配音" | "解说字幕" | "BGM") {
   return {
     tab,
     plan: plan(),
@@ -89,6 +89,8 @@ function props(tab: "AI 配音" | "解说字幕" | "BGM") {
     onDeleteNarration: vi.fn(),
     onVoiceoverVolumeChange: vi.fn(),
     onVoiceSettingsChange: vi.fn(),
+    onRetryNarrationVoiceover: vi.fn(),
+    onRetryAllVoiceovers: vi.fn(),
     onSubtitleAppearanceChange: vi.fn(),
     onBgmUrlChange: vi.fn(),
     onApplyBgm: vi.fn(),
@@ -104,7 +106,7 @@ function props(tab: "AI 配音" | "解说字幕" | "BGM") {
 
 describe("VideoEditorOutputPanel", () => {
   test("edits AI voice language, voice and speed at output-plan level", () => {
-    const value = props("AI 配音");
+    const value = props("AI配音");
     render(<VideoEditorOutputPanel {...value} />);
 
     fireEvent.change(screen.getByLabelText("配音语言"), { target: { value: "en-US" } });
@@ -138,14 +140,14 @@ describe("VideoEditorOutputPanel", () => {
   });
 
   test("previews the same narration-caption text with the selected AI voice", async () => {
-    const value = props("AI 配音");
+    const value = props("AI配音");
     value.plan.timeline.narration = [{
       id: "narration_1",
       startMs: 0,
       endMs: 3_000,
       text: "同一份解说字幕文案",
       evidenceIds: ["evidence_1"],
-      voiceover: { status: "pending" },
+      voiceover: { status: "queued" },
     }];
     Object.defineProperty(URL, "createObjectURL", { configurable: true, value: vi.fn(() => "blob:voice-preview") });
     Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
@@ -160,5 +162,85 @@ describe("VideoEditorOutputPanel", () => {
       method: "POST",
       body: expect.stringContaining("同一份解说字幕文案"),
     }));
+  });
+
+  test("renders queued, generating, ready, failed, and degraded AI voiceover states with retry controls", () => {
+    const value = props("AI配音");
+    value.plan.timeline.narration = [
+      {
+        id: "narration_queued",
+        startMs: 0,
+        endMs: 3_000,
+        text: "等待生成文案",
+        evidenceIds: ["evidence_1"],
+        voiceover: { status: "queued" },
+      },
+      {
+        id: "narration_generating",
+        startMs: 3_000,
+        endMs: 6_000,
+        text: "生成中文案",
+        evidenceIds: ["evidence_2"],
+        voiceover: { status: "generating", generationId: "generation_1" },
+      },
+      {
+        id: "narration_ready",
+        startMs: 6_000,
+        endMs: 9_000,
+        text: "可播放文案",
+        evidenceIds: ["evidence_3"],
+        voiceover: { status: "ready", artifactId: "artifact_1", storagePath: "/tmp/voice.mp3" },
+      },
+      {
+        id: "narration_failed",
+        startMs: 9_000,
+        endMs: 12_000,
+        text: "失败文案",
+        evidenceIds: ["evidence_4"],
+        voiceover: { status: "failed", reason: "tts_generation_failed" },
+      },
+      {
+        id: "narration_degraded",
+        startMs: 12_000,
+        endMs: 15_000,
+        text: "降级文案",
+        evidenceIds: ["evidence_5"],
+        voiceover: { status: "degraded", reason: "tts_provider_unavailable" },
+      },
+    ];
+
+    render(<VideoEditorOutputPanel {...value} />);
+
+    expect(screen.getByText("等待生成")).toBeInTheDocument();
+    expect(screen.getByText("生成中")).toBeInTheDocument();
+    expect(screen.getByText("可播放")).toBeInTheDocument();
+    expect(screen.getByText("失败原因：tts_generation_failed")).toBeInTheDocument();
+    expect(screen.getByText("服务不可用：tts_provider_unavailable")).toBeInTheDocument();
+    expect(screen.getByLabelText("AI配音 narration_ready")).toHaveAttribute(
+      "src",
+      "/api/video/output-plans/output_1/voiceover/narration_ready",
+    );
+    expect(screen.getAllByRole("button", { name: "重试生成" })).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "重新生成全部" })).toBeInTheDocument();
+  });
+
+  test("retries a single narration or the whole plan voiceover queue explicitly", () => {
+    const value = props("AI配音");
+    value.plan.timeline.narration = [{
+      id: "narration_failed",
+      startMs: 0,
+      endMs: 3_000,
+      text: "失败文案",
+      evidenceIds: ["evidence_1"],
+      voiceover: { status: "failed", reason: "tts_generation_failed" },
+    }];
+
+    render(<VideoEditorOutputPanel {...value} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "重试生成" }));
+    fireEvent.click(screen.getByRole("button", { name: "重新生成全部" }));
+
+    expect(value.onRetryNarrationVoiceover).toHaveBeenCalledWith("narration_failed");
+    expect(value.onRetryAllVoiceovers).toHaveBeenCalledOnce();
   });
 });

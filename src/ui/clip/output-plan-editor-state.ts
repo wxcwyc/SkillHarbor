@@ -107,7 +107,7 @@ export function addNarration(timeline: OutputTimelineV1, narration: Omit<Narrati
     text: narration.text.trim(),
     evidenceIds: [...new Set(narration.evidenceIds)],
     id: `narration_${Math.random().toString(36).slice(2, 10)}`,
-    voiceover: { status: "pending" },
+    voiceover: { status: "queued" },
   });
   return next;
 }

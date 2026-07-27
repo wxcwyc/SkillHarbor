@@ -3,9 +3,11 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { createOutputPlansForCampaign, __resetOutputPlanStoreForTests, updateOutputPlan } from "../../src/video/output-plan/store";
+import { createOutputPlansForCampaign, __resetOutputPlanStoreForTests, updateOutputPlan, updateOutputPlanVoiceovers } from "../../src/video/output-plan/store";
 import { __clearRenderStoreMemoryForTests, __resetRenderStoreForTests, createRenderArtifact, createRenderJob, getRenderArtifact, getRenderJob, updateRenderJob } from "../../src/video/render/store";
 import { cancelRenderJob, requestOutputPlanRender, retryRenderJob } from "../../src/video/render/service";
+import { createNarrationVoiceoverFingerprint } from "../../src/video/voiceover/service";
+import { videoOpsStorePath } from "../../src/video/persistence";
 import type { CampaignPlan } from "../../src/video/campaign/types";
 
 function arrangeOutputPlan() {
@@ -52,7 +54,7 @@ describe("render service", () => {
     const withNarration = updateOutputPlan(plan.id, plan.revision, {
       timeline: {
         ...plan.timeline,
-        narration: [{ id: "narration_1", startMs: 0, endMs: 2_000, text: "关键操作改变局面", evidenceIds: ["evidence_render"], voiceover: { status: "pending" } }],
+        narration: [{ id: "narration_1", startMs: 0, endMs: 2_000, text: "关键操作改变局面", evidenceIds: ["evidence_render"], voiceover: { status: "queued" } }],
       },
       delivery: {
         ...plan.delivery,
@@ -109,7 +111,7 @@ describe("render service", () => {
 
   test("does not reuse a degraded narration render after a TTS provider becomes available", () => {
     const plan = arrangeOutputPlan();
-    const withNarration = updateOutputPlan(plan.id, plan.revision, { timeline: { ...plan.timeline, narration: [{ id: "narration_1", startMs: 0, endMs: 1_000, text: "关键操作", evidenceIds: ["evidence_render"], voiceover: { status: "pending" } }] } })!;
+    const withNarration = updateOutputPlan(plan.id, plan.revision, { timeline: { ...plan.timeline, narration: [{ id: "narration_1", startMs: 0, endMs: 1_000, text: "关键操作", evidenceIds: ["evidence_render"], voiceover: { status: "queued" } }] } })!;
     const request = { outputPlanId: withNarration.id, expectedRevision: withNarration.revision, aspectRatio: "16:9" as const, subtitleMode: "burn_in" as const };
     const degraded = requestOutputPlanRender(request, { schedule: () => undefined });
     const configured = requestOutputPlanRender(request, { schedule: () => undefined, voiceoverAdapter: { id: "test-tts", synthesize: vi.fn() } });
@@ -132,6 +134,90 @@ describe("render service", () => {
     expect(cancelRenderJob(retried.id)).toMatchObject({ status: "cancelled", stage: "cancelled" });
     await tasks[0]!();
     expect(getRenderJob(retried.id)?.status).toBe("cancelled");
+  });
+
+  test("reuses persisted ready voiceover without calling the TTS provider", async () => {
+    const plan = arrangeOutputPlan();
+    const narration = plan.timeline.narration[0]!;
+    const storagePath = videoOpsStorePath(join("media", "voiceovers", plan.id, "voice-ready.mp3"));
+    updateOutputPlanVoiceovers(plan.id, {
+      expectedRevision: plan.revision,
+      updates: [{
+        narrationId: narration.id,
+        expectedFingerprint: createNarrationVoiceoverFingerprint(narration, plan.timeline.audio.voice),
+        voiceover: { status: "generating", generationId: "generation_ready" },
+      }],
+    });
+    const ready = updateOutputPlanVoiceovers(plan.id, {
+      expectedRevision: plan.revision,
+      updates: [{
+        narrationId: narration.id,
+        expectedFingerprint: createNarrationVoiceoverFingerprint(narration, plan.timeline.audio.voice),
+        expectedGenerationId: "generation_ready",
+        voiceover: { status: "ready", artifactId: "voice_ready", storagePath },
+      }],
+    })!;
+    const tasks: Array<() => Promise<void>> = [];
+    const synthesize = vi.fn();
+    const executeRender = vi.fn().mockResolvedValue({ outputPath: "/data/output.mp4" });
+
+    const result = requestOutputPlanRender({
+      outputPlanId: ready.id,
+      expectedRevision: ready.revision,
+      aspectRatio: "9:16",
+      subtitleMode: "burn_in",
+    }, {
+      schedule: (task) => tasks.push(task),
+      resolveSourcePath: () => "/data/input.mp4",
+      voiceoverAdapter: { id: "test-tts", synthesize },
+      executeRender,
+      inspectArtifact: async () => ({ sizeBytes: 1234, durationMs: 5_000, width: 1080, height: 1920 }),
+    });
+
+    await tasks[0]!();
+
+    expect(synthesize).not.toHaveBeenCalled();
+    expect(executeRender).toHaveBeenCalledWith(expect.objectContaining({
+      outputPlan: expect.objectContaining({
+        timeline: expect.objectContaining({
+          narration: [expect.objectContaining({ voiceover: expect.objectContaining({ status: "ready", storagePath }) })],
+        }),
+      }),
+    }));
+    expect(getRenderJob(result.job.id)).toMatchObject({ status: "completed", voiceoverStatus: "ready" });
+  });
+
+  test("does not reuse a render after persisted voiceover becomes ready without a revision change", () => {
+    const plan = arrangeOutputPlan();
+    const request = { outputPlanId: plan.id, expectedRevision: plan.revision, aspectRatio: "16:9" as const, subtitleMode: "burn_in" as const };
+    const first = requestOutputPlanRender(request, { schedule: () => undefined });
+    const narration = plan.timeline.narration[0]!;
+    updateOutputPlanVoiceovers(plan.id, {
+      expectedRevision: plan.revision,
+      updates: [{
+        narrationId: narration.id,
+        expectedFingerprint: createNarrationVoiceoverFingerprint(narration, plan.timeline.audio.voice),
+        voiceover: { status: "generating", generationId: "generation_ready" },
+      }],
+    });
+    updateOutputPlanVoiceovers(plan.id, {
+      expectedRevision: plan.revision,
+      updates: [{
+        narrationId: narration.id,
+        expectedFingerprint: createNarrationVoiceoverFingerprint(narration, plan.timeline.audio.voice),
+        expectedGenerationId: "generation_ready",
+        voiceover: {
+          status: "ready",
+          artifactId: "voice_ready",
+          storagePath: videoOpsStorePath(join("media", "voiceovers", plan.id, "voice-ready.mp3")),
+        },
+      }],
+    });
+
+    const second = requestOutputPlanRender(request, { schedule: () => undefined });
+
+    expect(second.reused).toBe(false);
+    expect(second.job.id).not.toBe(first.job.id);
   });
 
   test("rejects unsafe remote BGM sources before invoking ffmpeg", async () => {
