@@ -58,7 +58,7 @@ export function VideoOpsJobWorkspace({
   }
 
   return (
-    <div className={`videoops-job-root${stage === "edit" ? " is-final-edit" : ""}`}>
+    <div className="videoops-job-root">
       <header className="videoops-job-header">
         <div className="videoops-job-heading">
           <p className="videoops-job-kicker">VideoOps</p>
