@@ -5,8 +5,10 @@ import { __resetCreativeBriefStoreForTests, confirmCreativeBrief } from "../../s
 import { __resetCampaignPlanStoreForTests } from "../../src/video/campaign/store";
 import { __resetCampaignCandidateStoreForTests } from "../../src/video/candidates/store";
 import { __resetVideoOpsJobStoreForTests, createVideoOpsJob } from "../../src/video/job-store";
+import { __resetOutputPlanStoreForTests, getOutputPlan } from "../../src/video/output-plan/store";
 import { __resetVideoPortraitStoreForTests, confirmVideoPortrait, createVideoPortrait } from "../../src/video/portrait/store";
 import type { CreateVideoPortraitInput } from "../../src/video/portrait/types";
+import { __resetVoiceoverGenerationForTests } from "../../src/video/voiceover/generation";
 
 beforeEach(() => {
   __resetVideoOpsJobStoreForTests();
@@ -14,6 +16,10 @@ beforeEach(() => {
   __resetCreativeBriefStoreForTests();
   __resetCampaignCandidateStoreForTests();
   __resetCampaignPlanStoreForTests();
+  __resetOutputPlanStoreForTests();
+  __resetVoiceoverGenerationForTests();
+  delete process.env.OPENAI_API_KEY;
+  delete process.env.SKILLHARBOR_LLM_API_KEY;
 });
 
 function arrange() {
@@ -47,5 +53,24 @@ describe("video campaigns API", () => {
 
     const listed = await route.GET(new Request(`http://localhost/api/video/campaigns?jobId=${job.id}`));
     expect((await listed.json()).campaigns[0].id).toBe(created.campaign.id);
+  });
+
+  test("returns 201 even when TTS is unavailable and persists degraded output-plan voiceovers", async () => {
+    const { job, portrait, brief } = arrange();
+    const route = await import("../../app/api/video/campaigns/route");
+    const response = await route.POST(new Request("http://localhost/api/video/campaigns", {
+      method: "POST",
+      body: JSON.stringify({ jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id }),
+    }));
+    const created = await response.json();
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const outputPlanId = created.campaign.outputs[0].id;
+    expect(response.status).toBe(201);
+    expect(getOutputPlan(outputPlanId)?.timeline.narration[0]?.voiceover).toEqual({
+      status: "degraded",
+      reason: "tts_provider_unavailable",
+    });
   });
 });

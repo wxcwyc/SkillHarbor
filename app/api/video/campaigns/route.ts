@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { planCampaign } from "../../../../src/video/campaign/planner";
 import { listCampaignPlans } from "../../../../src/video/campaign/store";
 import { refreshCampaignPlanStaleness } from "../../../../src/video/campaign/staleness";
+import { listOutputPlans } from "../../../../src/video/output-plan/store";
+import { queueOutputPlanVoiceovers } from "../../../../src/video/voiceover/generation";
 
 export const runtime = "nodejs";
 
@@ -26,6 +28,13 @@ export async function POST(request: Request) {
   }
   try {
     const campaign = await planCampaign({ jobId, videoPortraitId, creativeBriefId });
+    for (const outputPlan of listOutputPlans({ campaignId: campaign.id })) {
+      try {
+        queueOutputPlanVoiceovers({ outputPlanId: outputPlan.id, expectedRevision: outputPlan.revision });
+      } catch {
+        // Campaign creation remains successful; the editor exposes voiceover retry.
+      }
+    }
     return NextResponse.json({ campaign }, { status: 201 });
   } catch (error) {
     return NextResponse.json({ error: "campaign_planning_failed", message: error instanceof Error ? error.message : "Campaign planning failed" }, { status: 409 });
