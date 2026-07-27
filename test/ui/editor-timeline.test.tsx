@@ -80,7 +80,7 @@ describe("EditorTimeline", () => {
     );
 
     expect(screen.getByRole("region", { name: "专业时间轴" })).toBeInTheDocument();
-    for (const label of ["视频", "解说字幕", "AI配音", "BGM"]) {
+    for (const label of ["视频", "解说字幕", "AI 配音", "BGM"]) {
       expect(screen.getByText(label, { selector: "[data-track-label]" })).toBeInTheDocument();
     }
     expect(screen.queryByText("字幕", { selector: "[data-track-label]" })).not.toBeInTheDocument();

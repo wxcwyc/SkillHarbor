@@ -2,10 +2,12 @@
 
 import "@testing-library/jest-dom/vitest";
 import React from "react";
-import { render, screen } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, test } from "vitest";
 
 import { VideoEditorInspector } from "../../src/ui/clip/video-editor-inspector";
+
+afterEach(cleanup);
 
 describe("VideoEditorInspector", () => {
   test("uses the production campaign editing tabs without duplicate narration and subtitle entries", () => {
@@ -20,6 +22,23 @@ describe("VideoEditorInspector", () => {
     expect(screen.getByRole("tab", { name: "BGM" })).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "字幕" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "解说" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "音频" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "配音" })).not.toBeInTheDocument();
+  });
+
+  test("keeps the same unified editing tabs even without campaign mode", () => {
+    render(
+      <VideoEditorInspector editing renderPanel={() => null}>
+        <div>片段设置</div>
+      </VideoEditorInspector>,
+    );
+
+    for (const tab of ["片段", "解说字幕", "AI 配音", "BGM", "画面", "发布"]) {
+      expect(screen.getByRole("tab", { name: tab })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("tab", { name: "方案" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "字幕" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "解说" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "配音" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "音乐" })).not.toBeInTheDocument();
   });
 });

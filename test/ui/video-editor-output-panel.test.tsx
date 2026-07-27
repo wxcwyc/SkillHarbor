@@ -64,7 +64,7 @@ function plan(): OutputPlan {
   };
 }
 
-function props(tab: "AI配音" | "解说字幕" | "BGM") {
+function props(tab: "AI 配音" | "解说字幕" | "BGM") {
   return {
     tab,
     plan: plan(),
@@ -106,7 +106,7 @@ function props(tab: "AI配音" | "解说字幕" | "BGM") {
 
 describe("VideoEditorOutputPanel", () => {
   test("edits AI voice language, voice and speed at output-plan level", () => {
-    const value = props("AI配音");
+    const value = props("AI 配音");
     render(<VideoEditorOutputPanel {...value} />);
 
     fireEvent.change(screen.getByLabelText("配音语言"), { target: { value: "en-US" } });
@@ -140,7 +140,7 @@ describe("VideoEditorOutputPanel", () => {
   });
 
   test("previews the same narration-caption text with the selected AI voice", async () => {
-    const value = props("AI配音");
+    const value = props("AI 配音");
     value.plan.timeline.narration = [{
       id: "narration_1",
       startMs: 0,
@@ -165,7 +165,7 @@ describe("VideoEditorOutputPanel", () => {
   });
 
   test("renders queued, generating, ready, failed, and degraded AI voiceover states with retry controls", () => {
-    const value = props("AI配音");
+    const value = props("AI 配音");
     value.plan.timeline.narration = [
       {
         id: "narration_queued",
@@ -214,9 +214,9 @@ describe("VideoEditorOutputPanel", () => {
     expect(screen.getByText("等待生成")).toBeInTheDocument();
     expect(screen.getByText("生成中")).toBeInTheDocument();
     expect(screen.getByText("可播放")).toBeInTheDocument();
-    expect(screen.getByText("失败原因：tts_generation_failed")).toBeInTheDocument();
-    expect(screen.getByText("服务不可用：tts_provider_unavailable")).toBeInTheDocument();
-    expect(screen.getByLabelText("AI配音 narration_ready")).toHaveAttribute(
+    expect(screen.getByText("AI 配音生成失败")).toBeInTheDocument();
+    expect(screen.getByText("AI 配音服务未配置或暂时不可用")).toBeInTheDocument();
+    expect(screen.getByLabelText("AI 配音 narration_ready")).toHaveAttribute(
       "src",
       "/api/video/output-plans/output_1/voiceover/narration_ready",
     );
@@ -225,7 +225,7 @@ describe("VideoEditorOutputPanel", () => {
   });
 
   test("retries a single narration or the whole plan voiceover queue explicitly", () => {
-    const value = props("AI配音");
+    const value = props("AI 配音");
     value.plan.timeline.narration = [{
       id: "narration_failed",
       startMs: 0,

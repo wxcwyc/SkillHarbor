@@ -58,6 +58,14 @@ const RULER_H = 28;
 
 const TRACK_LABELS = ["视频", "解说字幕", "AI 配音", "BGM"];
 
+function voiceoverTrackState(status?: NonNullable<NarrationItem["voiceover"]>["status"]) {
+  if (status === "ready") return { label: "已生成", background: "rgba(111,168,78,0.72)" };
+  if (status === "generating") return { label: "生成中", background: "rgba(61,158,201,0.72)" };
+  if (status === "failed") return { label: "生成失败", background: "rgba(201,81,109,0.74)" };
+  if (status === "degraded") return { label: "服务不可用", background: "rgba(212,168,67,0.76)" };
+  return { label: "等待生成", background: "rgba(122,134,146,0.72)" };
+}
+
 function formatRulerTime(ms: number): string {
   const s = Math.floor(ms / 1000);
   const m = Math.floor(s / 60);
@@ -312,11 +320,10 @@ export function EditorTimeline({
 
             <div style={s.track} onClick={handleRailClick}>
               {narration.length > 0 && durationMs ? narration.map((item) => {
-                const status = item.voiceover?.status;
-                const label = status === "ready" ? "已生成" : status === "failed" ? "生成失败" : status === "degraded" ? "不可用" : "待生成";
+                const status = voiceoverTrackState(item.voiceover?.status);
                 return (
-                  <div key={item.id} title={`${item.text} · ${label}`} style={{ ...s.voiceoverSegment, left: pct(item.startMs), width: pct(item.endMs - item.startMs) }}>
-                    <span style={s.segmentLabel}>{label}</span>
+                  <div key={item.id} title={`${item.text} · ${status.label}`} style={{ ...s.voiceoverSegment, left: pct(item.startMs), width: pct(item.endMs - item.startMs), background: status.background }}>
+                    <span style={s.segmentLabel}>{status.label}</span>
                   </div>
                 );
               }) : <span style={s.emptyHint}>尚未生成 AI 配音</span>}

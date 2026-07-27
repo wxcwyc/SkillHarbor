@@ -4015,6 +4015,22 @@ textarea:focus-visible {
 .videoops-property-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 10px 0; border-top: 1px solid rgba(255, 255, 255, 0.08); }
 .videoops-property-item.is-stacked { grid-template-columns: minmax(0, 1fr); align-items: stretch; }
 .videoops-property-item small { color: rgba(255, 255, 255, 0.46); }
+.videoops-property-topline { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.videoops-property-topline strong { min-width: 0; line-height: 1.5; }
+.videoops-property-meta { display: flex; flex-wrap: wrap; gap: 6px; color: rgba(255, 255, 255, 0.5); font: 11px/1.4 "IBM Plex Mono", monospace; }
+.videoops-property-meta span { min-width: 0; padding: 3px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); overflow: hidden; text-overflow: ellipsis; }
+.videoops-property-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.videoops-narration-card,
+.videoops-voiceover-card { gap: 10px; }
+.videoops-status-chip { display: inline-flex; align-items: center; justify-content: center; max-width: 100%; padding: 4px 8px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.12); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.videoops-status-chip.is-neutral { background: rgba(122, 134, 146, 0.16); color: #d6dde5; }
+.videoops-status-chip.is-progress { background: rgba(61, 158, 201, 0.16); color: #8fd4ff; }
+.videoops-status-chip.is-ready { background: rgba(111, 168, 78, 0.16); color: #a7e18d; }
+.videoops-status-chip.is-danger { background: rgba(201, 81, 109, 0.14); color: #ff9db1; }
+.videoops-status-chip.is-warning { background: rgba(212, 168, 67, 0.16); color: #f2d37b; }
+.videoops-status-copy { margin: 0; color: rgba(255, 255, 255, 0.72) !important; font-size: 12px !important; }
+.videoops-voiceover-audio { width: 100%; max-width: 100%; min-width: 0; }
+.videoops-voiceover-audio::-webkit-media-controls-panel { background: rgba(255, 255, 255, 0.08); }
 
 .videoops-editor-root input:not([type="range"]),
 .videoops-editor-root select,

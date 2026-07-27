@@ -37,7 +37,6 @@ import {
   toggleClipEnabled,
   trimClip,
   updateAudio,
-  updateNarration,
   updateSubtitle,
 } from "./output-plan-editor-state";
 
@@ -212,9 +211,14 @@ export function VideoEditor({
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const clipStopRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const outputSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const voiceoverPollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const voiceoverPollBusyRef = useRef(false);
+  const voiceoverPollRunRef = useRef(0);
+  const outputLoadRunRef = useRef(0);
   const outputSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const outputPlanRef = useRef<OutputPlan | null>(null);
   const outputSaveSequenceRef = useRef(0);
+  const outputLocalEditTokenRef = useRef(0);
   const undoRef = useRef<OutputTimelineV1[]>([]);
   const redoRef = useRef<OutputTimelineV1[]>([]);
   const analysisProgressStopRef = useRef<(() => void) | null>(null);
@@ -357,6 +361,12 @@ export function VideoEditor({
     return () => {
       if (clipStopRef.current) {
         clearInterval(clipStopRef.current);
+      }
+      voiceoverPollRunRef.current += 1;
+      voiceoverPollBusyRef.current = false;
+      if (voiceoverPollTimerRef.current) {
+        clearInterval(voiceoverPollTimerRef.current);
+        voiceoverPollTimerRef.current = null;
       }
       if (outputSaveTimerRef.current) {
         clearTimeout(outputSaveTimerRef.current);
@@ -670,7 +680,84 @@ export function VideoEditor({
     }))));
   }, []);
 
-  const persistOutputPlan = useCallback(async (snapshot: OutputPlan, sequence: number) => {
+  const stopVoiceoverPolling = useCallback(() => {
+    voiceoverPollRunRef.current += 1;
+    voiceoverPollBusyRef.current = false;
+    if (voiceoverPollTimerRef.current) {
+      clearInterval(voiceoverPollTimerRef.current);
+      voiceoverPollTimerRef.current = null;
+    }
+  }, []);
+
+  const syncOutputPlanState = useCallback((plan: OutputPlan) => {
+    outputPlanRef.current = plan;
+    setActiveOutputPlan(plan);
+    setSelectedOutputId(plan.id);
+    setSelectedClipId((current) => (
+      current && plan.timeline.clips.some((clip) => clip.id === current)
+        ? current
+        : plan.timeline.clips.find((clip) => clip.enabled)?.id ?? plan.timeline.clips[0]?.id ?? null
+    ));
+    setClips(applyPalette(plan.timeline.clips.map((clip) => ({
+      id: clip.id,
+      title: clip.title,
+      startMs: clip.startMs,
+      endMs: clip.endMs,
+    }))).map((clip) => ({
+      ...clip,
+      enabled: plan.timeline.clips.find((item) => item.id === clip.id)?.enabled ?? true,
+    })));
+    const bgm = plan.timeline.audio.bgm;
+    setBgmTrack(bgm ? { url: bgm.url, startMs: bgm.startMs, endMs: bgm.endMs } : null);
+    setBgmUrl(bgm?.url ?? "");
+    setBgmVolume(bgm?.volume ?? 0.3);
+    setBgmFadeInMs(bgm?.fadeInMs ?? 500);
+    setBgmFadeOutMs(bgm?.fadeOutMs ?? 800);
+    setAspectRatio(plan.delivery.aspectRatio);
+    setSubtitleMode(plan.delivery.subtitleMode);
+  }, []);
+
+  const rebaseLocalOutputPlan = useCallback((serverPlan: OutputPlan, localPlan: OutputPlan) => {
+    const rebased: OutputPlan = {
+      ...serverPlan,
+      angle: localPlan.angle,
+      hypothesis: localPlan.hypothesis,
+      targetPlatform: localPlan.targetPlatform,
+      hook: localPlan.hook,
+      storyline: structuredClone(localPlan.storyline),
+      caption: localPlan.caption,
+      cta: localPlan.cta,
+      riskNotes: structuredClone(localPlan.riskNotes),
+      diversityNotes: structuredClone(localPlan.diversityNotes),
+      timeline: structuredClone(localPlan.timeline),
+      delivery: structuredClone(localPlan.delivery),
+    };
+    syncOutputPlanState(rebased);
+    return rebased;
+  }, [syncOutputPlanState]);
+
+  const requestVoiceoverGeneration = useCallback(async (planId: string, expectedRevision: number, narrationIds?: string[]) => {
+    const editToken = outputLocalEditTokenRef.current;
+    const response = await fetch(`/api/video/output-plans/${encodeURIComponent(planId)}/voiceover`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        expectedRevision,
+        ...(narrationIds?.length ? { narrationIds } : {}),
+      }),
+    });
+    const body = await response.json() as { outputPlan?: OutputPlan; error?: string };
+    if (!response.ok || !body.outputPlan) throw new Error(body.error ?? "AI 配音排队失败");
+    if (
+      outputPlanRef.current?.id === body.outputPlan.id &&
+      outputLocalEditTokenRef.current === editToken
+    ) {
+      syncOutputPlanState(body.outputPlan);
+    }
+    return body.outputPlan;
+  }, [syncOutputPlanState]);
+
+  const persistOutputPlan = useCallback(async (snapshot: OutputPlan, sequence: number, editToken: number) => {
     setOutputSaveState("saving");
     try {
       const response = await fetch(`/api/video/output-plans/${encodeURIComponent(snapshot.id)}`, {
@@ -693,9 +780,20 @@ export function VideoEditor({
       if (!response.ok || !body.outputPlan) throw new Error(body.error ?? "输出方案保存失败");
       const latest = outputPlanRef.current;
       if (latest?.id === snapshot.id) {
-        const merged = { ...latest, revision: body.outputPlan.revision, updatedAt: body.outputPlan.updatedAt };
-        outputPlanRef.current = merged;
-        setActiveOutputPlan(merged);
+        const hasNewerLocalEdits = outputLocalEditTokenRef.current !== editToken;
+        const syncedPlan = hasNewerLocalEdits
+          ? rebaseLocalOutputPlan(body.outputPlan, latest)
+          : (syncOutputPlanState(body.outputPlan), body.outputPlan);
+        if (!hasNewerLocalEdits) {
+          const queuedNarrationIds = syncedPlan.timeline.narration
+            .filter((item) => item.voiceover?.status === "queued")
+            .map((item) => item.id);
+          if (queuedNarrationIds.length) {
+            void requestVoiceoverGeneration(syncedPlan.id, syncedPlan.revision, queuedNarrationIds).catch((error) => {
+              setGenerateError(error instanceof Error ? error.message : "AI 配音排队失败");
+            });
+          }
+        }
       }
       if (sequence === outputSaveSequenceRef.current) {
         setOutputSaveState("saved");
@@ -705,15 +803,17 @@ export function VideoEditor({
       setOutputSaveState("error");
       setGenerateError(error instanceof Error ? error.message : "输出方案保存失败");
     }
-  }, []);
+  }, [rebaseLocalOutputPlan, requestVoiceoverGeneration, syncOutputPlanState]);
 
   const queueOutputSave = useCallback((plan: OutputPlan) => {
     const sequence = ++outputSaveSequenceRef.current;
+    const editToken = outputLocalEditTokenRef.current;
     if (outputSaveTimerRef.current) clearTimeout(outputSaveTimerRef.current);
     outputSaveTimerRef.current = setTimeout(() => {
+      outputSaveTimerRef.current = null;
       outputSaveQueueRef.current = outputSaveQueueRef.current.then(async () => {
         const latest = outputPlanRef.current;
-        if (latest?.id === plan.id) await persistOutputPlan(latest, sequence);
+        if (latest?.id === plan.id) await persistOutputPlan(latest, sequence, editToken);
       });
     }, 600);
   }, [persistOutputPlan]);
@@ -721,6 +821,7 @@ export function VideoEditor({
   const applyOutputTimeline = useCallback((timeline: OutputTimelineV1, recordHistory = true) => {
     const current = outputPlanRef.current;
     if (!current) return;
+    outputLocalEditTokenRef.current += 1;
     if (clipStopRef.current) {
       clearInterval(clipStopRef.current);
       clipStopRef.current = null;
@@ -733,31 +834,28 @@ export function VideoEditor({
       redoRef.current = [];
     }
     const next = { ...current, timeline: structuredClone(timeline) };
-    outputPlanRef.current = next;
-    setActiveOutputPlan(next);
-    setClips(applyPalette(next.timeline.clips.map((clip) => ({
-      id: clip.id, title: clip.title, startMs: clip.startMs, endMs: clip.endMs,
-    }))).map((clip) => ({ ...clip, enabled: next.timeline.clips.find((item) => item.id === clip.id)?.enabled ?? true })));
-    const bgm = next.timeline.audio.bgm;
-    setBgmTrack(bgm ? { url: bgm.url, startMs: bgm.startMs, endMs: bgm.endMs } : null);
+    syncOutputPlanState(next);
     queueOutputSave(next);
-  }, [queueOutputSave]);
+  }, [queueOutputSave, syncOutputPlanState]);
 
   const applyOutputDelivery = useCallback((delivery: OutputPlan["delivery"]) => {
     const current = outputPlanRef.current;
     if (!current) return;
+    outputLocalEditTokenRef.current += 1;
     const next = { ...current, delivery: structuredClone(delivery) };
-    outputPlanRef.current = next;
-    setActiveOutputPlan(next);
+    syncOutputPlanState(next);
     queueOutputSave(next);
-  }, [queueOutputSave]);
+  }, [queueOutputSave, syncOutputPlanState]);
 
   const resetOutputWorkspace = useCallback(() => {
+    outputLoadRunRef.current += 1;
+    stopVoiceoverPolling();
     if (outputSaveTimerRef.current) {
       clearTimeout(outputSaveTimerRef.current);
       outputSaveTimerRef.current = null;
     }
     outputSaveSequenceRef.current += 1;
+    outputLocalEditTokenRef.current += 1;
     outputPlanRef.current = null;
     undoRef.current = [];
     redoRef.current = [];
@@ -782,39 +880,21 @@ export function VideoEditor({
     setCompositionCurrentMs(0);
     setCompositionPlaying(false);
     compositionPlaybackRef.current = null;
-  }, []);
+  }, [stopVoiceoverPolling]);
 
   const hydrateOutputPlan = useCallback((plan: OutputPlan, preserveVersions = false) => {
+    stopVoiceoverPolling();
     if (outputSaveTimerRef.current) {
       clearTimeout(outputSaveTimerRef.current);
       outputSaveTimerRef.current = null;
     }
     outputSaveSequenceRef.current += 1;
-    outputPlanRef.current = plan;
+    outputLocalEditTokenRef.current += 1;
     undoRef.current = [];
     redoRef.current = [];
-    setActiveOutputPlan(plan);
-    setSelectedOutputId(plan.id);
-    setSelectedClipId(plan.timeline.clips.find((clip) => clip.enabled)?.id ?? plan.timeline.clips[0]?.id ?? null);
-    setClips(applyPalette(plan.timeline.clips.map((clip) => ({
-      id: clip.id,
-      title: clip.title,
-      startMs: clip.startMs,
-      endMs: clip.endMs,
-    }))).map((clip) => ({
-      ...clip,
-      enabled: plan.timeline.clips.find((item) => item.id === clip.id)?.enabled ?? true,
-    })));
-    const bgm = plan.timeline.audio.bgm;
-    setBgmTrack(bgm ? { url: bgm.url, startMs: bgm.startMs, endMs: bgm.endMs } : null);
-    setBgmUrl(bgm?.url ?? "");
-    setBgmVolume(bgm?.volume ?? 0.3);
-    setBgmFadeInMs(bgm?.fadeInMs ?? 500);
-    setBgmFadeOutMs(bgm?.fadeOutMs ?? 800);
+    syncOutputPlanState(plan);
     setSubtitleText("");
     setNarrationText("");
-    setAspectRatio(plan.delivery.aspectRatio);
-    setSubtitleMode(plan.delivery.subtitleMode);
     setCompositionCurrentMs(0);
     setCompositionPlaying(false);
     compositionPlaybackRef.current = null;
@@ -823,7 +903,7 @@ export function VideoEditor({
     setRenderMessage(null);
     setRenderArtifacts([]);
     if (!preserveVersions) setOutputVersions([]);
-  }, []);
+  }, [stopVoiceoverPolling, syncOutputPlanState]);
 
   const resetCampaignOutputState = useCallback(() => {
     resetOutputWorkspace();
@@ -833,17 +913,20 @@ export function VideoEditor({
 
   const loadOutputPlan = useCallback(async (output: CampaignOutputPayload | undefined) => {
     resetOutputWorkspace();
+    const runId = ++outputLoadRunRef.current;
     applyCampaignOutput(output);
     if (!output) return;
     try {
       const response = await fetch(`/api/video/output-plans/${encodeURIComponent(output.id)}`);
       if (!response.ok) return;
       const body = await response.json() as { outputPlan?: OutputPlan };
-      if (!body.outputPlan) return;
+      if (!body.outputPlan || runId !== outputLoadRunRef.current) return;
       hydrateOutputPlan(body.outputPlan);
       void fetch(`/api/video/output-plans/${encodeURIComponent(output.id)}/versions`)
         .then(async (result) => result.ok ? result.json() : Promise.reject(new Error("versions unavailable")))
-        .then((value: { versions?: OutputPlanVersion[] }) => setOutputVersions(value.versions ?? []))
+        .then((value: { versions?: OutputPlanVersion[] }) => {
+          if (runId === outputLoadRunRef.current) setOutputVersions(value.versions ?? []);
+        })
         .catch(() => {});
     } catch {
       // Campaign output remains previewable when an older server has no OutputPlan endpoint.
@@ -851,6 +934,7 @@ export function VideoEditor({
   }, [applyCampaignOutput, hydrateOutputPlan, resetOutputWorkspace]);
 
   const applyLoadedOutputPlan = useCallback((plan: OutputPlan) => {
+    outputLoadRunRef.current += 1;
     hydrateOutputPlan(plan);
   }, [hydrateOutputPlan]);
 
@@ -859,6 +943,7 @@ export function VideoEditor({
     const response = await fetch(`/api/video/output-plans/${encodeURIComponent(activeOutputPlan.id)}/duplicate`, { method: "POST" });
     const body = await response.json() as { outputPlan?: OutputPlan; error?: string };
     if (!response.ok || !body.outputPlan) throw new Error(body.error ?? "复制输出方案失败");
+    outputLoadRunRef.current += 1;
     setExtraOutputPlans((current) => [...current.filter((plan) => plan.id !== body.outputPlan!.id), body.outputPlan!]);
     setOutputVersions([]);
     hydrateOutputPlan(body.outputPlan, true);
@@ -961,6 +1046,53 @@ export function VideoEditor({
       .catch(() => {});
     return () => { cancelled = true; };
   }, [activeJobId, isGenericAsset, loadOutputPlan, resetCampaignOutputState]);
+
+  useEffect(() => {
+    const planId = activeOutputPlan?.id;
+    const shouldPollVoiceovers = Boolean(
+      activeOutputPlan?.timeline.narration.some((item) => item.voiceover?.status === "queued" || item.voiceover?.status === "generating"),
+    );
+    if (!planId || !shouldPollVoiceovers) {
+      stopVoiceoverPolling();
+      return;
+    }
+
+    const runId = ++voiceoverPollRunRef.current;
+    const pollVoiceovers = async () => {
+      if (voiceoverPollBusyRef.current) return;
+      if (outputPlanRef.current?.id !== planId) return;
+      if (outputSaveTimerRef.current || outputSaveState === "saving") return;
+      voiceoverPollBusyRef.current = true;
+      const editToken = outputLocalEditTokenRef.current;
+      try {
+        const response = await fetch(`/api/video/output-plans/${encodeURIComponent(planId)}`, { cache: "no-store" });
+        if (!response.ok) return;
+        const body = await response.json() as { outputPlan?: OutputPlan };
+        if (!body.outputPlan) return;
+        if (runId !== voiceoverPollRunRef.current) return;
+        if (outputPlanRef.current?.id !== planId) return;
+        if (outputLocalEditTokenRef.current !== editToken) return;
+        syncOutputPlanState(body.outputPlan);
+      } catch {
+        // The editor keeps the last known local plan when live polling is unavailable.
+      } finally {
+        if (runId === voiceoverPollRunRef.current) {
+          voiceoverPollBusyRef.current = false;
+        }
+      }
+    };
+
+    void pollVoiceovers();
+    voiceoverPollTimerRef.current = setInterval(() => {
+      void pollVoiceovers();
+    }, 1_000);
+
+    return () => {
+      if (runId === voiceoverPollRunRef.current) {
+        stopVoiceoverPolling();
+      }
+    };
+  }, [activeOutputPlan, outputSaveState, stopVoiceoverPolling, syncOutputPlanState]);
 
   const handleGenerateHighlights = useCallback(async (opts?: {
     force?: boolean;
@@ -1327,6 +1459,22 @@ export function VideoEditor({
     }));
     setNarrationText("");
   }, [applyOutputTimeline, compositionSegments, narrationText, selectedClipId]);
+
+  const retryNarrationVoiceover = useCallback((narrationId: string) => {
+    const outputPlan = outputPlanRef.current;
+    if (!outputPlan) return;
+    setGenerateError(null);
+    void requestVoiceoverGeneration(outputPlan.id, outputPlan.revision, [narrationId])
+      .catch((error) => setGenerateError(error instanceof Error ? error.message : "AI 配音排队失败"));
+  }, [requestVoiceoverGeneration]);
+
+  const retryAllNarrationVoiceovers = useCallback(() => {
+    const outputPlan = outputPlanRef.current;
+    if (!outputPlan) return;
+    setGenerateError(null);
+    void requestVoiceoverGeneration(outputPlan.id, outputPlan.revision)
+      .catch((error) => setGenerateError(error instanceof Error ? error.message : "AI 配音排队失败"));
+  }, [requestVoiceoverGeneration]);
 
   const handleConfirmationChange = useCallback((confirmation: unknown) => {
     setEntityConfirmed(Boolean(confirmation));
@@ -1890,10 +2038,25 @@ export function VideoEditor({
             onDeleteSubtitle={(id) => applyOutputTimeline(deleteSubtitle(outputPlanRef.current!.timeline, id))}
             onNarrationTextChange={setNarrationText}
             onAddNarration={addOutputNarration}
-            onUpdateNarration={(id, text) => applyOutputTimeline(updateNarration(outputPlanRef.current!.timeline, id, { text }))}
+            onUpdateNarration={(id, text) => applyOutputTimeline({
+              ...outputPlanRef.current!.timeline,
+              narration: outputPlanRef.current!.timeline.narration.map((item) => (
+                item.id === id
+                  ? { ...item, text, voiceover: { status: "queued" as const } }
+                  : item
+              )),
+            })}
             onDeleteNarration={(id) => applyOutputTimeline(deleteNarration(outputPlanRef.current!.timeline, id))}
             onVoiceoverVolumeChange={(value) => applyOutputTimeline(updateAudio(outputPlanRef.current!.timeline, { voiceoverVolume: value }))}
-            onVoiceSettingsChange={(value) => applyOutputTimeline(updateAudio(outputPlanRef.current!.timeline, { voice: value }))}
+            onVoiceSettingsChange={(value) => {
+              const current = outputPlanRef.current!;
+              applyOutputTimeline({
+                ...updateAudio(current.timeline, { voice: value }),
+                narration: current.timeline.narration.map((item) => ({ ...item, voiceover: { status: "queued" as const } })),
+              });
+            }}
+            onRetryNarrationVoiceover={retryNarrationVoiceover}
+            onRetryAllVoiceovers={retryAllNarrationVoiceovers}
             onSubtitleAppearanceChange={(value) => applyOutputTimeline({ ...outputPlanRef.current!.timeline, subtitleStyle: value })}
             onBgmUrlChange={setBgmUrl}
             onApplyBgm={applyBgm}
