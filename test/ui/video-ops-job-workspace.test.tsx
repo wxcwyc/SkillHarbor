@@ -143,7 +143,7 @@ describe("VideoOpsJobWorkspace", () => {
   });
 
   test("restores an existing output directly into final editing", () => {
-    render(
+    const { container } = render(
       <VideoOpsJobWorkspace
         initialJob={makeJob()}
         initialSourceAssets={makeAssets()}
@@ -154,6 +154,10 @@ describe("VideoOpsJobWorkspace", () => {
 
     expect(screen.getByText("stage:edit")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "成片编辑" })).toHaveClass("is-active");
+    expect(container.querySelector(".videoops-job-root")).toHaveClass("is-final-edit");
+
+    fireEvent.click(screen.getByRole("button", { name: "素材与资料" }));
+    expect(container.querySelector(".videoops-job-root")).not.toHaveClass("is-final-edit");
   });
 
   test("shows truthful per-source statuses and lets the user switch the active editor source", () => {
