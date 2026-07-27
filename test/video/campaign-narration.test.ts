@@ -4,6 +4,7 @@ import {
   buildDeterministicNarration,
   campaignNarrationCta,
   generateCampaignNarration,
+  narrationCharacterBudget,
   validateCampaignNarration,
 } from "../../src/video/campaign/narration";
 import type { CreativeBrief } from "../../src/video/brief/types";
@@ -132,6 +133,8 @@ describe("campaign narration", () => {
     expect(narration.map((item) => item.candidateId)).toEqual(candidates.map((item) => item.id));
     expect(script).toContain("颂钟长鸣");
     expect(script).toContain("想看更多实机探索，继续关注");
+    expect(script).not.toContain("…");
+    expect(script).not.toContain("没有硬凑高光");
     expect(script).not.toMatch(/关键价值|完成承接|自然承接|价值推进|支撑表达|眼前变化/);
     narration.forEach((item, index) => {
       const durationSeconds = (candidates[index]!.endMs - candidates[index]!.startMs) / 1_000;
@@ -187,7 +190,10 @@ describe("campaign narration", () => {
     const { portrait, brief } = fixture();
     const genericBrief = { ...brief, cta: "引导继续关注相关内容" };
 
-    expect(campaignNarrationCta(portrait, genericBrief)).toBe("想看更多《颂钟长鸣》实机内容，记得关注");
+    expect(campaignNarrationCta(portrait, genericBrief)).toBe("关注我，看更多《颂钟长鸣》实机");
+    expect(
+      [...campaignNarrationCta(portrait, genericBrief).replace(/[，。！？；：“”《》]/g, "")].length,
+    ).toBeLessThanOrEqual(narrationCharacterBudget({ startMs: 0, endMs: 4_000 }));
   });
 
   test("retries once with validation feedback before accepting narration", async () => {

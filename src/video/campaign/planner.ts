@@ -5,6 +5,7 @@ import type { CreativeBrief } from "../brief/types";
 import { generateCampaignCandidates } from "../candidates/service";
 import type { CampaignCandidate } from "../candidates/types";
 import { resolveContentProfile } from "../content-profiles";
+import { listEvidenceRecords } from "../evidence/store";
 import { getVideoOpsJob } from "../job-store";
 import { getVideoPortrait } from "../portrait/store";
 import type { VideoPortrait } from "../portrait/types";
@@ -101,6 +102,18 @@ export function configuredCampaignNarrator(): CampaignNarrationWriter | undefine
   const connection = resolveVideoOpsLlmConnection();
   if (!connection) return undefined;
   return async (input) => {
+    const timelineUnits = new Map(input.portrait.timelineUnits.map((unit) => [unit.id, unit]));
+    const referenceMaterials = listEvidenceRecords({ jobId: input.portrait.jobId })
+      .filter((record) => record.isActive && record.adoptionState !== "rejected")
+      .slice(0, 4)
+      .map((record) => ({
+        sourceTitle: record.sourceTitle,
+        sourceUrl: record.sourceUrl,
+        factKind: record.factKind,
+        trustLevel: record.trustLevel,
+        contextOnly: true,
+        text: [...record.text.trim()].slice(0, 1_200).join(""),
+      }));
     const result = await requestProviderStructuredJson<{ narration?: Array<{ candidateId: string; text: string }> }>({
       videoPortrait: {
         summary: input.portrait.summary,
@@ -110,6 +123,7 @@ export function configuredCampaignNarrator(): CampaignNarrationWriter | undefine
         integrityConstraints: input.portrait.integrityConstraints,
         risks: input.portrait.risks,
       },
+      referenceMaterials,
       creativeBrief: {
         objective: objectiveLabel(input.brief.objective),
         audience: input.brief.audience,
@@ -128,6 +142,21 @@ export function configuredCampaignNarrator(): CampaignNarrationWriter | undefine
         role: candidate.role,
         event: candidate.title,
         editorialUse: candidate.reason,
+        portraitUnits: candidate.portraitTimelineUnitIds
+          .map((unitId) => timelineUnits.get(unitId))
+          .filter((unit) => Boolean(unit))
+          .map((unit) => ({
+            summary: unit!.summary,
+            outcome: unit!.outcome,
+            bestUse: unit!.bestUse,
+            recommendedUses: unit!.recommendedUses ?? [],
+            contentTags: unit!.contentTags ?? [],
+            eventTags: unit!.eventTags ?? [],
+            emotionTags: unit!.emotionTags ?? [],
+            operationalTags: unit!.operationalTags ?? [],
+            editHint: unit!.editHint,
+            notGoodFor: unit!.notGoodFor ?? [],
+          })),
         evidenceIds: candidate.evidenceIds,
         riskFlags: candidate.riskFlags,
       })),
@@ -139,10 +168,13 @@ export function configuredCampaignNarrator(): CampaignNarrationWriter | undefine
         "先在内部确定一个明确观点，整条视频只讲透这个观点：开场给出反差、判断或悬念，中段用画面细节支撑，结尾形成记忆点并自然带出指定 CTA。",
         "输出 JSON {narration:[{candidateId,text}]}，顺序和数量必须与 orderedClips 完全一致。",
         "解说不是逐镜头描述，也不是运营报告。每段必须从对应 event 提取至少一个具体视觉锚点，例如地点、物体、界面、人物状态或动作结果，再用它支撑观点。",
+        "videoPortrait 是本次创作的主依据；portraitUnits 提供对应片段的用途、标签和剪辑建议，必须用于判断该段在整条叙事中的作用。",
+        "referenceMaterials 是用户确认或外部来源的背景，只能用于确认作品名称、世界观或官方定位，不能用来声称画面中出现了未被视频证据验证的玩法或剧情。",
         "不要把 event 或 editorialUse 改写成流水账；不要连续重复 suitableUses、angle 或同一句抽象卖点。要让不了解内部策略的观众一听就懂。",
+        "文案必须服务运营目标：开场先给观众一个值得继续看的判断，中段解释画面为什么值得看，结尾留下明确记忆点。不要使用“玩家控制角色……”式分析报告句型。",
         "尊重 orderedClips 的实际顺序；如果片段不是时间顺序，不得使用“接着、随后、最终”等词伪造连续过程。",
         "只使用视频画像、片段事件和可靠资料中能够支持的事实；禁止把未出现的战斗、任务、胜利、玩法或剧情写进文案。",
-        "每段必须是自然中文口语，并严格遵守 maxChineseChars，适合同时作为画面字幕和 AI 配音。",
+        "每段必须是自然中文口语，控制在 maxChineseChars 的 80% 左右并绝不超过上限，适合同时作为画面字幕和 AI 配音。",
         "禁止出现“关键价值、完成承接、自然承接、价值推进、支撑表达、运营目标、目标受众、逐渐清晰、留下落点”等模板化表达。",
         "最后一段必须包含 creativeBrief.cta。收到 correctionReasons 时逐项修正，不要解释。",
       ].join("\n"),

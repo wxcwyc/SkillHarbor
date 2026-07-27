@@ -15,27 +15,32 @@ type Props = {
   jobId?: string;
   assetId: string;
   analysisId?: string;
+  onChanged?: () => void;
 };
 
-export function EvidencePanel({ jobId, assetId, analysisId }: Props) {
+export function EvidencePanel({ jobId, assetId, analysisId, onChanged }: Props) {
   const [items, setItems] = useState<EvidenceItem[]>([]);
   const [text, setText] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [factKind, setFactKind] = useState<EvidenceItem["factKind"]>("context");
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+  const [changingId, setChangingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const isUrlOnlyImport = Boolean(sourceUrl.trim() && !text.trim() && !file);
+  const activeCount = items.filter((item) => item.isActive).length;
 
   useEffect(() => {
     const params = new URLSearchParams({ assetId });
     if (jobId) params.set("jobId", jobId);
     if (analysisId) params.set("analysisBundleId", analysisId);
+    params.set("includeInactive", "true");
     let cancelled = false;
     void fetch(`/api/video/evidence?${params.toString()}`)
       .then(async (response) => response.ok ? response.json() : Promise.reject(new Error("资料加载失败")))
       .then((body: { evidence?: EvidenceItem[] }) => {
-        if (!cancelled) setItems((body.evidence ?? []).filter((item) => item.isActive));
+        if (!cancelled) setItems(body.evidence ?? []);
       })
       .catch((reason) => {
         if (!cancelled) setError(reason instanceof Error ? reason.message : "资料加载失败");
@@ -77,6 +82,8 @@ export function EvidencePanel({ jobId, assetId, analysisId }: Props) {
       setText("");
       setSourceUrl("");
       setFile(null);
+      setNotice("资料已保存。重新分析后才会进入新的视频信息与画像。");
+      onChanged?.();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "资料保存失败");
     } finally {
@@ -84,20 +91,43 @@ export function EvidencePanel({ jobId, assetId, analysisId }: Props) {
     }
   }
 
-  async function deactivate(item: EvidenceItem) {
-    const response = await fetch("/api/video/evidence", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: item.id, action: "deactivate" }),
-    });
-    if (response.ok) setItems((current) => current.filter((candidate) => candidate.id !== item.id));
+  async function changeActiveState(item: EvidenceItem) {
+    if (
+      item.isActive &&
+      !window.confirm("停用后，后续分析将不再使用这条资料。确定停用吗？")
+    ) {
+      return;
+    }
+    setChangingId(item.id);
+    setError(null);
+    try {
+      const action = item.isActive ? "deactivate" : "reactivate";
+      const response = await fetch("/api/video/evidence", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: item.id, action }),
+      });
+      const payload = await response.json() as { evidence?: EvidenceItem; error?: string };
+      if (!response.ok || !payload.evidence) throw new Error(payload.error ?? "资料状态更新失败");
+      setItems((current) => current.map((candidate) => (
+        candidate.id === item.id ? payload.evidence! : candidate
+      )));
+      setNotice(item.isActive
+        ? "资料已停用，可随时恢复。重新分析后才会从视频理解中移除。"
+        : "资料已恢复。重新分析后会重新纳入视频理解。");
+      onChanged?.();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "资料状态更新失败");
+    } finally {
+      setChangingId(null);
+    }
   }
 
   return (
     <section style={s.root} aria-label="可信资料">
       <div style={s.heading}>
         <strong>可信资料</strong>
-        <span>{items.length}</span>
+        <span>有效 {activeCount} / 共 {items.length}</span>
       </div>
       <textarea
         aria-label="资料内容"
@@ -137,16 +167,32 @@ export function EvidencePanel({ jobId, assetId, analysisId }: Props) {
         {busy ? (isUrlOnlyImport ? "解析资料中..." : "保存中...") : "添加资料"}
       </button>
       {error ? <p style={s.error}>{error}</p> : null}
+      {notice ? <p style={s.notice}>{notice}</p> : null}
       <div style={s.list}>
         {items.map((item) => (
-          <details key={item.id} style={s.item}>
-            <summary style={s.itemHead}>
-              <span>{item.sourceTitle ?? item.factKind}</span>
-              <span style={s.expandLabel}>查看</span>
-            </summary>
+          <article key={item.id} style={{ ...s.item, ...(item.isActive ? {} : s.inactiveItem) }}>
+            <div style={s.itemHead}>
+              <strong>{item.sourceTitle ?? item.factKind}</strong>
+              <span style={item.isActive ? s.activeBadge : s.inactiveBadge}>
+                {item.isActive ? "使用中" : "已停用"}
+              </span>
+            </div>
+            {item.sourceUrl ? (
+              <a href={item.sourceUrl} target="_blank" rel="noreferrer" style={s.sourceLink}>
+                {item.sourceUrl}
+              </a>
+            ) : null}
             <p style={s.itemText}>{item.text}</p>
-            <button type="button" aria-label={`停用 ${item.sourceTitle ?? item.factKind}`} style={s.deactivate} onClick={() => void deactivate(item)}>停用资料</button>
-          </details>
+            <button
+              type="button"
+              aria-label={`${item.isActive ? "停用" : "恢复"} ${item.sourceTitle ?? item.factKind}`}
+              style={s.deactivate}
+              disabled={changingId === item.id}
+              onClick={() => void changeActiveState(item)}
+            >
+              {changingId === item.id ? "处理中..." : item.isActive ? "停用资料" : "恢复使用"}
+            </button>
+          </article>
         ))}
       </div>
     </section>
@@ -164,10 +210,14 @@ const s: Record<string, React.CSSProperties> = {
   fileName: { fontSize: 11, color: "rgba(255,255,255,0.45)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   addButton: { height: 32, border: "1px solid rgba(54,201,154,0.42)", borderRadius: 4, background: "rgba(54,201,154,0.16)", color: "#9ce8cc", fontWeight: 700, cursor: "pointer" },
   error: { margin: 0, color: "#ef8e82", fontSize: 11 },
+  notice: { margin: 0, padding: "8px 9px", borderLeft: "2px solid #77ddb9", background: "rgba(54,201,154,0.08)", color: "rgba(220,255,243,0.78)", fontSize: 11, lineHeight: 1.5 },
   list: { display: "flex", flexDirection: "column", gap: 6 },
   item: { border: "1px solid rgba(255,255,255,0.08)", borderRadius: 4, padding: 9, background: "rgba(255,255,255,0.035)" },
-  itemHead: { display: "flex", justifyContent: "space-between", gap: 8, fontSize: 11, color: "rgba(255,255,255,0.72)", cursor: "pointer" },
-  expandLabel: { color: "#77ddb9", fontSize: 10 },
-  itemText: { margin: "6px 0 0", fontSize: 12, lineHeight: 1.45, color: "rgba(255,255,255,0.72)" },
+  inactiveItem: { opacity: 0.65, background: "rgba(255,255,255,0.02)" },
+  itemHead: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 11, color: "rgba(255,255,255,0.78)" },
+  activeBadge: { padding: "2px 5px", borderRadius: 3, background: "rgba(54,201,154,0.13)", color: "#9ce8cc", fontSize: 10 },
+  inactiveBadge: { padding: "2px 5px", borderRadius: 3, background: "rgba(255,255,255,0.07)", color: "rgba(255,255,255,0.5)", fontSize: 10 },
+  sourceLink: { display: "block", marginTop: 5, color: "#77bddd", fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  itemText: { margin: "7px 0 0", maxHeight: 88, overflowY: "auto", whiteSpace: "pre-wrap", fontSize: 12, lineHeight: 1.5, color: "rgba(255,255,255,0.72)" },
   deactivate: { marginTop: 8, border: 0, padding: 0, background: "transparent", color: "rgba(255,255,255,0.45)", cursor: "pointer", fontSize: 11 },
 };

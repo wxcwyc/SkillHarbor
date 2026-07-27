@@ -6,12 +6,14 @@ import { EvidencePanel } from "../../src/ui/clip/evidence-panel";
 
 beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
   vi.unstubAllGlobals();
 });
 
 describe("EvidencePanel", () => {
   test("loads, adds, and deactivates task-bound user material", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockImplementation(async (input, init) => {
       const url = input.toString();
@@ -37,8 +39,15 @@ describe("EvidencePanel", () => {
         }), { status: 201, headers: { "content-type": "application/json" } });
       }
       if (init?.method === "PATCH") {
+        const action = JSON.parse(init.body as string).action;
         return new Response(JSON.stringify({
-          evidence: { id: "evidence_old", text: "官方包装页未包含续航测试。", factKind: "context", isActive: false },
+          evidence: {
+            id: "evidence_old",
+            text: "官方包装页未包含续航测试。",
+            factKind: "context",
+            sourceTitle: "已有背景",
+            isActive: action === "reactivate",
+          },
         }), { status: 200, headers: { "content-type": "application/json" } });
       }
       return new Response("{}", { status: 500 });
@@ -47,6 +56,7 @@ describe("EvidencePanel", () => {
     render(<EvidencePanel jobId="job_1" assetId="asset_1" analysisId="analysis_1" />);
 
     expect(await screen.findByText("官方包装页未包含续航测试。")).toBeInTheDocument();
+    expect(screen.getByText("使用中")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("资料内容"), { target: { value: "视频中的价格是首发价。" } });
     fireEvent.change(screen.getByLabelText("资料类型"), { target: { value: "correction" } });
     fireEvent.click(screen.getByRole("button", { name: "添加资料" }));
@@ -61,7 +71,11 @@ describe("EvidencePanel", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: "停用 已有背景" }));
-    await waitFor(() => expect(screen.queryByText("官方包装页未包含续航测试。")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("已停用")).toBeInTheDocument());
+    expect(screen.getByText("官方包装页未包含续航测试。")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "恢复 已有背景" }));
+    await waitFor(() => expect(screen.getByText("使用中")).toBeInTheDocument());
   });
 
   test("accepts a public source URL without requiring duplicated manual text", async () => {

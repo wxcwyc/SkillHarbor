@@ -8,6 +8,7 @@ import {
   deactivateEvidenceRecord,
   getEvidenceRecord,
   listEvidenceRecords,
+  reactivateEvidenceRecord,
   updateEvidenceRecord,
 } from "../../../../src/video/evidence/store";
 import type { EvidenceFactKind } from "../../../../src/video/evidence/types";
@@ -117,10 +118,13 @@ export async function GET(request: Request) {
   const jobId = optionalString(searchParams.get("jobId"));
   const assetId = optionalString(searchParams.get("assetId"));
   const analysisBundleId = optionalString(searchParams.get("analysisBundleId"));
+  const includeInactive = searchParams.get("includeInactive") === "true";
   if (!jobId && !assetId && !analysisBundleId) {
     return NextResponse.json({ error: "Evidence association filter is required" }, { status: 400 });
   }
-  return NextResponse.json({ evidence: listEvidenceRecords({ jobId, assetId, analysisBundleId }) });
+  return NextResponse.json({
+    evidence: listEvidenceRecords({ jobId, assetId, analysisBundleId, includeInactive }),
+  });
 }
 
 export async function POST(request: Request) {
@@ -205,6 +209,11 @@ export async function PATCH(request: Request) {
   }
   if (body?.action === "deactivate") {
     const evidence = deactivateEvidenceRecord(id);
+    if (evidence) markVideoPortraitsStaleForAssociation(evidence, "evidence_changed");
+    return NextResponse.json({ evidence });
+  }
+  if (body?.action === "reactivate") {
+    const evidence = reactivateEvidenceRecord(id);
     if (evidence) markVideoPortraitsStaleForAssociation(evidence, "evidence_changed");
     return NextResponse.json({ evidence });
   }

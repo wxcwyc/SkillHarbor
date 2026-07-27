@@ -69,19 +69,13 @@ function repeatedLongPhrase(values: string[]) {
 
 export function narrationCharacterBudget(candidate: Pick<CampaignCandidate, "startMs" | "endMs">) {
   const durationSeconds = Math.max(1, (candidate.endMs - candidate.startMs) / 1_000);
-  return Math.max(16, Math.floor(durationSeconds * 6));
+  return Math.max(20, Math.floor(durationSeconds * 8));
 }
 
 function compact(value: string, maxLength: number) {
   const text = value.trim().replace(/\s+/g, "");
   if ([...text].length <= maxLength) return text;
-  return `${[...text].slice(0, Math.max(1, maxLength - 1)).join("")}…`;
-}
-
-function eventExcerpt(value: string, preferredLength: number) {
-  const text = value.trim().replace(/\s+/g, "");
-  const length = [...text].length;
-  return compact(text, Math.min(preferredLength, Math.max(4, length - 1)));
+  return [...text].slice(0, Math.max(1, maxLength)).join("");
 }
 
 function ensureSentence(value: string) {
@@ -102,8 +96,8 @@ export function campaignNarrationCta(portrait: VideoPortrait, brief: CreativeBri
   if (!configured || /引导.*关注|继续关注相关内容|关注相关内容/.test(configured)) {
     const entity = portrait.contentIdentity.entityName.trim();
     return entity
-      ? `想看更多《${compact(entity, 12)}》实机内容，记得关注`
-      : "想看更多这类实机内容，记得关注";
+      ? `关注我，看更多《${compact(entity, 8)}》实机`
+      : "关注我，看更多这类实机";
   }
   return configured;
 }
@@ -113,24 +107,27 @@ export function buildDeterministicNarration(input: CampaignNarrationInput): Camp
   const entity = portrait.contentIdentity.entityName.trim();
   const subject = entity ? `《${compact(entity, 12)}》` : "这段视频";
   const cta = campaignNarrationCta(portrait, brief);
+  const primaryUse = compact(
+    portrait.operationalAssessment?.suitableUses[0] ?? input.angle ?? "内容看点",
+    14,
+  );
 
   return candidates.map((candidate, index) => {
     const maxChars = narrationCharacterBudget(candidate);
     const isFirst = index === 0;
     const isLast = index === candidates.length - 1;
-    const event = eventExcerpt(candidate.title, isFirst ? 22 : 16);
     let body: string;
 
     if (isFirst) {
-      body = `${subject}没有硬凑高光，${event}先把探索感立住`;
+      body = `${subject}这段实机，先从${primaryUse}进入它的世界`;
     } else if (isLast) {
-      body = `${event}，这一程在高处收住`;
+      body = "最后让画面停在这一段最完整的探索余韵里";
     } else if (candidate.role === "transition") {
-      body = `${event}，空间转换让路线更有层次`;
+      body = "一次空间切换，把观看节奏带到下个区域";
     } else if (candidate.role === "proof") {
-      body = `${event}，把这一段的看点落到画面上`;
+      body = "画面在这里给出支撑观点的具体细节";
     } else {
-      body = `${event}，这条路线不靠战斗也有代入感`;
+      body = "不同区域被串成一条路线，探索节奏也更完整";
     }
 
     return {

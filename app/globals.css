@@ -2575,6 +2575,22 @@ textarea:focus-visible {
   gap: 8px;
 }
 
+.videoops-source-context-notice {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border-left: 2px solid #36c99a;
+  background: rgba(54, 201, 154, 0.08);
+  color: rgba(237, 242, 245, 0.72);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.videoops-source-context-notice strong {
+  color: #9ce8cc;
+  font-size: 12px;
+}
+
 .videoops-slice-panel > header {
   display: flex;
   align-items: center;

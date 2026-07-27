@@ -19,6 +19,7 @@ import { planCampaign } from "../../src/video/campaign/planner";
 import { refreshCampaignPlanStaleness } from "../../src/video/campaign/staleness";
 import { __resetCampaignPlanStoreForTests, getCampaignPlan, listCampaignPlans } from "../../src/video/campaign/store";
 import { __resetCampaignCandidateStoreForTests } from "../../src/video/candidates/store";
+import { __resetEvidenceStoreForTests, createEvidenceRecord } from "../../src/video/evidence/store";
 import { __resetVideoOpsJobStoreForTests, createVideoOpsJob } from "../../src/video/job-store";
 import { __resetVideoPortraitStoreForTests, confirmVideoPortrait, createVideoPortrait } from "../../src/video/portrait/store";
 import type { CreateVideoPortraitInput } from "../../src/video/portrait/types";
@@ -64,6 +65,7 @@ beforeEach(() => {
   __resetCreativeBriefStoreForTests();
   __resetCampaignCandidateStoreForTests();
   __resetCampaignPlanStoreForTests();
+  __resetEvidenceStoreForTests();
 });
 
 function arrange(outputCount: 1 | 2 | 3 = 2) {
@@ -104,6 +106,15 @@ function arrangeWithoutResultEvidence() {
 describe("campaign planner", () => {
   test("asks the configured strategist for a brief-driven Chinese operating script", async () => {
     const { job, portrait, brief } = arrange(1);
+    createEvidenceRecord({
+      jobId: job.id,
+      assetId: "video_asset_1",
+      kind: "user",
+      sourceTitle: "官方背景",
+      text: "该游戏强调战术判断与团队配合。",
+      capturedAt: "2026-07-27T00:00:00.000Z",
+      factKind: "context",
+    });
     llmMocks.resolveConnection.mockReturnValue({ provider: "openai", model: "strategy-model", apiKey: "test-key" });
     llmMocks.requestStructuredJson.mockImplementation(async (payload) => ({
       ok: true,
@@ -133,6 +144,31 @@ describe("campaign planner", () => {
     expect(options.systemPrompt).toContain("只负责选择和排序候选片段");
     expect(options.systemPrompt).toContain("不写解说文案");
     expect(options.systemPrompt).toContain("开场、推进和收束");
+
+    const narratorCall = llmMocks.requestStructuredJson.mock.calls.find(([, callOptions]) => (
+      callOptions.usageSource === "llm.video_campaign_narration"
+    ));
+    expect(narratorCall?.[0]).toMatchObject({
+      videoPortrait: { summary: portrait.summary },
+      creativeBrief: {
+        objective: "涨粉引流",
+        audience: brief.audience,
+      },
+      referenceMaterials: [
+        expect.objectContaining({
+          sourceTitle: "官方背景",
+          contextOnly: true,
+          text: "该游戏强调战术判断与团队配合。",
+        }),
+      ],
+    });
+    expect(narratorCall?.[0].orderedClips).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        portraitUnits: expect.arrayContaining([
+          expect.objectContaining({ summary: "突然遭遇强敌" }),
+        ]),
+      }),
+    ]));
   });
 
   test("builds brief-aware fallback narration without repeating candidate titles or reasons", async () => {

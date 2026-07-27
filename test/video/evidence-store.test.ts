@@ -8,6 +8,7 @@ import {
   deactivateEvidenceRecord,
   getEvidenceRecord,
   listEvidenceRecords,
+  reactivateEvidenceRecord,
   updateEvidenceRecord,
 } from "../../src/video/evidence/store";
 import { videoOpsStorePath } from "../../src/video/persistence";
@@ -208,11 +209,19 @@ describe("evidence store", () => {
       isActive: false,
     });
 
+    const reactivated = reactivateEvidenceRecord(active.id);
+    expect(reactivated).toMatchObject({
+      id: active.id,
+      isActive: true,
+      deactivatedAt: undefined,
+    });
+    expect(listEvidenceRecords({ jobId: "videoops_job_4" }).map((item) => item.id)).toEqual([active.id]);
+
     __clearEvidenceMemoryForTests();
 
     expect(getEvidenceRecord(active.id)).toMatchObject({
       id: active.id,
-      isActive: false,
+      isActive: true,
     });
     expect(listEvidenceRecords({ includeInactive: true }).map((item) => item.id)).toEqual([active.id, other.id]);
   });

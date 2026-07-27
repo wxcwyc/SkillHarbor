@@ -307,6 +307,25 @@ export function deactivateEvidenceRecord(id: string) {
   return cloneEvidenceRecord(updated);
 }
 
+export function reactivateEvidenceRecord(id: string) {
+  ensureLoaded();
+  const existing = evidenceRecords.get(id);
+  if (!existing) return null;
+  if (existing.isActive) {
+    return cloneEvidenceRecord(existing);
+  }
+
+  const updated: EvidenceRecord = {
+    ...existing,
+    isActive: true,
+    deactivatedAt: undefined,
+    updatedAt: nextUpdatedAt(existing.updatedAt),
+  };
+  evidenceRecords.set(id, updated);
+  persist();
+  return cloneEvidenceRecord(updated);
+}
+
 export function __clearEvidenceMemoryForTests() {
   evidenceRecords.clear();
   loaded = false;

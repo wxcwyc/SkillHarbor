@@ -102,7 +102,7 @@ describe("video evidence api", () => {
 
   test("accepts bounded text files and can deactivate saved material", async () => {
     const { asset, job } = setupContext();
-    const { PATCH, POST } = await import("../../app/api/video/evidence/route");
+    const { GET, PATCH, POST } = await import("../../app/api/video/evidence/route");
     const form = new FormData();
     form.set("jobId", job.id);
     form.set("assetId", asset.id);
@@ -123,6 +123,20 @@ describe("video evidence api", () => {
       body: JSON.stringify({ id: body.evidence.id, action: "deactivate" }),
     }));
     await expect(deactivated.json()).resolves.toMatchObject({ evidence: { isActive: false } });
+
+    const inactive = await GET(new Request(
+      `http://localhost/api/video/evidence?jobId=${job.id}&includeInactive=true`,
+    ));
+    await expect(inactive.json()).resolves.toMatchObject({
+      evidence: [expect.objectContaining({ id: body.evidence.id, isActive: false })],
+    });
+
+    const reactivated = await PATCH(new Request("http://localhost/api/video/evidence", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: body.evidence.id, action: "reactivate" }),
+    }));
+    await expect(reactivated.json()).resolves.toMatchObject({ evidence: { isActive: true } });
   });
 
   test("distills and internally captures a URL-only source before saving it", async () => {

@@ -2135,6 +2135,7 @@ export function VideoEditor({
             <SourceContextPanel
               jobId={activeJobId}
               assetId={videoId}
+              hasAnalysis={Boolean(activeAnalysisId)}
               busy={generating || analysisState === "running"}
               onStartAnalysis={({ researchMode, depth }) => {
                 onWorkflowStageRequest?.("analysis");
