@@ -142,6 +142,20 @@ describe("VideoOpsJobWorkspace", () => {
     expect(screen.getByRole("button", { name: "成片编辑" })).toBeDisabled();
   });
 
+  test("restores an existing output directly into final editing", () => {
+    render(
+      <VideoOpsJobWorkspace
+        initialJob={makeJob()}
+        initialSourceAssets={makeAssets()}
+        initialAnalysisIds={{ video_asset_1: "analysis_1" }}
+        initialStage="edit"
+      />,
+    );
+
+    expect(screen.getByText("stage:edit")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "成片编辑" })).toHaveClass("is-active");
+  });
+
   test("shows truthful per-source statuses and lets the user switch the active editor source", () => {
     render(
       <VideoOpsJobWorkspace

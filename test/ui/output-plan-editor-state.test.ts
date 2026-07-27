@@ -84,7 +84,7 @@ describe("output plan editor state", () => {
   test("adds and edits evidence-backed narration without losing provenance", () => {
     let next = addNarration(timeline(), { startMs: 1_000, endMs: 4_000, text: "关键操作改变局面", evidenceIds: ["evidence_1"] });
     const id = next.narration[0]!.id;
-    expect(next.narration[0]).toMatchObject({ text: "关键操作改变局面", evidenceIds: ["evidence_1"], voiceover: { status: "pending" } });
+    expect(next.narration[0]).toMatchObject({ text: "关键操作改变局面", evidenceIds: ["evidence_1"], voiceover: { status: "queued" } });
     next = updateNarration(next, id, { text: "关键操作完成反转" });
     expect(next.narration[0]?.text).toBe("关键操作完成反转");
     expect(deleteNarration(next, id).narration).toEqual([]);

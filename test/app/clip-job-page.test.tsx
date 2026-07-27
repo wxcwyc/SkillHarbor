@@ -17,6 +17,9 @@ const notFoundMock = vi.hoisted(() =>
   }),
 );
 const workspacePropsSpy = vi.hoisted(() => vi.fn());
+const listOutputPlansMock = vi.hoisted(() =>
+  vi.fn<(filter?: { jobId?: string }) => Array<{ status: string }>>(() => []),
+);
 
 vi.mock("next/navigation", () => ({
   notFound: notFoundMock,
@@ -32,11 +35,17 @@ vi.mock("../../src/ui/clip/video-ops-job-workspace", () => ({
   },
 }));
 
+vi.mock("../../src/video/output-plan/store", () => ({
+  listOutputPlans: listOutputPlansMock,
+}));
+
 beforeEach(() => {
   __resetVideoAssetStoreForTests();
   __resetVideoOpsJobStoreForTests();
   notFoundMock.mockClear();
   workspacePropsSpy.mockReset();
+  listOutputPlansMock.mockReset();
+  listOutputPlansMock.mockReturnValue([]);
 });
 
 describe("clip job page", () => {
@@ -78,5 +87,26 @@ describe("clip job page", () => {
         params: Promise.resolve({ jobId: "videoops_job_missing" }),
       }),
     ).rejects.toThrow("NEXT_NOT_FOUND");
+  });
+
+  test("opens final editing when the job already has an active output plan", async () => {
+    const asset = createVideoAsset({
+      source: "local",
+      inputType: "upload",
+      ingestStatus: "ready",
+      needsUpload: false,
+      title: "Local source",
+      storagePath: "/tmp/local-source.mp4",
+      platformVideoId: "local:restored-output",
+    });
+    const job = createVideoOpsJob({ sourceAssetIds: [asset.id] });
+    listOutputPlansMock.mockReturnValue([{ status: "active" }]);
+    const Page = (await import("../../app/clip/jobs/[jobId]/page")).default;
+
+    render(await Page({ params: Promise.resolve({ jobId: job.id }) }));
+
+    expect(workspacePropsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ initialStage: "edit" }),
+    );
   });
 });

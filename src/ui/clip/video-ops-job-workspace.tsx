@@ -22,12 +22,18 @@ type Props = {
   initialJob: VideoOpsJob;
   initialSourceAssets: WorkspaceAsset[];
   initialAnalysisIds?: Record<string, string>;
+  initialStage?: VideoOpsStage;
 };
 
-export function VideoOpsJobWorkspace({ initialJob: job, initialSourceAssets: sourceAssets, initialAnalysisIds = {} }: Props) {
+export function VideoOpsJobWorkspace({
+  initialJob: job,
+  initialSourceAssets: sourceAssets,
+  initialAnalysisIds = {},
+  initialStage = "source_context",
+}: Props) {
   const [selectedAssetId, setSelectedAssetId] = useState(sourceAssets[0]?.id ?? "");
   const [analysisIdsByAsset, setAnalysisIdsByAsset] = useState(initialAnalysisIds);
-  const [stage, setStage] = useState<VideoOpsStage>("source_context");
+  const [stage, setStage] = useState<VideoOpsStage>(initialStage);
   const [workflowByAsset, setWorkflowByAsset] = useState<Record<string, VideoEditorWorkflowState>>({});
 
   const selectedAsset = useMemo(
@@ -43,6 +49,7 @@ export function VideoOpsJobWorkspace({ initialJob: job, initialSourceAssets: sou
   function canOpenStage(target: VideoOpsStage) {
     if (!selectedAsset) return target === "source_context";
     if (target === "source_context" || target === "analysis") return true;
+    if (target === initialStage) return true;
     const analysisReady = selectedWorkflow?.analysisReady ?? Boolean(analysisIdsByAsset[selectedAsset.id]);
     if (target === "portrait") return analysisReady && Boolean(selectedWorkflow?.entityConfirmed);
     if (target === "slices") return Boolean(selectedWorkflow?.portraitConfirmed);
