@@ -20,6 +20,7 @@ import {
   validateCampaignNarration,
   type CampaignNarrationWriter,
 } from "./narration";
+import { campaignTextPreview, logCampaign } from "./log";
 
 export type CampaignStrategyOutput = {
   angle: string;
@@ -59,6 +60,13 @@ function configuredStrategist(): CampaignPlannerDependencies["strategize"] {
   if (!connection) return undefined;
   const model = connection.model;
   return async (input) => {
+    logCampaign("info", "strategy.provider.started", {
+      portraitId: input.portrait.id,
+      briefId: input.brief.id,
+      model,
+      candidateCount: input.candidates.length,
+      outputCount: input.brief.outputCount,
+    });
     const result = await requestProviderStructuredJson<{ outputs?: CampaignStrategyOutput[] }>({
       portrait: {
         id: input.portrait.id,
@@ -93,7 +101,27 @@ function configuredStrategist(): CampaignPlannerDependencies["strategize"] {
       ].join("\n"),
       usageSource: "llm.video_campaign",
     });
-    if (!result.ok || !result.data?.outputs) return null;
+    if (!result.ok || !result.data?.outputs) {
+      logCampaign("warn", "strategy.provider.failed", {
+        portraitId: input.portrait.id,
+        briefId: input.brief.id,
+        model,
+        connectionState: result.connectionState,
+        error: result.error ?? "missing_outputs",
+      });
+      return null;
+    }
+    logCampaign("info", "strategy.provider.completed", {
+      portraitId: input.portrait.id,
+      briefId: input.brief.id,
+      model: result.model ?? model,
+      outputCount: result.data.outputs.length,
+      outputs: result.data.outputs.map((output) => ({
+        angle: campaignTextPreview(output.angle ?? ""),
+        platform: output.targetPlatform,
+        candidateCount: Array.isArray(output.candidateIds) ? output.candidateIds.length : 0,
+      })),
+    });
     return { outputs: result.data.outputs, provider: "openai", model: result.model ?? model };
   };
 }
@@ -180,6 +208,29 @@ export function configuredCampaignNarrator(): CampaignNarrationWriter | undefine
       ].join("\n"),
       usageSource: "llm.video_campaign_narration",
     });
+    if (!result.ok || !Array.isArray(result.data?.narration)) {
+      logCampaign("warn", "narration.provider.failed", {
+        portraitId: input.portrait.id,
+        briefId: input.brief.id,
+        angle: input.angle,
+        model: connection.model,
+        connectionState: result.connectionState,
+        error: result.error ?? "missing_narration",
+        correctionReasons: input.correctionReasons,
+      });
+    } else {
+      logCampaign("info", "narration.provider.completed", {
+        portraitId: input.portrait.id,
+        briefId: input.brief.id,
+        angle: input.angle,
+        model: result.model ?? connection.model,
+        segmentCount: result.data.narration.length,
+        segments: result.data.narration.map((item) => ({
+          candidateId: typeof item?.candidateId === "string" ? item.candidateId : "",
+          preview: typeof item?.text === "string" ? campaignTextPreview(item.text) : "",
+        })),
+      });
+    }
     return result.ok && Array.isArray(result.data?.narration)
       ? result.data.narration.map((item) => ({
         candidateId: typeof item?.candidateId === "string" ? item.candidateId : "",
@@ -279,16 +330,23 @@ function validateStrategy(
   candidates: CampaignCandidate[],
   brief: CreativeBrief,
 ) {
-  if (!Array.isArray(strategy.outputs) || strategy.outputs.length !== brief.outputCount) return null;
+  const reject = (reason: string) => ({ outputs: null, reasons: [reason] });
+  if (!Array.isArray(strategy.outputs) || strategy.outputs.length !== brief.outputCount) {
+    return reject(`输出数量不符：期望 ${brief.outputCount}，实际 ${Array.isArray(strategy.outputs) ? strategy.outputs.length : 0}`);
+  }
   const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]));
   const outputs: CampaignOutputPlan[] = [];
   const selectedSets: Set<string>[] = [];
   for (const [index, output] of strategy.outputs.entries()) {
-    if (!output || !output.angle?.trim() || !output.hypothesis?.trim() || !output.hook?.trim() || !output.caption?.trim() || !output.cta?.trim()) return null;
-    if (output.cta.trim() !== brief.cta.trim()) return null;
-    if (!brief.targetPlatforms.includes(output.targetPlatform) || !Array.isArray(output.candidateIds) || output.candidateIds.length === 0) return null;
+    if (!output || !output.angle?.trim() || !output.hypothesis?.trim() || !output.hook?.trim() || !output.caption?.trim() || !output.cta?.trim()) {
+      return reject(`第 ${index + 1} 个方案缺少必填策略字段`);
+    }
+    if (output.cta.trim() !== brief.cta.trim()) return reject(`第 ${index + 1} 个方案修改了已确认 CTA`);
+    if (!brief.targetPlatforms.includes(output.targetPlatform)) return reject(`第 ${index + 1} 个方案使用了未确认的平台`);
+    if (!Array.isArray(output.candidateIds) || output.candidateIds.length === 0) return reject(`第 ${index + 1} 个方案没有候选片段`);
     const ids = unique(output.candidateIds);
-    if (ids.length !== output.candidateIds.length || ids.some((id) => !byId.has(id))) return null;
+    if (ids.length !== output.candidateIds.length) return reject(`第 ${index + 1} 个方案包含重复候选片段`);
+    if (ids.some((id) => !byId.has(id))) return reject(`第 ${index + 1} 个方案引用了未知候选片段`);
     const selected = ids.map((id) => byId.get(id)!);
     const narration = Array.isArray(output.narration)
       ? output.narration.map((item) => ({
@@ -297,12 +355,16 @@ function validateStrategy(
       }))
       : [];
     const selectedDuration = duration(selected);
-    if (selectedDuration < brief.durationRangeMs.min || selectedDuration > brief.durationRangeMs.max) return null;
+    if (selectedDuration < brief.durationRangeMs.min || selectedDuration > brief.durationRangeMs.max) {
+      return reject(`第 ${index + 1} 个方案时长 ${selectedDuration}ms 超出 ${brief.durationRangeMs.min}-${brief.durationRangeMs.max}ms`);
+    }
     const currentSet = new Set(ids);
     for (const previous of selectedSets) {
       const intersection = [...currentSet].filter((id) => previous.has(id)).length;
       const union = new Set([...currentSet, ...previous]).size;
-      if (union > 0 && intersection / union > brief.maxCrossOutputOverlap && candidates.length > 1) return null;
+      if (union > 0 && intersection / union > brief.maxCrossOutputOverlap && candidates.length > 1) {
+        return reject(`第 ${index + 1} 个方案与已有方案重复度超过 ${brief.maxCrossOutputOverlap}`);
+      }
     }
     selectedSets.push(currentSet);
     outputs.push({
@@ -322,7 +384,7 @@ function validateStrategy(
       diversityNotes: [],
     });
   }
-  return outputs;
+  return { outputs, reasons: [] };
 }
 
 async function attachNarration(
@@ -365,7 +427,24 @@ export async function planCampaign(
     throw new Error("A confirmed, current brief for this portrait is required");
   }
   const candidates = generateCampaignCandidates(input);
+  logCampaign("info", "planning.started", {
+    jobId: job.id,
+    portraitId: portrait.id,
+    portraitVersion: portrait.version,
+    briefId: brief.id,
+    briefVersion: brief.version,
+    objective: brief.objective,
+    targetPlatforms: brief.targetPlatforms,
+    outputCount: brief.outputCount,
+    candidateCount: candidates.length,
+  });
   if (candidates.length === 0) {
+    logCampaign("warn", "planning.stopped", {
+      jobId: job.id,
+      portraitId: portrait.id,
+      briefId: brief.id,
+      reason: "no_timed_candidates",
+    });
     return persistCampaign({
       jobId: job.id, status: "needs_review", needsReviewReason: "no_timed_candidates",
       videoPortraitId: portrait.id, videoPortraitVersion: portrait.version,
@@ -376,7 +455,17 @@ export async function planCampaign(
   const profile = resolveContentProfile(portrait.contentIdentity.contentType);
   const strategist = dependencies.strategize ?? configuredStrategist();
   const strategy = strategist ? await strategist({ portrait, brief, candidates, platformRules: profile?.slicing.platformConstraints ?? {} }).catch(() => null) : null;
-  const strategicOutputs = strategy ? validateStrategy(strategy, candidates, brief) : null;
+  const strategyValidation = strategy
+    ? validateStrategy(strategy, candidates, brief)
+    : { outputs: null, reasons: [strategist ? "模型未返回可解析策略" : "未配置策略模型"] };
+  const strategicOutputs = strategyValidation.outputs;
+  logCampaign(strategicOutputs ? "info" : "warn", "strategy.validation.completed", {
+    jobId: job.id,
+    portraitId: portrait.id,
+    briefId: brief.id,
+    accepted: Boolean(strategicOutputs),
+    reasons: strategyValidation.reasons,
+  });
   const selectedOutputs = strategicOutputs ?? deterministicOutputs(candidates, brief);
   const narrationResult = await attachNarration(
     selectedOutputs,
@@ -405,5 +494,13 @@ export async function planCampaign(
       : { mode: "deterministic" },
     degradedReasons,
   };
-  return persistCampaign(inputPlan);
+  const campaign = persistCampaign(inputPlan);
+  logCampaign(degradedReasons.length ? "warn" : "info", "planning.completed", {
+    jobId: job.id,
+    campaignId: campaign.id,
+    generationMode: campaign.generation.mode,
+    outputCount: campaign.outputs.length,
+    degradedReasons,
+  });
+  return campaign;
 }

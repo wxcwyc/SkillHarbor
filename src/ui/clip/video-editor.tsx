@@ -1519,8 +1519,7 @@ export function VideoEditor({
     setEntityConfirmed(Boolean(confirmation));
     const value = confirmation as { entity?: { label?: string } } | null;
     setConfirmedEntityLabel(value?.entity?.label ?? "");
-    if (confirmation) onWorkflowStageRequest?.("portrait");
-  }, [onWorkflowStageRequest]);
+  }, []);
 
   const handlePortraitStatusChange = useCallback((portrait: VideoPortraitPanelValue | null) => {
     setActivePortrait(portrait);
@@ -2186,6 +2185,7 @@ export function VideoEditor({
                   analysisId={activeAnalysisId}
                   analysisBundle={analysisBundle}
                   onConfirmationChange={handleConfirmationChange}
+                  onConfirmed={() => onWorkflowStageRequest?.("portrait")}
                 />
               ) : null}
             </section>

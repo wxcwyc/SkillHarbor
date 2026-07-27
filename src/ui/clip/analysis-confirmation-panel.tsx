@@ -92,10 +92,12 @@ export function AnalysisConfirmationPanel({
   analysisId,
   analysisBundle,
   onConfirmationChange,
+  onConfirmed,
 }: {
   analysisId?: string;
   analysisBundle?: VideoAnalysisBundle | null;
   onConfirmationChange?: (confirmation: Confirmation | null) => void;
+  onConfirmed?: (confirmation: Confirmation) => void;
 }) {
   const [payload, setPayload] = useState<Payload | null>(null);
   const [contentType, setContentType] = useState("unknown");
@@ -158,6 +160,7 @@ export function AnalysisConfirmationPanel({
       if (!response.ok || !body.confirmation) throw new Error(body.error ?? "确认失败");
       setConfirmation(body.confirmation);
       onConfirmationChange?.(body.confirmation);
+      onConfirmed?.(body.confirmation);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "确认失败");
     } finally {

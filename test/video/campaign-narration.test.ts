@@ -222,4 +222,40 @@ describe("campaign narration", () => {
     expect(result.mode).toBe("llm");
     expect(result.narration.at(-1)?.text).toContain(brief.cta);
   });
+
+  test("fits slightly overlong LLM copy to clip budgets without replacing it with fallback copy", async () => {
+    const { candidates, portrait, brief } = fixture();
+    const write = vi.fn().mockResolvedValueOnce([
+      {
+        candidateId: candidates[0]!.id,
+        text: "木制坡道从草地一直伸进高大的攻城装置，角色越往里走，梁柱越压近镜头，这个短暂入口已经把中世纪据点的重量和第一次踏入未知区域的期待同时立了起来。",
+      },
+      {
+        candidateId: candidates[1]!.id,
+        text: "沿着石板路向城墙推进，路面、山坡和建筑的距离变化，让这片区域真正有了可探索的尺度。",
+      },
+      {
+        candidateId: candidates[2]!.id,
+        text: "登上瞭望台再转向中央火盆，这次探索终于有了一个安静但完整的停点。想看更多实机探索，继续关注。",
+      },
+    ]);
+
+    const result = await generateCampaignNarration({
+      candidates,
+      portrait,
+      brief,
+      angle: "探索氛围",
+      targetPlatform: "douyin",
+    }, write);
+
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(result.mode).toBe("llm");
+    expect(result.narration[0]!.text).toContain("木制坡道");
+    expect(result.narration.at(-1)!.text).toContain(brief.cta);
+    result.narration.forEach((item, index) => {
+      expect([...item.text.replace(/[，。！？；：“”《》]/g, "")].length).toBeLessThanOrEqual(
+        narrationCharacterBudget(candidates[index]!),
+      );
+    });
+  });
 });

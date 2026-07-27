@@ -5,6 +5,7 @@ import { listCampaignPlans } from "../../../../src/video/campaign/store";
 import { refreshCampaignPlanStaleness } from "../../../../src/video/campaign/staleness";
 import { listOutputPlans } from "../../../../src/video/output-plan/store";
 import { queueOutputPlanVoiceovers } from "../../../../src/video/voiceover/generation";
+import { logCampaign } from "../../../../src/video/campaign/log";
 
 export const runtime = "nodejs";
 
@@ -37,6 +38,12 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ campaign }, { status: 201 });
   } catch (error) {
+    logCampaign("error", "planning.request.failed", {
+      jobId,
+      videoPortraitId,
+      creativeBriefId,
+      error: error instanceof Error ? error.message : "Campaign planning failed",
+    });
     return NextResponse.json({ error: "campaign_planning_failed", message: error instanceof Error ? error.message : "Campaign planning failed" }, { status: 409 });
   }
 }

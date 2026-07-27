@@ -16,6 +16,8 @@ afterEach(() => {
 describe("AnalysisConfirmationPanel", () => {
   test("shows classification reasons and confirms a selected entity candidate", async () => {
     const fetchMock = vi.mocked(fetch);
+    const onConfirmationChange = vi.fn();
+    const onConfirmed = vi.fn();
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
       analysisId: "analysis_1",
       classification: {
@@ -53,7 +55,7 @@ describe("AnalysisConfirmationPanel", () => {
       entityProfile: { canonicalName: "Valorant" },
     }), { status: 200, headers: { "content-type": "application/json" } }));
 
-    render(<AnalysisConfirmationPanel analysisId="analysis_1" analysisBundle={{
+    render(<AnalysisConfirmationPanel analysisId="analysis_1" onConfirmationChange={onConfirmationChange} onConfirmed={onConfirmed} analysisBundle={{
       assetId: "video_asset_1",
       metadata: { title: "Valorant", durationMs: 60_000, source: "local" },
       signals: [{ kind: "sceneChange", startMs: 10_000, endMs: 11_000, score: 0.8 }],
@@ -115,6 +117,7 @@ describe("AnalysisConfirmationPanel", () => {
     expect(screen.getByText(/无法确认对手段位/)).toBeInTheDocument();
     expect(screen.getByText(/画面帧 1/)).toBeInTheDocument();
     expect(screen.getByText(/缺失时段 0:30-1:00/)).toBeInTheDocument();
+    expect(onConfirmed).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "确认视频信息" }));
 
     await waitFor(() => {
@@ -130,6 +133,47 @@ describe("AnalysisConfirmationPanel", () => {
       entityType: "game",
     }));
     expect(await screen.findByText("已确认 Valorant")).toBeInTheDocument();
+    expect(onConfirmed).toHaveBeenCalledWith(expect.objectContaining({
+      entity: { label: "Valorant" },
+    }));
+  });
+
+  test("restores an existing confirmation without treating it as a new user confirmation", async () => {
+    const onConfirmationChange = vi.fn();
+    const onConfirmed = vi.fn();
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+      analysisId: "analysis_existing",
+      classification: {
+        contentType: "game",
+        confidence: 0.9,
+        reasons: ["已确认游戏内容"],
+      },
+      candidates: [{
+        candidateId: "candidate:bellwright",
+        label: "颂钟长鸣",
+        entityType: "game",
+        confidence: 0.9,
+        sourceKinds: ["supporting_context"],
+      }],
+      confirmation: {
+        entity: { label: "颂钟长鸣" },
+        reuseScope: "entity",
+      },
+    }), { status: 200, headers: { "content-type": "application/json" } }));
+
+    render(
+      <AnalysisConfirmationPanel
+        analysisId="analysis_existing"
+        onConfirmationChange={onConfirmationChange}
+        onConfirmed={onConfirmed}
+      />,
+    );
+
+    expect(await screen.findByText("已确认 颂钟长鸣")).toBeInTheDocument();
+    expect(onConfirmationChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      entity: { label: "颂钟长鸣" },
+    }));
+    expect(onConfirmed).not.toHaveBeenCalled();
   });
 
   test("derives the entity type when the user corrects the content type", async () => {

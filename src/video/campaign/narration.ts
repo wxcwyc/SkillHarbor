@@ -2,6 +2,7 @@ import type { CreativeBrief } from "../brief/types";
 import type { CampaignCandidate } from "../candidates/types";
 import type { VideoPortrait } from "../portrait/types";
 import type { VideoSource } from "../types";
+import { campaignTextPreview, logCampaign } from "./log";
 
 export type CampaignNarrationItem = {
   candidateId: string;
@@ -89,6 +90,28 @@ function fitSentence(value: string, maxChars: number, suffix = "") {
   const bodyBudget = Math.max(1, maxChars - suffixLength);
   const body = compact(value.replace(/[。！？]+$/g, ""), bodyBudget);
   return `${ensureSentence(body)}${cleanSuffix ? ensureSentence(cleanSuffix) : ""}`;
+}
+
+function fitGeneratedNarration(
+  narration: CampaignNarrationItem[],
+  candidates: CampaignCandidate[],
+  portrait: VideoPortrait,
+  brief: CreativeBrief,
+) {
+  if (narration.length !== candidates.length) return narration;
+  const cta = campaignNarrationCta(portrait, brief);
+  return narration.map((item, index) => {
+    const candidate = candidates[index];
+    if (!candidate || item.candidateId !== candidate.id) return item;
+    const maxChars = narrationCharacterBudget(candidate);
+    if (contentLength(item.text) <= maxChars) return item;
+    const preserveCta = index === candidates.length - 1 && item.text.includes(cta);
+    const body = preserveCta ? item.text.replace(cta, "") : item.text;
+    return {
+      ...item,
+      text: fitSentence(body, maxChars, preserveCta ? cta : ""),
+    };
+  });
 }
 
 export function campaignNarrationCta(portrait: VideoPortrait, brief: CreativeBrief) {
@@ -196,32 +219,101 @@ export async function generateCampaignNarration(
   if (writer) {
     let correctionReasons: string[] = [];
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const narration = await writer({
-        ...input,
+      logCampaign("info", "narration.attempt.started", {
+        portraitId: input.portrait.id,
+        briefId: input.brief.id,
+        angle: input.angle,
+        attempt: attempt + 1,
+        candidateCount: input.candidates.length,
         correctionReasons,
-        clipBudgets: input.candidates.map((candidate) => ({
-          candidateId: candidate.id,
-          durationMs: candidate.endMs - candidate.startMs,
-          maxChineseChars: narrationCharacterBudget(candidate),
-        })),
-      }).catch(() => null);
+      });
+      let narration: CampaignNarrationItem[] | null = null;
+      try {
+        narration = await writer({
+          ...input,
+          correctionReasons,
+          clipBudgets: input.candidates.map((candidate) => ({
+            candidateId: candidate.id,
+            durationMs: candidate.endMs - candidate.startMs,
+            maxChineseChars: narrationCharacterBudget(candidate),
+          })),
+        });
+      } catch (error) {
+        logCampaign("warn", "narration.writer.failed", {
+          portraitId: input.portrait.id,
+          briefId: input.brief.id,
+          angle: input.angle,
+          attempt: attempt + 1,
+          error: error instanceof Error ? error.message : "unknown_error",
+        });
+      }
       if (!narration) {
         correctionReasons = ["模型未返回可解析的解说"];
+        logCampaign("warn", "narration.attempt.empty", {
+          portraitId: input.portrait.id,
+          briefId: input.brief.id,
+          angle: input.angle,
+          attempt: attempt + 1,
+        });
         continue;
       }
-      const validation = validateCampaignNarration({
+      const fittedNarration = fitGeneratedNarration(
         narration,
+        input.candidates,
+        input.portrait,
+        input.brief,
+      );
+      const validation = validateCampaignNarration({
+        narration: fittedNarration,
         candidates: input.candidates,
         portrait: input.portrait,
         brief: input.brief,
       });
-      if (validation.ok) return { narration, mode: "llm" };
+      if (validation.ok) {
+        logCampaign("info", "narration.attempt.accepted", {
+          portraitId: input.portrait.id,
+          briefId: input.brief.id,
+          angle: input.angle,
+          attempt: attempt + 1,
+          segments: fittedNarration.map((item, index) => ({
+            candidateId: item.candidateId,
+            characters: contentLength(item.text),
+            budget: narrationCharacterBudget(input.candidates[index]!),
+            preview: campaignTextPreview(item.text),
+          })),
+        });
+        return { narration: fittedNarration, mode: "llm" };
+      }
       correctionReasons = validation.reasons;
+      logCampaign("warn", "narration.attempt.rejected", {
+        portraitId: input.portrait.id,
+        briefId: input.brief.id,
+        angle: input.angle,
+        attempt: attempt + 1,
+        reasons: validation.reasons,
+        segments: fittedNarration.map((item, index) => ({
+          candidateId: item.candidateId,
+          characters: contentLength(item.text),
+          budget: input.candidates[index] ? narrationCharacterBudget(input.candidates[index]!) : null,
+          preview: campaignTextPreview(item.text),
+        })),
+      });
     }
   }
 
+  const fallback = buildDeterministicNarration(input);
+  logCampaign("warn", "narration.fallback.used", {
+    portraitId: input.portrait.id,
+    briefId: input.brief.id,
+    angle: input.angle,
+    reason: writer ? "llm_narration_validation_failed" : "llm_narration_unavailable",
+    segments: fallback.map((item) => ({
+      candidateId: item.candidateId,
+      preview: campaignTextPreview(item.text),
+    })),
+  });
   return {
-    narration: buildDeterministicNarration(input),
+    narration: fallback,
     mode: "deterministic",
     degradedReason: writer ? "llm_narration_validation_failed" : "llm_narration_unavailable",
   };
