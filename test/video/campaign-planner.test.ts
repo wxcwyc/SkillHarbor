@@ -14,7 +14,6 @@ vi.mock("../../src/llm/provider", () => ({
 }));
 
 import { createCreativeBrief } from "../../src/video/brief/service";
-import { platformLabel } from "../../src/video/brief/presentation";
 import { __resetCreativeBriefStoreForTests, confirmCreativeBrief } from "../../src/video/brief/store";
 import { planCampaign } from "../../src/video/campaign/planner";
 import { refreshCampaignPlanStaleness } from "../../src/video/campaign/staleness";
@@ -131,12 +130,9 @@ describe("campaign planner", () => {
     expect(options.systemPrompt).toContain("抖音、TikTok");
     expect(options.systemPrompt).toContain(brief.tone);
     expect(options.systemPrompt).toContain(brief.cta);
-    expect(options.systemPrompt).toContain("钩子");
-    expect(options.systemPrompt).toContain("价值推进");
-    expect(options.systemPrompt).toContain("证明或情绪");
-    expect(options.systemPrompt).toContain("承接");
-    expect(options.systemPrompt).toContain("禁止逐镜头复述");
-    expect(options.systemPrompt).toContain("禁止编造");
+    expect(options.systemPrompt).toContain("只负责选择和排序候选片段");
+    expect(options.systemPrompt).toContain("不写解说文案");
+    expect(options.systemPrompt).toContain("开场、推进和收束");
   });
 
   test("builds brief-aware fallback narration without repeating candidate titles or reasons", async () => {
@@ -148,10 +144,9 @@ describe("campaign planner", () => {
 
     for (const output of campaign.outputs) {
       const script = output.narration!.map((item) => item.text).join("");
-      expect(script).toContain(brief.audience);
       expect(script).toContain(brief.cta);
-      expect(script).toContain(output.angle);
-      expect(script).toContain(platformLabel(output.targetPlatform));
+      expect(script).toContain("Valorant");
+      expect(script).not.toMatch(/关键价值|完成承接|自然承接|价值推进|支撑表达|眼前变化/);
       for (const clip of output.timeline) {
         expect(script).not.toContain(clip.title);
         expect(script).not.toContain(clip.reason);
@@ -204,7 +199,7 @@ describe("campaign planner", () => {
           storyline: ["关键决策", "操作证明", "结果"], caption: "残局不是只看枪法", cta: brief.cta,
           narration: [
             { candidateId: candidates[1]!.id, text: "先看这个关键决策。" },
-            { candidateId: candidates[2]!.id, text: "随后用操作完成结果证明。" },
+            { candidateId: candidates[2]!.id, text: `随后用操作完成结果证明。${brief.cta}。` },
           ],
         }],
       }),
@@ -214,7 +209,7 @@ describe("campaign planner", () => {
     expect(campaign.outputs[0]).toMatchObject({ angle: "残局决策拆解", caption: "残局不是只看枪法" });
     expect(campaign.outputs[0]!.narration).toEqual([
       { candidateId: campaign.outputs[0]!.timeline[0]!.candidateId, text: "先看这个关键决策。" },
-      { candidateId: campaign.outputs[0]!.timeline[1]!.candidateId, text: "随后用操作完成结果证明。" },
+      { candidateId: campaign.outputs[0]!.timeline[1]!.candidateId, text: `随后用操作完成结果证明。${brief.cta}。` },
     ]);
     expect(campaign.outputs[0]!.timeline[0]!.sourceAssetId).toBe("video_asset_1");
   });
@@ -236,8 +231,12 @@ describe("campaign planner", () => {
       }),
     });
 
-    expect(campaign.generation.mode).toBe("deterministic");
-    expect(campaign.degradedReasons).toContain("llm_strategy_validation_failed");
+    expect(campaign.generation.mode).toBe("llm");
+    expect(campaign.degradedReasons).toContain("llm_narration_unavailable");
+    expect(campaign.outputs[0]!.timeline.map((clip) => clip.candidateId)).toEqual([
+      expect.stringContaining("_2"),
+      expect.stringContaining("_3"),
+    ]);
   });
 
   test("rejects result claims when selected candidates have no proof or payoff evidence", async () => {
@@ -257,8 +256,8 @@ describe("campaign planner", () => {
       }),
     });
 
-    expect(campaign.generation.mode).toBe("deterministic");
-    expect(campaign.degradedReasons).toContain("llm_strategy_validation_failed");
+    expect(campaign.generation.mode).toBe("llm");
+    expect(campaign.degradedReasons).toContain("llm_narration_unavailable");
     expect(campaign.outputs[0]!.narration!.map((item) => item.text).join("")).not.toMatch(/证明|验证|结果/);
   });
 
@@ -313,14 +312,8 @@ describe("campaign planner", () => {
     expect(output.narration!.map((item) => item.candidateId)).toEqual(
       output.timeline.map((clip) => clip.candidateId),
     );
-    expect(output.narration![0]!.text).toContain("关注");
-    output.timeline.forEach((clip, index) => {
-      if (index === 0) return;
-      if (clip.role === "action") expect(output.narration![index]!.text).toContain("推进");
-      if (clip.role === "transition") expect(output.narration![index]!.text).toContain("承接");
-    });
     expect(output.narration!.at(-1)!.text).toContain(brief.cta);
-    expect(script).not.toMatch(/证明|回应|结果已验证|得到验证|可验证的结果/);
+    expect(script).not.toMatch(/证明|回应|结果已验证|得到验证|可验证的结果|关键价值|完成承接|自然承接/);
   });
 
   test("rejects unknown candidate IDs from the LLM and falls back deterministically", async () => {

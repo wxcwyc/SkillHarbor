@@ -1336,7 +1336,7 @@ describe("VideoEditor", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("视频预览")).toHaveProperty("currentTime", 12);
     });
-    expect(await screen.findByText("r1")).toBeInTheDocument();
+    expect(await screen.findByText(/修订 r1/)).toBeInTheDocument();
     fireEvent.click(screen.getByTitle("禁用"));
     await waitFor(() => {
       const save = fetchMock.mock.calls.find(([input, request]) => input.toString() === "/api/video/output-plans/output_2" && request?.method === "PATCH");
@@ -1364,7 +1364,7 @@ describe("VideoEditor", () => {
       expect(screen.getByRole("region", { name: "AI 配音设置" })).toHaveTextContent("等待生成");
     }, { timeout: 2_000 });
 
-    expect(screen.getByText(/历史方案 1/)).toBeInTheDocument();
+    expect(screen.getByText(/共 2 个输出/)).toBeInTheDocument();
     fireEvent.click(screen.getByText("输出操作"));
     expect(screen.getByRole("button", { name: "复制输出" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "删除输出" })).toBeInTheDocument();

@@ -261,6 +261,7 @@ export function VideoEditor({
   const [deletedOutputIds, setDeletedOutputIds] = useState<string[]>([]);
   const [outputVersions, setOutputVersions] = useState<OutputPlanVersion[]>([]);
   const [outputSaveState, setOutputSaveState] = useState<SaveState>("idle");
+  const [narrationRewriteBusy, setNarrationRewriteBusy] = useState(false);
   const [subtitleText, setSubtitleText] = useState("");
   const [narrationText, setNarrationText] = useState("");
   const [subtitleStyle, setSubtitleStyle] = useState<"clean" | "emphasis" | "minimal">("clean");
@@ -1476,6 +1477,44 @@ export function VideoEditor({
       .catch((error) => setGenerateError(error instanceof Error ? error.message : "AI 配音排队失败"));
   }, [requestVoiceoverGeneration]);
 
+  const rewriteNarration = useCallback(async () => {
+    setNarrationRewriteBusy(true);
+    setGenerateError(null);
+    try {
+      if (outputSaveTimerRef.current) {
+        clearTimeout(outputSaveTimerRef.current);
+        outputSaveTimerRef.current = null;
+        const pending = outputPlanRef.current;
+        if (pending) {
+          const sequence = ++outputSaveSequenceRef.current;
+          const editToken = outputLocalEditTokenRef.current;
+          outputSaveQueueRef.current = outputSaveQueueRef.current.then(() => persistOutputPlan(pending, sequence, editToken));
+        }
+      }
+      await outputSaveQueueRef.current;
+      const current = outputPlanRef.current;
+      if (!current) return;
+      const requestedPlanId = current.id;
+      const response = await fetch(`/api/video/output-plans/${encodeURIComponent(requestedPlanId)}/narration`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedRevision: current.revision }),
+      });
+      const body = await response.json() as { outputPlan?: OutputPlan; error?: string };
+      if (!response.ok || !body.outputPlan) throw new Error(body.error ?? "整条解说重写失败");
+      if (outputPlanRef.current?.id !== requestedPlanId) return;
+      syncOutputPlanState(body.outputPlan);
+      const narrationIds = body.outputPlan.timeline.narration.map((item) => item.id);
+      if (narrationIds.length) {
+        await requestVoiceoverGeneration(body.outputPlan.id, body.outputPlan.revision, narrationIds);
+      }
+    } catch (error) {
+      setGenerateError(error instanceof Error ? error.message : "整条解说重写失败");
+    } finally {
+      setNarrationRewriteBusy(false);
+    }
+  }, [persistOutputPlan, requestVoiceoverGeneration, syncOutputPlanState]);
+
   const handleConfirmationChange = useCallback((confirmation: unknown) => {
     setEntityConfirmed(Boolean(confirmation));
     const value = confirmation as { entity?: { label?: string } } | null;
@@ -1826,7 +1865,14 @@ export function VideoEditor({
         {showEditingTools ? <VideoClipBin enabledCount={enabledClips.length} totalCount={clips.length}>
           {isGenericAsset && activeOutputPlan ? (
             <section className="videoops-output-actions" aria-label="当前输出操作">
-              <div><span>当前方案</span><strong>{activeOutputPlan.angle}</strong><small>历史方案 {campaigns.length} · 共 {outputCount} 个输出</small></div>
+              <div>
+                <span>当前方案</span>
+                <strong>{activeOutputPlan.angle}</strong>
+                <small>
+                  {outputSaveState === "saving" ? "自动保存中" : outputSaveState === "saved" ? "已自动保存" : outputSaveState === "error" ? "保存失败" : `修订 r${activeOutputPlan.revision}`}
+                  {" · "}共 {outputCount} 个输出
+                </small>
+              </div>
               <details className="videoops-output-menu">
                 <summary>输出操作</summary>
                 <div>
@@ -1879,7 +1925,7 @@ export function VideoEditor({
                   style={{
                     ...s.clipRow,
                     opacity: clip.enabled ? 1 : 0.42,
-                    background: clip.id === selectedClipId ? "rgba(191,90,54,0.16)" : "transparent"
+                    background: clip.id === selectedClipId ? "rgba(47,191,144,0.12)" : "transparent"
                   }}
                   onClick={() => handleSelectClip(clip)}
                   onDragStart={(event) => event.dataTransfer.setData("text/plain", clip.id)}
@@ -1972,7 +2018,7 @@ export function VideoEditor({
               </div>
             )}
           </div>
-          {isGenericAsset && outputPreviewItems.length ? (
+          {isGenericAsset && showEditingTools && outputPreviewItems.length ? (
             <OutputPreviewStrip
               items={outputPreviewItems}
               activeId={selectedOutputId}
@@ -1980,24 +2026,6 @@ export function VideoEditor({
               onSelect={selectOutputPreview}
             />
           ) : null}
-          <div className="videoops-preview-footer" style={s.previewFooter}>
-            <div>
-              <span style={s.previewLabel}>当前片段</span>
-              <strong style={s.previewTitle}>{selectedClip?.title ?? "未选择片段"}</strong>
-            </div>
-            <div style={s.previewTime}>
-              {activeOutputPlan
-                ? `成片 ${fmtMs(compositionCurrentMs)} / ${fmtMs(compositionDurationMs)}`
-                : selectedClip
-                  ? `${fmtMs(selectedClip.startMs)} - ${fmtMs(selectedClip.endMs)}`
-                  : fmtMs(currentMs)}
-            </div>
-            {activeOutputPlan ? (
-              <div style={s.editActions}>
-                <span style={s.saveIndicator}>{outputSaveState === "saving" ? "自动保存中" : outputSaveState === "saved" ? "已自动保存" : outputSaveState === "error" ? "保存失败" : `r${activeOutputPlan.revision}`}</span>
-              </div>
-            ) : null}
-          </div>
         </main>
 
         <VideoEditorInspector
@@ -2057,6 +2085,8 @@ export function VideoEditor({
             }}
             onRetryNarrationVoiceover={retryNarrationVoiceover}
             onRetryAllVoiceovers={retryAllNarrationVoiceovers}
+            onRewriteNarration={() => void rewriteNarration()}
+            narrationRewriteBusy={narrationRewriteBusy}
             onSubtitleAppearanceChange={(value) => applyOutputTimeline({ ...outputPlanRef.current!.timeline, subtitleStyle: value })}
             onBgmUrlChange={setBgmUrl}
             onApplyBgm={applyBgm}
@@ -2388,8 +2418,8 @@ const s: Record<string, React.CSSProperties> = {
     display: "flex",
     flexDirection: "column",
     height: "100vh",
-    background: "#0f0b09",
-    color: "#f0ebe6",
+    background: "#0b0e11",
+    color: "#edf1f4",
     fontFamily: "inherit",
     overflow: "hidden"
   },
@@ -2399,7 +2429,7 @@ const s: Record<string, React.CSSProperties> = {
     gap: 12,
     minHeight: 56,
     padding: "0 16px",
-    background: "#18120f",
+    background: "#14181c",
     borderBottom: "1px solid rgba(255,255,255,0.07)",
     flexShrink: 0
   },
@@ -2438,7 +2468,7 @@ const s: Record<string, React.CSSProperties> = {
     fontSize: 13,
     fontWeight: 600,
     color: "#fff",
-    background: "#bf5a36",
+    background: "#2fbf90",
     border: "none",
     borderRadius: 6,
     fontFamily: "inherit"
@@ -2485,7 +2515,7 @@ const s: Record<string, React.CSSProperties> = {
     flexDirection: "column",
     alignItems: "center",
     justifyContent: "center",
-    background: "#080604",
+    background: "#080a0d",
     overflow: "hidden",
     minWidth: 0,
     position: "relative"
@@ -2568,14 +2598,14 @@ const s: Record<string, React.CSSProperties> = {
     padding: 28,
     border: "1px solid rgba(255,255,255,0.12)",
     borderRadius: 12,
-    background: "linear-gradient(135deg, rgba(191,90,54,0.18), rgba(255,255,255,0.04))",
+    background: "#11161a",
     textAlign: "center"
   },
   assetPreviewLabel: {
     padding: "4px 9px",
     borderRadius: 999,
-    background: "rgba(191,90,54,0.16)",
-    color: "#e8a07d",
+    background: "rgba(47,191,144,0.14)",
+    color: "#77ddb9",
     fontSize: 12,
     fontWeight: 700
   },

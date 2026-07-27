@@ -91,6 +91,8 @@ function props(tab: "AI 配音" | "解说字幕" | "BGM") {
     onVoiceSettingsChange: vi.fn(),
     onRetryNarrationVoiceover: vi.fn(),
     onRetryAllVoiceovers: vi.fn(),
+    onRewriteNarration: vi.fn(),
+    narrationRewriteBusy: false,
     onSubtitleAppearanceChange: vi.fn(),
     onBgmUrlChange: vi.fn(),
     onApplyBgm: vi.fn(),
@@ -137,6 +139,31 @@ describe("VideoEditorOutputPanel", () => {
     expect(screen.getByLabelText("解说字幕文本")).toBeInTheDocument();
     expect(screen.queryByLabelText("字幕文本")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("解说文本")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "重写整条解说" })).toBeInTheDocument();
+  });
+
+  test("rewrites the whole narration from the confirmed strategy without changing clips", () => {
+    const value = props("解说字幕");
+    value.plan.timeline.clips = [{
+      id: "clip_1",
+      candidateId: "candidate_1",
+      sourceAssetId: "asset_1",
+      videoPortraitId: "portrait_1",
+      portraitTimelineUnitIds: ["unit_1"],
+      evidenceIds: ["evidence_1"],
+      startMs: 0,
+      endMs: 5_000,
+      role: "hook",
+      title: "开场片段",
+      reason: "建立内容",
+      riskFlags: [],
+      enabled: true,
+    }];
+    render(<VideoEditorOutputPanel {...value} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "重写整条解说" }));
+
+    expect(value.onRewriteNarration).toHaveBeenCalledOnce();
   });
 
   test("previews the same narration-caption text with the selected AI voice", async () => {

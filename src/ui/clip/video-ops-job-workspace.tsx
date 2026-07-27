@@ -25,6 +25,15 @@ type Props = {
   initialStage?: VideoOpsStage;
 };
 
+const STAGE_META: Record<VideoOpsStage, { title: string; description: string }> = {
+  source_context: { title: "素材与资料", description: "检查源视频并补充可靠上下文" },
+  analysis: { title: "内容分析", description: "理解字幕、声音与关键画面" },
+  portrait: { title: "视频画像", description: "确认内容价值与可用片段" },
+  slices: { title: "内容切片", description: "选择并微调源片段范围" },
+  campaign: { title: "运营策略", description: "确定受众、平台与输出方向" },
+  edit: { title: "成片编辑", description: "预览方案并完成字幕、配音与音乐" },
+};
+
 export function VideoOpsJobWorkspace({
   initialJob: job,
   initialSourceAssets: sourceAssets,
@@ -41,6 +50,7 @@ export function VideoOpsJobWorkspace({
     [selectedAssetId, sourceAssets],
   );
   const selectedWorkflow = selectedAsset ? workflowByAsset[selectedAsset.id] : undefined;
+  const stageMeta = STAGE_META[stage];
 
   const handleWorkflowStateChange = useCallback((assetId: string, state: VideoEditorWorkflowState) => {
     setWorkflowByAsset((current) => ({ ...current, [assetId]: state }));
@@ -58,17 +68,17 @@ export function VideoOpsJobWorkspace({
   }
 
   return (
-    <div className="videoops-job-root">
+    <div className={`videoops-job-root is-stage-${stage}`} data-stage={stage}>
       <header className="videoops-job-header">
         <div className="videoops-job-heading">
-          <p className="videoops-job-kicker">VideoOps</p>
-          <h1>视频运营工作台</h1>
+          <p className="videoops-job-kicker">VideoOps / {stageMeta.title}</p>
+          <h1>{stageMeta.title}</h1>
+          <p className="videoops-job-description">{stageMeta.description}</p>
         </div>
         <dl className="videoops-job-meta">
-          <div><dt>作业</dt><dd>{job.id}</dd></div>
-          <div><dt>状态</dt><dd>{job.status}</dd></div>
-          <div><dt>目标</dt><dd>{job.objective ?? "待设置"}</dd></div>
-          <div><dt>渠道</dt><dd>{job.targetPlatform ?? "待设置"}</dd></div>
+          <div><dt>素材</dt><dd>{selectedAsset?.title ?? selectedAsset?.id ?? "待选择"}</dd></div>
+          <div><dt>进度</dt><dd>{STAGE_META[stage].title}</dd></div>
+          <div className="videoops-job-id"><dt>作业</dt><dd>{job.id}</dd></div>
         </dl>
       </header>
 

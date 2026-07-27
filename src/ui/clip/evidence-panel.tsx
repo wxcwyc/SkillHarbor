@@ -139,13 +139,14 @@ export function EvidencePanel({ jobId, assetId, analysisId }: Props) {
       {error ? <p style={s.error}>{error}</p> : null}
       <div style={s.list}>
         {items.map((item) => (
-          <article key={item.id} style={s.item}>
-            <div style={s.itemHead}>
+          <details key={item.id} style={s.item}>
+            <summary style={s.itemHead}>
               <span>{item.sourceTitle ?? item.factKind}</span>
-              <button type="button" aria-label={`停用 ${item.sourceTitle ?? item.factKind}`} style={s.deactivate} onClick={() => void deactivate(item)}>停用</button>
-            </div>
+              <span style={s.expandLabel}>查看</span>
+            </summary>
             <p style={s.itemText}>{item.text}</p>
-          </article>
+            <button type="button" aria-label={`停用 ${item.sourceTitle ?? item.factKind}`} style={s.deactivate} onClick={() => void deactivate(item)}>停用资料</button>
+          </details>
         ))}
       </div>
     </section>
@@ -158,14 +159,15 @@ const s: Record<string, React.CSSProperties> = {
   textarea: { minHeight: 68, resize: "vertical", borderRadius: 4, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(0,0,0,0.2)", color: "inherit", padding: 8, fontSize: 12 },
   input: { height: 30, borderRadius: 4, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(0,0,0,0.2)", color: "inherit", padding: "0 8px", fontSize: 12 },
   controls: { display: "flex", gap: 6 },
-  select: { flex: 1, minWidth: 0, height: 30, borderRadius: 4, background: "#201814", color: "inherit", border: "1px solid rgba(255,255,255,0.12)", fontSize: 12 },
+  select: { flex: 1, minWidth: 0, height: 30, borderRadius: 4, background: "#0d1216", color: "inherit", border: "1px solid rgba(255,255,255,0.12)", fontSize: 12 },
   fileButton: { display: "flex", alignItems: "center", padding: "0 8px", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 4, fontSize: 11, cursor: "pointer" },
   fileName: { fontSize: 11, color: "rgba(255,255,255,0.45)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
-  addButton: { height: 30, border: 0, borderRadius: 4, background: "#bf5a36", color: "white", fontWeight: 600, cursor: "pointer" },
+  addButton: { height: 32, border: "1px solid rgba(54,201,154,0.42)", borderRadius: 4, background: "rgba(54,201,154,0.16)", color: "#9ce8cc", fontWeight: 700, cursor: "pointer" },
   error: { margin: 0, color: "#ef8e82", fontSize: 11 },
   list: { display: "flex", flexDirection: "column", gap: 6 },
-  item: { border: "1px solid rgba(255,255,255,0.08)", borderRadius: 4, padding: 8, background: "rgba(255,255,255,0.035)" },
-  itemHead: { display: "flex", justifyContent: "space-between", gap: 8, fontSize: 11, color: "rgba(255,255,255,0.5)" },
+  item: { border: "1px solid rgba(255,255,255,0.08)", borderRadius: 4, padding: 9, background: "rgba(255,255,255,0.035)" },
+  itemHead: { display: "flex", justifyContent: "space-between", gap: 8, fontSize: 11, color: "rgba(255,255,255,0.72)", cursor: "pointer" },
+  expandLabel: { color: "#77ddb9", fontSize: 10 },
   itemText: { margin: "6px 0 0", fontSize: 12, lineHeight: 1.45, color: "rgba(255,255,255,0.72)" },
-  deactivate: { border: 0, padding: 0, background: "transparent", color: "rgba(255,255,255,0.4)", cursor: "pointer", fontSize: 11 },
+  deactivate: { marginTop: 8, border: 0, padding: 0, background: "transparent", color: "rgba(255,255,255,0.45)", cursor: "pointer", fontSize: 11 },
 };

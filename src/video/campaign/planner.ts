@@ -13,6 +13,12 @@ import { createCampaignPlan } from "./store";
 import type { CampaignOutputPlan, CampaignTimelineClip, CreateCampaignPlanInput } from "./types";
 import { createOutputPlansForCampaign } from "../output-plan/store";
 import { resolveVideoOpsLlmConnection } from "../llm-connection";
+import {
+  campaignNarrationCta,
+  generateCampaignNarration,
+  validateCampaignNarration,
+  type CampaignNarrationWriter,
+} from "./narration";
 
 export type CampaignStrategyOutput = {
   angle: string;
@@ -44,6 +50,7 @@ type CampaignStrategyInput = {
 
 type CampaignPlannerDependencies = {
   strategize?: (input: CampaignStrategyInput) => Promise<CampaignStrategyResult | null>;
+  narrate?: CampaignNarrationWriter;
 };
 
 function configuredStrategist(): CampaignPlannerDependencies["strategize"] {
@@ -79,16 +86,74 @@ function configuredStrategist(): CampaignPlannerDependencies["strategize"] {
       systemPrompt: [
         "你是视频运营策略规划器。只可使用输入中提供的 candidate id、平台和事实。",
         `本次 CreativeBrief：运营目标=${objectiveLabel(input.brief.objective)}；目标受众=${input.brief.audience}；目标平台=${input.brief.targetPlatforms.map(platformLabel).join("、")}；表达语气=${input.brief.tone}；CTA=${input.brief.cta}。`,
-        "输出 JSON {outputs:[{angle,hypothesis,targetPlatform,candidateIds,hook,storyline,narration:[{candidateId,text}],caption,cta}]}。",
-        "narration 必须为中文，并严格按 candidateIds 顺序，为整条成片写一套连续的运营解说：开头建立钩子，中段完成价值推进，以证据证明或情绪推进支撑表达，段落之间自然承接，结尾落到 CTA。",
-        "解说必须服务 CreativeBrief 的运营目标、目标受众、目标平台和表达语气，适合作为画面字幕和 AI 配音。",
-        "禁止逐镜头复述候选画面，禁止把 candidate 的 title/reason 依次改写成流水账，禁止编造视频中未发生的事实。",
+        "输出 JSON {outputs:[{angle,hypothesis,targetPlatform,candidateIds,hook,storyline,caption,cta}]}。",
+        "这里只负责选择和排序候选片段，不写解说文案。候选顺序应形成开场、推进和收束。",
         "不得创造或修改候选 ID、时间、来源资产和证据。输出数量必须等于 Brief.outputCount。",
       ].join("\n"),
       usageSource: "llm.video_campaign",
     });
     if (!result.ok || !result.data?.outputs) return null;
     return { outputs: result.data.outputs, provider: "openai", model: result.model ?? model };
+  };
+}
+
+export function configuredCampaignNarrator(): CampaignNarrationWriter | undefined {
+  const connection = resolveVideoOpsLlmConnection();
+  if (!connection) return undefined;
+  return async (input) => {
+    const result = await requestProviderStructuredJson<{ narration?: Array<{ candidateId: string; text: string }> }>({
+      videoPortrait: {
+        summary: input.portrait.summary,
+        contentIdentity: input.portrait.contentIdentity,
+        suitableUses: input.portrait.operationalAssessment?.suitableUses ?? [],
+        unsuitableUses: input.portrait.operationalAssessment?.unsuitableUses ?? [],
+        integrityConstraints: input.portrait.integrityConstraints,
+        risks: input.portrait.risks,
+      },
+      creativeBrief: {
+        objective: objectiveLabel(input.brief.objective),
+        audience: input.brief.audience,
+        targetPlatform: platformLabel(input.targetPlatform),
+        tone: input.brief.tone,
+        cta: campaignNarrationCta(input.portrait, input.brief),
+        angle: input.angle,
+        requiredExpressions: input.brief.requiredExpressions,
+        forbiddenExpressions: input.brief.forbiddenExpressions,
+      },
+      orderedClips: input.candidates.map((candidate, index) => ({
+        order: index + 1,
+        candidateId: candidate.id,
+        durationMs: candidate.endMs - candidate.startMs,
+        maxChineseChars: input.clipBudgets[index]?.maxChineseChars,
+        role: candidate.role,
+        event: candidate.title,
+        editorialUse: candidate.reason,
+        evidenceIds: candidate.evidenceIds,
+        riskFlags: candidate.riskFlags,
+      })),
+      correctionReasons: input.correctionReasons,
+    }, {
+      connection,
+      systemPrompt: [
+        "你是熟悉游戏、产品和知识内容的中文短视频主编。根据已确定的片段顺序，写一套让真实观众愿意继续看的连续解说。",
+        "先在内部确定一个明确观点，整条视频只讲透这个观点：开场给出反差、判断或悬念，中段用画面细节支撑，结尾形成记忆点并自然带出指定 CTA。",
+        "输出 JSON {narration:[{candidateId,text}]}，顺序和数量必须与 orderedClips 完全一致。",
+        "解说不是逐镜头描述，也不是运营报告。每段必须从对应 event 提取至少一个具体视觉锚点，例如地点、物体、界面、人物状态或动作结果，再用它支撑观点。",
+        "不要把 event 或 editorialUse 改写成流水账；不要连续重复 suitableUses、angle 或同一句抽象卖点。要让不了解内部策略的观众一听就懂。",
+        "尊重 orderedClips 的实际顺序；如果片段不是时间顺序，不得使用“接着、随后、最终”等词伪造连续过程。",
+        "只使用视频画像、片段事件和可靠资料中能够支持的事实；禁止把未出现的战斗、任务、胜利、玩法或剧情写进文案。",
+        "每段必须是自然中文口语，并严格遵守 maxChineseChars，适合同时作为画面字幕和 AI 配音。",
+        "禁止出现“关键价值、完成承接、自然承接、价值推进、支撑表达、运营目标、目标受众、逐渐清晰、留下落点”等模板化表达。",
+        "最后一段必须包含 creativeBrief.cta。收到 correctionReasons 时逐项修正，不要解释。",
+      ].join("\n"),
+      usageSource: "llm.video_campaign_narration",
+    });
+    return result.ok && Array.isArray(result.data?.narration)
+      ? result.data.narration.map((item) => ({
+        candidateId: typeof item?.candidateId === "string" ? item.candidateId : "",
+        text: typeof item?.text === "string" ? item.text.trim() : "",
+      }))
+      : null;
   };
 }
 
@@ -126,42 +191,6 @@ function riskNotes(candidates: CampaignCandidate[], brief: CreativeBrief) {
   return unique([...brief.forbiddenExpressions, ...candidates.flatMap((candidate) => candidate.riskFlags)]);
 }
 
-function deterministicNarration(
-  candidates: CampaignCandidate[],
-  brief: CreativeBrief,
-  output: { angle: string; targetPlatform: VideoSource },
-) {
-  const audience = brief.audience;
-  const objective = objectiveLabel(brief.objective);
-  const platform = platformLabel(output.targetPlatform);
-  return candidates.map((candidate, index) => {
-    const isResultRole = candidate.role === "proof" || candidate.role === "payoff";
-    let text: string;
-    if (candidates.length === 1) {
-      text = isResultRole
-        ? `真正值得${audience}关注的，是${output.angle}背后的关键价值；这一段用可验证的${candidate.role === "proof" ? "证据" : "结果"}支撑表达，在${platform}完成${objective}承接。${brief.cta}。`
-        : `真正值得${audience}关注的，是${output.angle}背后的关键价值；围绕当前过程推进表达，在${platform}完成${objective}承接。${brief.cta}。`;
-    } else if (index === 0) {
-      text = `真正值得${audience}关注的，不只是眼前变化，而是${output.angle}背后的关键价值。`;
-    } else if (index === candidates.length - 1) {
-      text = isResultRole
-        ? `这里用可验证的${candidate.role === "proof" ? "证据" : "结果"}支撑核心价值，也让这条${platform}内容完成${objective}承接。${brief.cta}。`
-        : candidate.role === "transition"
-          ? `这一段用自然承接完成${output.angle}的节奏收束，也让这条${platform}内容完成${objective}承接。${brief.cta}。`
-          : `关键过程推进到这里，完成${output.angle}的节奏收束，也让这条${platform}内容完成${objective}承接。${brief.cta}。`;
-    } else if (candidate.role === "proof") {
-      text = "接下来用可验证的证据支撑核心价值，让表达不只停留在判断。";
-    } else if (candidate.role === "payoff") {
-      text = "接下来把前面的价值推进到可见结果，让情绪获得落点。";
-    } else if (candidate.role === "transition") {
-      text = "这一段负责自然承接前后内容，保持信息和情绪连续。";
-    } else {
-      text = "接下来继续推进关键价值与情绪，让前后内容自然承接。";
-    }
-    return { candidateId: candidate.id, text };
-  });
-}
-
 function recommendedVoice(brief: CreativeBrief) {
   if (brief.objective === "growth" || brief.objective === "entertainment") {
     return { language: "zh-CN" as const, voice: "coral", speed: 1.08 };
@@ -173,21 +202,6 @@ function recommendedVoice(brief: CreativeBrief) {
     return { language: "zh-CN" as const, voice: "sage", speed: 0.95 };
   }
   return { language: "zh-CN" as const, voice: "alloy", speed: 0.95 };
-}
-
-function violatesNarrationBoundary(narration: Array<{ text: string }>, selected: CampaignCandidate[]) {
-  const script = narration.map((item) => item.text).join("\n");
-  const hasResultEvidence = selected.some((candidate) => candidate.role === "proof" || candidate.role === "payoff");
-  if (!hasResultEvidence && /证明|验证|证实|结果/.test(script)) return true;
-  return narration.some((item, index) => {
-    const candidate = selected[index];
-    if (!candidate) return true;
-    const text = item.text.replace(/\s+/g, "");
-    return [candidate.title, candidate.reason]
-      .map((value) => value.trim().replace(/\s+/g, ""))
-      .filter(Boolean)
-      .some((source) => text === source || (source.length >= 6 && text.includes(source)));
-  });
 }
 
 function deterministicOutputs(candidates: CampaignCandidate[], brief: CreativeBrief): CampaignOutputPlan[] {
@@ -218,7 +232,7 @@ function deterministicOutputs(candidates: CampaignCandidate[], brief: CreativeBr
       timeline: selected.map(toTimeline),
       hook: `${selected[0]!.title}：从${angleBase}切入`,
       storyline: selected.map((candidate) => candidate.role),
-      narration: deterministicNarration(selected, brief, { angle, targetPlatform: platform }),
+      narration: [],
       voice: recommendedVoice(brief),
       caption: `${angleBase}决定了这段内容的价值`,
       cta: brief.cta,
@@ -249,13 +263,7 @@ function validateStrategy(
         candidateId: typeof item?.candidateId === "string" ? item.candidateId : "",
         text: typeof item?.text === "string" ? item.text.trim() : "",
       }))
-      : deterministicNarration(selected, brief, { angle: output.angle, targetPlatform: output.targetPlatform });
-    if (
-      narration.length !== selected.length ||
-      narration.some((item, narrationIndex) => item.candidateId !== ids[narrationIndex] || !item.text || !/[\u3400-\u9fff]/.test(item.text)) ||
-      new Set(narration.map((item) => item.candidateId)).size !== ids.length ||
-      violatesNarrationBoundary(narration, selected)
-    ) return null;
+      : [];
     const selectedDuration = duration(selected);
     if (selectedDuration < brief.durationRangeMs.min || selectedDuration > brief.durationRangeMs.max) return null;
     const currentSet = new Set(ids);
@@ -285,6 +293,33 @@ function validateStrategy(
   return outputs;
 }
 
+async function attachNarration(
+  outputs: CampaignOutputPlan[],
+  candidates: CampaignCandidate[],
+  portrait: VideoPortrait,
+  brief: CreativeBrief,
+  writer?: CampaignNarrationWriter,
+) {
+  const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]));
+  const degradedReasons: string[] = [];
+  const narrated = await Promise.all(outputs.map(async (output) => {
+    const selected = output.timeline.map((clip) => byId.get(clip.candidateId)).filter((item): item is CampaignCandidate => Boolean(item));
+    const supplied = output.narration ?? [];
+    const suppliedValidation = validateCampaignNarration({ narration: supplied, candidates: selected, portrait, brief });
+    if (suppliedValidation.ok) return output;
+    const generated = await generateCampaignNarration({
+      candidates: selected,
+      portrait,
+      brief,
+      angle: output.angle,
+      targetPlatform: output.targetPlatform,
+    }, writer);
+    if (generated.degradedReason) degradedReasons.push(generated.degradedReason);
+    return { ...output, narration: generated.narration };
+  }));
+  return { outputs: narrated, degradedReasons: unique(degradedReasons) };
+}
+
 export async function planCampaign(
   input: { jobId: string; videoPortraitId: string; creativeBriefId: string },
   dependencies: CampaignPlannerDependencies = {},
@@ -310,10 +345,19 @@ export async function planCampaign(
   const strategist = dependencies.strategize ?? configuredStrategist();
   const strategy = strategist ? await strategist({ portrait, brief, candidates, platformRules: profile?.slicing.platformConstraints ?? {} }).catch(() => null) : null;
   const strategicOutputs = strategy ? validateStrategy(strategy, candidates, brief) : null;
-  const outputs = strategicOutputs ?? deterministicOutputs(candidates, brief);
+  const selectedOutputs = strategicOutputs ?? deterministicOutputs(candidates, brief);
+  const narrationResult = await attachNarration(
+    selectedOutputs,
+    candidates,
+    portrait,
+    brief,
+    dependencies.narrate ?? configuredCampaignNarrator(),
+  );
+  const outputs = narrationResult.outputs;
   const degradedReasons = strategicOutputs
     ? []
     : [strategy ? "llm_strategy_validation_failed" : "llm_unavailable_deterministic_campaign"];
+  degradedReasons.push(...narrationResult.degradedReasons);
   const inputPlan: CreateCampaignPlanInput = {
     jobId: job.id,
     status: outputs.length === brief.outputCount ? "ready" : "needs_review",

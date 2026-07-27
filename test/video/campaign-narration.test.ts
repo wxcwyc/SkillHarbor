@@ -1,0 +1,219 @@
+import { describe, expect, test, vi } from "vitest";
+
+import {
+  buildDeterministicNarration,
+  campaignNarrationCta,
+  generateCampaignNarration,
+  validateCampaignNarration,
+} from "../../src/video/campaign/narration";
+import type { CreativeBrief } from "../../src/video/brief/types";
+import type { CampaignCandidate } from "../../src/video/candidates/types";
+import type { VideoPortrait } from "../../src/video/portrait/types";
+
+function fixture() {
+  const candidates = [
+    {
+      id: "candidate_1",
+      jobId: "job_1",
+      creativeBriefId: "brief_1",
+      creativeBriefVersion: 1,
+      sourceAssetId: "asset_1",
+      videoPortraitId: "portrait_1",
+      videoPortraitVersion: 1,
+      portraitSliceId: "slice_1",
+      portraitTimelineUnitIds: ["unit_1"],
+      evidenceIds: ["evidence_1"],
+      startMs: 0,
+      endMs: 6_000,
+      role: "hook",
+      title: "角色走上木制坡道，接近大型木制装置",
+      reason: "建立探索起点和中世纪据点环境",
+      objectiveScore: 0.72,
+      valueScores: [],
+      riskScore: 0.1,
+      riskFlags: [],
+      integrityConstraints: [],
+      status: "active",
+      createdAt: "2026-07-27T00:00:00.000Z",
+    },
+    {
+      id: "candidate_2",
+      jobId: "job_1",
+      creativeBriefId: "brief_1",
+      creativeBriefVersion: 1,
+      sourceAssetId: "asset_1",
+      videoPortraitId: "portrait_1",
+      videoPortraitVersion: 1,
+      portraitSliceId: "slice_2",
+      portraitTimelineUnitIds: ["unit_2"],
+      evidenceIds: ["evidence_2"],
+      startMs: 44_000,
+      endMs: 56_000,
+      role: "action",
+      title: "角色沿石板路奔跑并接近山坡建筑",
+      reason: "展示路线推进和城堡外部空间",
+      objectiveScore: 0.78,
+      valueScores: [],
+      riskScore: 0.1,
+      riskFlags: [],
+      integrityConstraints: [],
+      status: "active",
+      createdAt: "2026-07-27T00:00:00.000Z",
+    },
+    {
+      id: "candidate_3",
+      jobId: "job_1",
+      creativeBriefId: "brief_1",
+      creativeBriefVersion: 1,
+      sourceAssetId: "asset_1",
+      videoPortraitId: "portrait_1",
+      videoPortraitVersion: 1,
+      portraitSliceId: "slice_3",
+      portraitTimelineUnitIds: ["unit_3"],
+      evidenceIds: ["evidence_3"],
+      startMs: 296_000,
+      endMs: 306_000,
+      role: "payoff",
+      title: "角色登上瞭望台并转向塔楼内侧",
+      reason: "以高处观察和空间转换形成探索收束",
+      objectiveScore: 0.81,
+      valueScores: [],
+      riskScore: 0.1,
+      riskFlags: [],
+      integrityConstraints: [],
+      status: "active",
+      createdAt: "2026-07-27T00:00:00.000Z",
+    },
+  ] satisfies CampaignCandidate[];
+
+  const portrait = {
+    id: "portrait_1",
+    summary: "一段以第三人称视角呈现的中世纪游戏探索视频，重点展示城堡、栈道与瞭望台之间的路线推进。",
+    contentIdentity: {
+      contentType: "game",
+      entityName: "颂钟长鸣",
+      entityType: "game",
+      confidence: 0.9,
+    },
+    operationalAssessment: {
+      suitableUses: ["游戏世界观与环境展示", "探索氛围混剪"],
+      unsuitableUses: ["战斗高光", "任务完成证明"],
+    },
+    integrityConstraints: ["不得把探索移动包装成战斗或任务完成"],
+    risks: [],
+  } as unknown as VideoPortrait;
+
+  const brief = {
+    id: "brief_1",
+    objective: "growth",
+    audience: "关注中世纪游戏与世界探索的玩家",
+    targetPlatforms: ["douyin"],
+    tone: "有代入感、简洁、可信",
+    cta: "想看更多实机探索，继续关注",
+    forbiddenExpressions: [],
+    requiredExpressions: [],
+  } as unknown as CreativeBrief;
+
+  return { candidates, portrait, brief };
+}
+
+describe("campaign narration", () => {
+  test("builds concise content-specific Chinese fallback copy without internal strategy jargon", () => {
+    const { candidates, portrait, brief } = fixture();
+    const narration = buildDeterministicNarration({
+      candidates,
+      portrait,
+      brief,
+      angle: "探索氛围",
+      targetPlatform: "douyin",
+    });
+    const script = narration.map((item) => item.text).join("");
+
+    expect(narration.map((item) => item.candidateId)).toEqual(candidates.map((item) => item.id));
+    expect(script).toContain("颂钟长鸣");
+    expect(script).toContain("想看更多实机探索，继续关注");
+    expect(script).not.toMatch(/关键价值|完成承接|自然承接|价值推进|支撑表达|眼前变化/);
+    narration.forEach((item, index) => {
+      const durationSeconds = (candidates[index]!.endMs - candidates[index]!.startMs) / 1_000;
+      expect([...item.text.replace(/[，。！？；：“”《》]/g, "")].length).toBeLessThanOrEqual(
+        Math.max(16, Math.floor(durationSeconds * 6)),
+      );
+    });
+  });
+
+  test("rejects generic, overlong, title-repeating, and unsupported result narration", () => {
+    const { candidates, portrait, brief } = fixture();
+    const selected = candidates.slice(0, 2);
+
+    expect(validateCampaignNarration({
+      narration: selected.map((candidate) => ({
+        candidateId: candidate.id,
+        text: "接下来继续推进关键价值与情绪，让前后内容自然承接。",
+      })),
+      candidates: selected,
+      portrait,
+      brief,
+    })).toMatchObject({ ok: false });
+
+    expect(validateCampaignNarration({
+      narration: selected.map((candidate) => ({ candidateId: candidate.id, text: candidate.title })),
+      candidates: selected,
+      portrait,
+      brief,
+    })).toMatchObject({ ok: false });
+
+    expect(validateCampaignNarration({
+      narration: [
+        { candidateId: selected[0]!.id, text: "这段已经证明任务顺利完成并取得最终胜利。" },
+        { candidateId: selected[1]!.id, text: "想看更多实机探索，继续关注。" },
+      ],
+      candidates: selected,
+      portrait,
+      brief,
+    })).toMatchObject({ ok: false });
+
+    expect(validateCampaignNarration({
+      narration: [
+        { candidateId: selected[0]!.id, text: "这段重点展示游戏世界观与环境变化。" },
+        { candidateId: selected[1]!.id, text: "游戏世界观与环境变化让路线更有层次。想看更多实机探索，继续关注。" },
+      ],
+      candidates: selected,
+      portrait,
+      brief,
+    })).toMatchObject({ ok: false });
+  });
+
+  test("turns a generic follow instruction into a natural entity-specific CTA", () => {
+    const { portrait, brief } = fixture();
+    const genericBrief = { ...brief, cta: "引导继续关注相关内容" };
+
+    expect(campaignNarrationCta(portrait, genericBrief)).toBe("想看更多《颂钟长鸣》实机内容，记得关注");
+  });
+
+  test("retries once with validation feedback before accepting narration", async () => {
+    const { candidates, portrait, brief } = fixture();
+    const write = vi.fn()
+      .mockResolvedValueOnce(candidates.map((candidate) => ({
+        candidateId: candidate.id,
+        text: "继续推进关键价值与情绪，让前后内容自然承接。",
+      })))
+      .mockResolvedValueOnce([
+        { candidateId: candidates[0]!.id, text: "《颂钟长鸣》的探索感，从进入这座据点开始。" },
+        { candidateId: candidates[1]!.id, text: "道路与城墙逐步展开，世界的尺度也跟着被拉开。" },
+        { candidateId: candidates[2]!.id, text: "登上瞭望台回看全景。想看更多实机探索，继续关注。" },
+      ]);
+
+    const result = await generateCampaignNarration({
+      candidates,
+      portrait,
+      brief,
+      angle: "探索氛围",
+      targetPlatform: "douyin",
+    }, write);
+
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write.mock.calls[1]![0].correctionReasons.length).toBeGreaterThan(0);
+    expect(result.mode).toBe("llm");
+    expect(result.narration.at(-1)?.text).toContain(brief.cta);
+  });
+});

@@ -33,6 +33,8 @@ type Props = {
   onVoiceSettingsChange: (value: NonNullable<OutputPlan["timeline"]["audio"]["voice"]>) => void;
   onRetryNarrationVoiceover: (narrationId: string) => void;
   onRetryAllVoiceovers: () => void;
+  onRewriteNarration: () => void;
+  narrationRewriteBusy: boolean;
   onSubtitleAppearanceChange: (value: NonNullable<OutputPlan["timeline"]["subtitleStyle"]>) => void;
   onBgmUrlChange: (value: string) => void;
   onApplyBgm: () => void;
@@ -133,9 +135,19 @@ export function VideoEditorOutputPanel(props: Props) {
     return (
       <section className="videoops-property-panel" aria-label="解说字幕编辑">
         <div className="videoops-property-heading">
-          <span>成片文案</span>
-          <strong>运营解说与画面字幕</strong>
-          <small>与当前成片时间线同步</small>
+          <div>
+            <span>成片文案</span>
+            <strong>运营解说与画面字幕</strong>
+            <small>与当前成片时间线同步</small>
+          </div>
+          <button
+            type="button"
+            className="videoops-property-heading-action"
+            disabled={props.narrationRewriteBusy || !plan.timeline.clips.some((clip) => clip.enabled)}
+            onClick={props.onRewriteNarration}
+          >
+            {props.narrationRewriteBusy ? "正在重写..." : "重写整条解说"}
+          </button>
         </div>
         <label>
           新增解说字幕
