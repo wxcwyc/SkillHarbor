@@ -1,6 +1,20 @@
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+const llmMocks = vi.hoisted(() => ({
+  resolveConnection: vi.fn(),
+  requestStructuredJson: vi.fn(),
+}));
+
+vi.mock("../../src/video/llm-connection", () => ({
+  resolveVideoOpsLlmConnection: llmMocks.resolveConnection,
+}));
+
+vi.mock("../../src/llm/provider", () => ({
+  requestProviderStructuredJson: llmMocks.requestStructuredJson,
+}));
 
 import { createCreativeBrief } from "../../src/video/brief/service";
+import { platformLabel } from "../../src/video/brief/presentation";
 import { __resetCreativeBriefStoreForTests, confirmCreativeBrief } from "../../src/video/brief/store";
 import { planCampaign } from "../../src/video/campaign/planner";
 import { refreshCampaignPlanStaleness } from "../../src/video/campaign/staleness";
@@ -43,6 +57,9 @@ function portraitInput(jobId: string): CreateVideoPortraitInput {
 }
 
 beforeEach(() => {
+  llmMocks.resolveConnection.mockReset();
+  llmMocks.resolveConnection.mockReturnValue(null);
+  llmMocks.requestStructuredJson.mockReset();
   __resetVideoOpsJobStoreForTests();
   __resetVideoPortraitStoreForTests();
   __resetCreativeBriefStoreForTests();
@@ -57,12 +74,98 @@ function arrange(outputCount: 1 | 2 | 3 = 2) {
   const brief = createCreativeBrief({
     jobId: job.id, videoPortraitId: portrait.id, objective: "growth", targetPlatforms: ["douyin", "tiktok"],
     outputCount, focusPoints: ["emotion", "skill"], durationRangeMs: { min: 8_000, max: 30_000 }, maxCrossOutputOverlap: 0.65,
+    audience: "想提升残局判断的竞技玩家", tone: "有悬念、紧凑、可信", cta: "关注后继续学习残局思路",
+  });
+  confirmCreativeBrief(brief.id);
+  return { job, portrait, brief };
+}
+
+function arrangeWithoutResultEvidence() {
+  const job = createVideoOpsJob({ sourceAssetIds: ["video_asset_1"] });
+  const input = portraitInput(job.id);
+  const roles = ["hook", "action", "transition"];
+  input.structure = ["setup", "action", "transition"];
+  input.timelineUnits = input.timelineUnits.map((unit, index) => ({ ...unit, role: roles[index]! }));
+  input.clipOpportunities = input.clipOpportunities.map((opportunity, index) => ({
+    ...opportunity,
+    role: roles[index]!,
+  }));
+  input.valueMap = input.valueMap.filter((item) => item.dimension !== "proof");
+  const portrait = createVideoPortrait(input);
+  confirmVideoPortrait(portrait.id);
+  const brief = createCreativeBrief({
+    jobId: job.id, videoPortraitId: portrait.id, objective: "growth", targetPlatforms: ["douyin"],
+    outputCount: 1, focusPoints: ["emotion"], durationRangeMs: { min: 8_000, max: 30_000 },
+    audience: "关注探索过程的玩家", tone: "有悬念、紧凑、可信", cta: "关注后继续看完整探索",
   });
   confirmCreativeBrief(brief.id);
   return { job, portrait, brief };
 }
 
 describe("campaign planner", () => {
+  test("asks the configured strategist for a brief-driven Chinese operating script", async () => {
+    const { job, portrait, brief } = arrange(1);
+    llmMocks.resolveConnection.mockReturnValue({ provider: "openai", model: "strategy-model", apiKey: "test-key" });
+    llmMocks.requestStructuredJson.mockImplementation(async (payload) => ({
+      ok: true,
+      model: "strategy-model",
+      data: {
+        outputs: [{
+          angle: "残局决策", hypothesis: "帮助目标受众理解决策价值", targetPlatform: "douyin",
+          candidateIds: payload.candidates.map((candidate: { id: string }) => candidate.id),
+          hook: "残局真正拉开差距的不是手速", storyline: ["抛出悬念", "推进价值", "结果证明"],
+          narration: payload.candidates.map((candidate: { id: string }, index: number) => ({
+            candidateId: candidate.id,
+            text: index === 0 ? "残局真正拉开差距的，是这一秒的判断。" : "看懂选择与结果，下一局才能稳定复现。",
+          })),
+          caption: "关键判断比盲目操作更值得复盘", cta: brief.cta,
+        }],
+      },
+    }));
+
+    await planCampaign({ jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id });
+
+    const [, options] = llmMocks.requestStructuredJson.mock.calls[0]!;
+    expect(options.systemPrompt).toContain("涨粉引流");
+    expect(options.systemPrompt).toContain(brief.audience);
+    expect(options.systemPrompt).toContain("抖音、TikTok");
+    expect(options.systemPrompt).toContain(brief.tone);
+    expect(options.systemPrompt).toContain(brief.cta);
+    expect(options.systemPrompt).toContain("钩子");
+    expect(options.systemPrompt).toContain("价值推进");
+    expect(options.systemPrompt).toContain("证明或情绪");
+    expect(options.systemPrompt).toContain("承接");
+    expect(options.systemPrompt).toContain("禁止逐镜头复述");
+    expect(options.systemPrompt).toContain("禁止编造");
+  });
+
+  test("builds brief-aware fallback narration without repeating candidate titles or reasons", async () => {
+    const { job, portrait, brief } = arrange(2);
+    const campaign = await planCampaign(
+      { jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id },
+      { strategize: async () => null },
+    );
+
+    for (const output of campaign.outputs) {
+      const script = output.narration!.map((item) => item.text).join("");
+      expect(script).toContain(brief.audience);
+      expect(script).toContain(brief.cta);
+      expect(script).toContain(output.angle);
+      expect(script).toContain(platformLabel(output.targetPlatform));
+      for (const clip of output.timeline) {
+        expect(script).not.toContain(clip.title);
+        expect(script).not.toContain(clip.reason);
+        expect(clip.endMs - clip.startMs).toBeGreaterThan(0);
+        expect(clip.evidenceIds.length).toBeGreaterThan(0);
+        expect(clip.sourceAssetId).toBe("video_asset_1");
+      }
+      expect(output.narration!.map((item) => item.candidateId)).toEqual(
+        output.timeline.map((clip) => clip.candidateId),
+      );
+    }
+    expect(campaign.outputs[0]!.narration).not.toEqual(campaign.outputs[1]!.narration);
+  });
+
   test("creates multiple materially different outputs with full provenance", async () => {
     const { job, portrait, brief } = arrange(2);
     const campaign = await planCampaign({ jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id }, { strategize: async () => null });
@@ -98,7 +201,7 @@ describe("campaign planner", () => {
         outputs: [{
           angle: "残局决策拆解", hypothesis: "决策解释能提高收藏率", targetPlatform: "douyin",
           candidateIds: [candidates[1]!.id, candidates[2]!.id], hook: "这一步决定了残局结果",
-          storyline: ["关键决策", "操作证明", "结果"], caption: "残局不是只看枪法", cta: "收藏后复盘",
+          storyline: ["关键决策", "操作证明", "结果"], caption: "残局不是只看枪法", cta: brief.cta,
           narration: [
             { candidateId: candidates[1]!.id, text: "先看这个关键决策。" },
             { candidateId: candidates[2]!.id, text: "随后用操作完成结果证明。" },
@@ -116,11 +219,115 @@ describe("campaign planner", () => {
     expect(campaign.outputs[0]!.timeline[0]!.sourceAssetId).toBe("video_asset_1");
   });
 
+  test("rejects LLM narration whose candidate order differs from candidateIds", async () => {
+    const { job, portrait, brief } = arrange(1);
+    const campaign = await planCampaign({ jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id }, {
+      strategize: async ({ candidates }) => ({
+        provider: "test", model: "strategy-model",
+        outputs: [{
+          angle: "残局决策拆解", hypothesis: "决策解释能提高收藏率", targetPlatform: "douyin",
+          candidateIds: [candidates[1]!.id, candidates[2]!.id], hook: "这一步决定残局走向",
+          storyline: ["关键决策", "操作推进"], caption: "残局关键在判断", cta: brief.cta,
+          narration: [
+            { candidateId: candidates[2]!.id, text: "先抛出关键判断。" },
+            { candidateId: candidates[1]!.id, text: "再承接操作价值。" },
+          ],
+        }],
+      }),
+    });
+
+    expect(campaign.generation.mode).toBe("deterministic");
+    expect(campaign.degradedReasons).toContain("llm_strategy_validation_failed");
+  });
+
+  test("rejects result claims when selected candidates have no proof or payoff evidence", async () => {
+    const { job, portrait, brief } = arrangeWithoutResultEvidence();
+    const campaign = await planCampaign({ jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id }, {
+      strategize: async ({ candidates }) => ({
+        provider: "test", model: "strategy-model",
+        outputs: [{
+          angle: "探索过程", hypothesis: "环境推进能建立观看期待", targetPlatform: "douyin",
+          candidateIds: [candidates[0]!.id, candidates[1]!.id], hook: "先看探索如何推进",
+          storyline: ["建立期待", "推进过程"], caption: "探索路线逐步展开", cta: brief.cta,
+          narration: [
+            { candidateId: candidates[0]!.id, text: "这一段已经证明关键任务顺利完成。" },
+            { candidateId: candidates[1]!.id, text: "最终结果验证了这条路线的价值。" },
+          ],
+        }],
+      }),
+    });
+
+    expect(campaign.generation.mode).toBe("deterministic");
+    expect(campaign.degradedReasons).toContain("llm_strategy_validation_failed");
+    expect(campaign.outputs[0]!.narration!.map((item) => item.text).join("")).not.toMatch(/证明|验证|结果/);
+  });
+
+  test("rejects narration that directly repeats candidate copy", async () => {
+    const { job, portrait, brief } = arrange(1);
+    const campaign = await planCampaign({ jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id }, {
+      strategize: async ({ candidates }) => ({
+        provider: "test", model: "strategy-model",
+        outputs: [{
+          angle: "残局决策", hypothesis: "解释过程能提高关注", targetPlatform: "douyin",
+          candidateIds: [candidates[0]!.id], hook: "残局从这里改变",
+          storyline: ["建立悬念"], caption: "关键判断值得复盘", cta: brief.cta,
+          narration: [{ candidateId: candidates[0]!.id, text: candidates[0]!.title }],
+        }],
+      }),
+    });
+
+    expect(campaign.generation.mode).toBe("deterministic");
+    expect(campaign.degradedReasons).toContain("llm_strategy_validation_failed");
+    expect(campaign.outputs[0]!.cta).toBe(brief.cta);
+  });
+
+  test("rejects a strategy that abandons the confirmed CTA", async () => {
+    const { job, portrait, brief } = arrange(1);
+    const campaign = await planCampaign({ jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id }, {
+      strategize: async ({ candidates }) => ({
+        provider: "test", model: "strategy-model",
+        outputs: [{
+          angle: "残局决策", hypothesis: "解释过程能提高关注", targetPlatform: "douyin",
+          candidateIds: [candidates[0]!.id], hook: "残局从这里改变",
+          storyline: ["建立悬念"], caption: "关键判断值得复盘", cta: "点击购买",
+          narration: [{ candidateId: candidates[0]!.id, text: "真正值得关注的是残局中的判断方式。" }],
+        }],
+      }),
+    });
+
+    expect(campaign.generation.mode).toBe("deterministic");
+    expect(campaign.degradedReasons).toContain("llm_strategy_validation_failed");
+    expect(campaign.outputs[0]!.cta).toBe(brief.cta);
+  });
+
+  test("does not imply proof or verified results when fallback candidates have no result role", async () => {
+    const { job, portrait, brief } = arrangeWithoutResultEvidence();
+    const campaign = await planCampaign(
+      { jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id },
+      { strategize: async () => null },
+    );
+    const output = campaign.outputs[0]!;
+    const script = output.narration!.map((item) => item.text).join("");
+
+    expect(output.timeline.every((clip) => clip.role !== "proof" && clip.role !== "payoff")).toBe(true);
+    expect(output.narration!.map((item) => item.candidateId)).toEqual(
+      output.timeline.map((clip) => clip.candidateId),
+    );
+    expect(output.narration![0]!.text).toContain("关注");
+    output.timeline.forEach((clip, index) => {
+      if (index === 0) return;
+      if (clip.role === "action") expect(output.narration![index]!.text).toContain("推进");
+      if (clip.role === "transition") expect(output.narration![index]!.text).toContain("承接");
+    });
+    expect(output.narration!.at(-1)!.text).toContain(brief.cta);
+    expect(script).not.toMatch(/证明|回应|结果已验证|得到验证|可验证的结果/);
+  });
+
   test("rejects unknown candidate IDs from the LLM and falls back deterministically", async () => {
     const { job, portrait, brief } = arrange(1);
     const campaign = await planCampaign({ jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id }, {
       strategize: async () => ({
-        outputs: [{ angle: "伪造", hypothesis: "伪造", targetPlatform: "douyin", candidateIds: ["candidate_outside_job"], hook: "伪造", storyline: [], caption: "伪造", cta: "伪造" }],
+        outputs: [{ angle: "伪造", hypothesis: "伪造", targetPlatform: "douyin", candidateIds: ["candidate_outside_job"], hook: "伪造", storyline: [], caption: "伪造", cta: brief.cta }],
       }),
     });
 

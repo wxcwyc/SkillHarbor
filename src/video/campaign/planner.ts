@@ -1,5 +1,5 @@
 import { requestProviderStructuredJson } from "../../llm/provider";
-import { creativeFocusLabel, objectiveLabel } from "../brief/presentation";
+import { creativeFocusLabel, objectiveLabel, platformLabel } from "../brief/presentation";
 import { refreshCreativeBriefStaleness } from "../brief/service";
 import type { CreativeBrief } from "../brief/types";
 import { generateCampaignCandidates } from "../candidates/service";
@@ -78,9 +78,12 @@ function configuredStrategist(): CampaignPlannerDependencies["strategize"] {
       connection,
       systemPrompt: [
         "你是视频运营策略规划器。只可使用输入中提供的 candidate id、平台和事实。",
+        `本次 CreativeBrief：运营目标=${objectiveLabel(input.brief.objective)}；目标受众=${input.brief.audience}；目标平台=${input.brief.targetPlatforms.map(platformLabel).join("、")}；表达语气=${input.brief.tone}；CTA=${input.brief.cta}。`,
         "输出 JSON {outputs:[{angle,hypothesis,targetPlatform,candidateIds,hook,storyline,narration:[{candidateId,text}],caption,cta}]}。",
-        "narration 必须为中文，并为每个 candidate 生成一条基于视频证据、同时适合作为画面字幕和 AI 配音的简短文案。",
-        "不得创造时间、来源资产、证据或视频中未发生的事实。输出数量必须等于 Brief.outputCount。",
+        "narration 必须为中文，并严格按 candidateIds 顺序，为整条成片写一套连续的运营解说：开头建立钩子，中段完成价值推进，以证据证明或情绪推进支撑表达，段落之间自然承接，结尾落到 CTA。",
+        "解说必须服务 CreativeBrief 的运营目标、目标受众、目标平台和表达语气，适合作为画面字幕和 AI 配音。",
+        "禁止逐镜头复述候选画面，禁止把 candidate 的 title/reason 依次改写成流水账，禁止编造视频中未发生的事实。",
+        "不得创造或修改候选 ID、时间、来源资产和证据。输出数量必须等于 Brief.outputCount。",
       ].join("\n"),
       usageSource: "llm.video_campaign",
     });
@@ -123,13 +126,40 @@ function riskNotes(candidates: CampaignCandidate[], brief: CreativeBrief) {
   return unique([...brief.forbiddenExpressions, ...candidates.flatMap((candidate) => candidate.riskFlags)]);
 }
 
-function deterministicNarration(candidates: CampaignCandidate[]) {
-  return candidates.map((candidate, index) => ({
-    candidateId: candidate.id,
-    text: index === 0
-      ? `先看${candidate.title}，${candidate.reason || "建立本段内容的关键信息"}。`
-      : `${candidate.title}继续推进，${candidate.reason || "补充可验证的视频内容"}。`,
-  }));
+function deterministicNarration(
+  candidates: CampaignCandidate[],
+  brief: CreativeBrief,
+  output: { angle: string; targetPlatform: VideoSource },
+) {
+  const audience = brief.audience;
+  const objective = objectiveLabel(brief.objective);
+  const platform = platformLabel(output.targetPlatform);
+  return candidates.map((candidate, index) => {
+    const isResultRole = candidate.role === "proof" || candidate.role === "payoff";
+    let text: string;
+    if (candidates.length === 1) {
+      text = isResultRole
+        ? `真正值得${audience}关注的，是${output.angle}背后的关键价值；这一段用可验证的${candidate.role === "proof" ? "证据" : "结果"}支撑表达，在${platform}完成${objective}承接。${brief.cta}。`
+        : `真正值得${audience}关注的，是${output.angle}背后的关键价值；围绕当前过程推进表达，在${platform}完成${objective}承接。${brief.cta}。`;
+    } else if (index === 0) {
+      text = `真正值得${audience}关注的，不只是眼前变化，而是${output.angle}背后的关键价值。`;
+    } else if (index === candidates.length - 1) {
+      text = isResultRole
+        ? `这里用可验证的${candidate.role === "proof" ? "证据" : "结果"}支撑核心价值，也让这条${platform}内容完成${objective}承接。${brief.cta}。`
+        : candidate.role === "transition"
+          ? `这一段用自然承接完成${output.angle}的节奏收束，也让这条${platform}内容完成${objective}承接。${brief.cta}。`
+          : `关键过程推进到这里，完成${output.angle}的节奏收束，也让这条${platform}内容完成${objective}承接。${brief.cta}。`;
+    } else if (candidate.role === "proof") {
+      text = "接下来用可验证的证据支撑核心价值，让表达不只停留在判断。";
+    } else if (candidate.role === "payoff") {
+      text = "接下来把前面的价值推进到可见结果，让情绪获得落点。";
+    } else if (candidate.role === "transition") {
+      text = "这一段负责自然承接前后内容，保持信息和情绪连续。";
+    } else {
+      text = "接下来继续推进关键价值与情绪，让前后内容自然承接。";
+    }
+    return { candidateId: candidate.id, text };
+  });
 }
 
 function recommendedVoice(brief: CreativeBrief) {
@@ -143,6 +173,21 @@ function recommendedVoice(brief: CreativeBrief) {
     return { language: "zh-CN" as const, voice: "sage", speed: 0.95 };
   }
   return { language: "zh-CN" as const, voice: "alloy", speed: 0.95 };
+}
+
+function violatesNarrationBoundary(narration: Array<{ text: string }>, selected: CampaignCandidate[]) {
+  const script = narration.map((item) => item.text).join("\n");
+  const hasResultEvidence = selected.some((candidate) => candidate.role === "proof" || candidate.role === "payoff");
+  if (!hasResultEvidence && /证明|验证|证实|结果/.test(script)) return true;
+  return narration.some((item, index) => {
+    const candidate = selected[index];
+    if (!candidate) return true;
+    const text = item.text.replace(/\s+/g, "");
+    return [candidate.title, candidate.reason]
+      .map((value) => value.trim().replace(/\s+/g, ""))
+      .filter(Boolean)
+      .some((source) => text === source || (source.length >= 6 && text.includes(source)));
+  });
 }
 
 function deterministicOutputs(candidates: CampaignCandidate[], brief: CreativeBrief): CampaignOutputPlan[] {
@@ -173,7 +218,7 @@ function deterministicOutputs(candidates: CampaignCandidate[], brief: CreativeBr
       timeline: selected.map(toTimeline),
       hook: `${selected[0]!.title}：从${angleBase}切入`,
       storyline: selected.map((candidate) => candidate.role),
-      narration: deterministicNarration(selected),
+      narration: deterministicNarration(selected, brief, { angle, targetPlatform: platform }),
       voice: recommendedVoice(brief),
       caption: `${angleBase}决定了这段内容的价值`,
       cta: brief.cta,
@@ -194,6 +239,7 @@ function validateStrategy(
   const selectedSets: Set<string>[] = [];
   for (const [index, output] of strategy.outputs.entries()) {
     if (!output || !output.angle?.trim() || !output.hypothesis?.trim() || !output.hook?.trim() || !output.caption?.trim() || !output.cta?.trim()) return null;
+    if (output.cta.trim() !== brief.cta.trim()) return null;
     if (!brief.targetPlatforms.includes(output.targetPlatform) || !Array.isArray(output.candidateIds) || output.candidateIds.length === 0) return null;
     const ids = unique(output.candidateIds);
     if (ids.length !== output.candidateIds.length || ids.some((id) => !byId.has(id))) return null;
@@ -203,11 +249,12 @@ function validateStrategy(
         candidateId: typeof item?.candidateId === "string" ? item.candidateId : "",
         text: typeof item?.text === "string" ? item.text.trim() : "",
       }))
-      : deterministicNarration(selected);
+      : deterministicNarration(selected, brief, { angle: output.angle, targetPlatform: output.targetPlatform });
     if (
       narration.length !== selected.length ||
-      narration.some((item) => !ids.includes(item.candidateId) || !item.text || !/[\u3400-\u9fff]/.test(item.text)) ||
-      new Set(narration.map((item) => item.candidateId)).size !== ids.length
+      narration.some((item, narrationIndex) => item.candidateId !== ids[narrationIndex] || !item.text || !/[\u3400-\u9fff]/.test(item.text)) ||
+      new Set(narration.map((item) => item.candidateId)).size !== ids.length ||
+      violatesNarrationBoundary(narration, selected)
     ) return null;
     const selectedDuration = duration(selected);
     if (selectedDuration < brief.durationRangeMs.min || selectedDuration > brief.durationRangeMs.max) return null;
