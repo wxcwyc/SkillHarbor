@@ -44,7 +44,7 @@ describe("assignSourceSliceLanes", () => {
 });
 
 describe("SourceSliceTimeline", () => {
-  test("renders selected and backup candidates in non-overlapping lanes", () => {
+  test("renders only enabled clips in compact non-overlapping lanes", () => {
     render(
       <SourceSliceTimeline
         durationMs={10_000}
@@ -61,10 +61,25 @@ describe("SourceSliceTimeline", () => {
 
     expect(screen.getByRole("button", { name: "选择已选片段 片段 a" })).toHaveAttribute("data-lane", "0");
     expect(screen.getByRole("button", { name: "选择已选片段 片段 a" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "选择备选片段 片段 b" })).toHaveAttribute("data-lane", "1");
-    expect(screen.getByRole("button", { name: "选择备选片段 片段 b" })).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByText("全部候选 2")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /片段 b/ })).not.toBeInTheDocument();
+    expect(screen.getByTestId("source-slice-track")).toHaveStyle({ height: "26px" });
     expect(screen.getByText("已选 1")).toBeInTheDocument();
+    expect(screen.queryByText("全部候选 2")).not.toBeInTheDocument();
+  });
+
+  test("shows a clear empty state when no clips are enabled", () => {
+    render(
+      <SourceSliceTimeline
+        durationMs={10_000}
+        currentMs={0}
+        clips={[makeClip("backup", 1_000, 5_000, false)]}
+        onSeek={vi.fn()}
+        onSelectClip={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("暂无已选片段")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /片段 backup/ })).not.toBeInTheDocument();
   });
 
   test("selects, seeks, and trims the current candidate", () => {

@@ -2428,12 +2428,12 @@ export function VideoEditor({
         <section
           className="videoops-editor-timeline is-source-slices"
           aria-label="源片段时间轴"
-          style={{ height: 210, flexShrink: 0 }}
+          style={{ height: 160, flexShrink: 0 }}
         >
           <SourceSliceTimeline
             durationMs={durationMs}
             currentMs={currentMs}
-            clips={sourceTimelineClips}
+            clips={sourceEnabledClips}
             selectedClipId={selectedClip?.id}
             zoom={timelineZoom}
             onZoomChange={setTimelineZoom}

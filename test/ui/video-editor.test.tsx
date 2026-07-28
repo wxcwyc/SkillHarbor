@@ -937,7 +937,8 @@ describe("VideoEditor", () => {
     });
     expect(screen.getByRole("region", { name: "源片段时间轴" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "选择已选片段 城堡探索" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "选择备选片段 城镇远景" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "城镇远景 0:20-0:30" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "选择备选片段 城镇远景" })).not.toBeInTheDocument();
     expect(screen.queryByText("暂无解说")).not.toBeInTheDocument();
     expect(screen.queryByText("暂无背景音乐")).not.toBeInTheDocument();
     expect(screen.getByText(/1 个启用片段/)).toBeInTheDocument();

@@ -26,7 +26,7 @@ type Props = {
   ) => void;
 };
 
-const LANE_HEIGHT = 34;
+const LANE_HEIGHT = 26;
 
 export function assignSourceSliceLanes(clips: TimelineClip[]): AssignedSlice[] {
   const laneEnds: number[] = [];
@@ -70,10 +70,10 @@ export function SourceSliceTimeline({
 }: Props) {
   const trackRef = useRef<HTMLDivElement>(null);
   const activeTrimCleanupRef = useRef<(() => void) | null>(null);
-  const assigned = useMemo(() => assignSourceSliceLanes(clips), [clips]);
+  const enabledClips = useMemo(() => clips.filter((clip) => clip.enabled), [clips]);
+  const assigned = useMemo(() => assignSourceSliceLanes(enabledClips), [enabledClips]);
   const laneCount = Math.max(1, ...assigned.map(({ lane }) => lane + 1));
   const canvasWidth = `${Math.max(1, zoom) * 100}%`;
-  const selectedCount = clips.filter((clip) => clip.enabled).length;
 
   useEffect(() => () => {
     activeTrimCleanupRef.current?.();
@@ -156,8 +156,7 @@ export function SourceSliceTimeline({
       <header className="videoops-source-timeline-header">
         <div>
           <strong>源片段时间轴</strong>
-          <span>全部候选 {clips.length}</span>
-          <span>已选 {selectedCount}</span>
+          <span>已选 {enabledClips.length}</span>
         </div>
         <div className="videoops-source-timeline-zoom" aria-label="时间轴缩放">
           <button
@@ -203,7 +202,7 @@ export function SourceSliceTimeline({
             {assigned.map(({ clip }) => (
               <i
                 key={clip.id}
-                className={clip.enabled ? "is-enabled" : "is-backup"}
+                className="is-enabled"
                 style={{ left: percent(clip.startMs), width: percent(clip.endMs - clip.startMs) }}
               />
             ))}
@@ -218,14 +217,13 @@ export function SourceSliceTimeline({
           >
             {assigned.map(({ clip, lane }) => {
               const selected = clip.id === selectedClipId;
-              const state = clip.enabled ? "已选" : "备选";
               return (
                 <div
                   key={clip.id}
-                  className={`videoops-source-slice-segment${clip.enabled ? " is-enabled" : " is-backup"}${selected ? " is-selected" : ""}`}
+                  className={`videoops-source-slice-segment is-enabled${selected ? " is-selected" : ""}`}
                   style={{
                     left: percent(clip.startMs),
-                    top: lane * LANE_HEIGHT + 4,
+                    top: lane * LANE_HEIGHT + 3,
                     width: `max(${percent(clip.endMs - clip.startMs)}, 10px)`,
                     "--slice-color": clip.color,
                   } as React.CSSProperties}
@@ -234,7 +232,7 @@ export function SourceSliceTimeline({
                   <button
                     type="button"
                     className="videoops-source-slice-select"
-                    aria-label={`选择${state}片段 ${clip.title}`}
+                    aria-label={`选择已选片段 ${clip.title}`}
                     aria-pressed={selected}
                     data-lane={lane}
                     onClick={(event) => {
@@ -263,6 +261,10 @@ export function SourceSliceTimeline({
                 </div>
               );
             })}
+
+            {!assigned.length ? (
+              <p className="videoops-source-timeline-empty">暂无已选片段</p>
+            ) : null}
 
             {durationMs > 0 ? (
               <div
