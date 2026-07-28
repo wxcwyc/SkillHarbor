@@ -66,6 +66,7 @@ type YTPlayer = {
   seekTo(sec: number, allowSeek: boolean): void;
   getCurrentTime(): number;
   getDuration(): number;
+  setVolume?(volume: number): void;
   destroy(): void;
 };
 
@@ -225,6 +226,7 @@ export function VideoEditor({
   const analysisRunRef = useRef(0);
   const sourceSliceSaveSequenceRef = useRef<Record<string, number>>({});
   const compositionPlaybackRef = useRef<{ segments: OutputCompositionSegment[]; index: number } | null>(null);
+  const compositionVoiceoverRefs = useRef(new Map<string, HTMLAudioElement>());
 
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
@@ -1171,16 +1173,57 @@ export function VideoEditor({
     }
   }, []);
 
+  const pauseCompositionVoiceovers = useCallback(() => {
+    compositionVoiceoverRefs.current.forEach((audio) => audio.pause());
+  }, []);
+
+  const syncCompositionVoiceover = useCallback((outputMs: number, play: boolean) => {
+    const plan = outputPlanRef.current;
+    if (!plan) {
+      pauseCompositionVoiceovers();
+      return;
+    }
+
+    const volume = Math.max(0, Math.min(1, plan.timeline.audio.voiceoverVolume));
+    const speed = plan.timeline.audio.voice?.speed ?? 1;
+    plan.timeline.narration.forEach((item) => {
+      const audio = compositionVoiceoverRefs.current.get(item.id);
+      if (!audio) return;
+      const active = item.voiceover?.status === "ready" && outputMs >= item.startMs && outputMs < item.endMs;
+      if (!active) {
+        audio.pause();
+        return;
+      }
+
+      const expectedTime = Math.max(0, (outputMs - item.startMs) / 1_000);
+      audio.volume = volume;
+      audio.playbackRate = speed;
+      if (Math.abs(audio.currentTime - expectedTime) > 0.3) {
+        try {
+          audio.currentTime = expectedTime;
+        } catch {
+          // Metadata may still be loading; the next preview tick will synchronize it.
+        }
+      }
+      if (play && audio.paused) {
+        void audio.play().catch(() => {});
+      } else if (!play) {
+        audio.pause();
+      }
+    });
+  }, [pauseCompositionVoiceovers]);
+
   const stopCompositionPreview = useCallback(() => {
     compositionPlaybackRef.current = null;
     setCompositionPlaying(false);
     playerRef.current?.pauseVideo();
     videoRef.current?.pause();
+    pauseCompositionVoiceovers();
     if (clipStopRef.current) {
       clearInterval(clipStopRef.current);
       clipStopRef.current = null;
     }
-  }, []);
+  }, [pauseCompositionVoiceovers]);
 
   const startCompositionPreview = useCallback((fromOutputMs = 0) => {
     if (!compositionSegments.length) return;
@@ -1195,6 +1238,10 @@ export function VideoEditor({
     setCompositionCurrentMs(mapped.outputMs);
     setSelectedClipId(mapped.clipId);
     setCompositionPlaying(true);
+    const originalVolume = Math.max(0, Math.min(1, outputPlanRef.current?.timeline.audio.originalVolume ?? 1));
+    if (videoRef.current) videoRef.current.volume = originalVolume;
+    playerRef.current?.setVolume?.(originalVolume * 100);
+    syncCompositionVoiceover(mapped.outputMs, true);
     seekSource(mapped.sourceMs, true);
     clipStopRef.current = setInterval(() => {
       const playback = compositionPlaybackRef.current;
@@ -1207,7 +1254,9 @@ export function VideoEditor({
           : (videoRef.current?.currentTime ?? 0) * 1000,
       );
       setCurrentMs(sourceMs);
-      setCompositionCurrentMs(sourcePositionToComposition(playback.segments, segment.clipId, sourceMs) ?? segment.outputStartMs);
+      const outputMs = sourcePositionToComposition(playback.segments, segment.clipId, sourceMs) ?? segment.outputStartMs;
+      setCompositionCurrentMs(outputMs);
+      syncCompositionVoiceover(outputMs, true);
       if (sourceMs < segment.sourceEndMs) return;
       const next = playback.segments[playback.index + 1];
       if (!next) {
@@ -1220,9 +1269,10 @@ export function VideoEditor({
       playback.index += 1;
       setSelectedClipId(next.clipId);
       setCompositionCurrentMs(next.outputStartMs);
+      syncCompositionVoiceover(next.outputStartMs, true);
       seekSource(next.sourceStartMs, true);
     }, 120);
-  }, [compositionSegments, seekSource, stopCompositionPreview]);
+  }, [compositionSegments, seekSource, stopCompositionPreview, syncCompositionVoiceover]);
 
   const handleCompositionSeek = useCallback((outputMs: number) => {
     const mapped = compositionPositionToSource(compositionSegments, outputMs);
@@ -1230,8 +1280,9 @@ export function VideoEditor({
     stopCompositionPreview();
     setCompositionCurrentMs(mapped.outputMs);
     setSelectedClipId(mapped.clipId);
+    syncCompositionVoiceover(mapped.outputMs, false);
     seekSource(mapped.sourceMs);
-  }, [compositionSegments, seekSource, stopCompositionPreview]);
+  }, [compositionSegments, seekSource, stopCompositionPreview, syncCompositionVoiceover]);
 
   const handleSelectClip = useCallback((clip: TimelineClip) => {
     compositionPlaybackRef.current = null;
@@ -1759,19 +1810,28 @@ export function VideoEditor({
     const campaignOutput = activeCampaign?.outputs.find((output) => output.id === outputId);
     const copiedOutput = extraOutputPlans.find((output) => output.id === outputId);
     if (!campaignOutput && !copiedOutput) return;
+    if (activeOutputPlan?.id === outputId) {
+      setPendingOutputPreviewId(null);
+      startCompositionPreview(0);
+      return;
+    }
     setPendingOutputPreviewId(outputId);
     if (campaignOutput) {
       void loadOutputPlan(campaignOutput);
       return;
     }
     applyLoadedOutputPlan(copiedOutput!);
-  }, [activeCampaign, applyLoadedOutputPlan, extraOutputPlans, loadOutputPlan]);
+  }, [activeCampaign, activeOutputPlan?.id, applyLoadedOutputPlan, extraOutputPlans, loadOutputPlan, startCompositionPreview]);
 
   useEffect(() => {
     if (!pendingOutputPreviewId || activeOutputPlan?.id !== pendingOutputPreviewId || !compositionSegments.length) return;
     startCompositionPreview(0);
     setPendingOutputPreviewId(null);
   }, [activeOutputPlan?.id, compositionSegments.length, pendingOutputPreviewId, startCompositionPreview]);
+
+  useEffect(() => () => {
+    pauseCompositionVoiceovers();
+  }, [activeOutputPlan?.id, pauseCompositionVoiceovers]);
   const totalEnabledSec = Math.round(
     enabledClips.reduce((sum, c) => sum + (c.endMs - c.startMs), 0) / 1000
   );
@@ -2003,6 +2063,9 @@ export function VideoEditor({
                   title={videoId}
                   videoRef={videoRef}
                   onTimeUpdate={setCurrentMs}
+                  onPause={() => {
+                    if (compositionPlaybackRef.current) stopCompositionPreview();
+                  }}
                 />
               )
             ) : (
@@ -2017,6 +2080,20 @@ export function VideoEditor({
               </div>
             )}
           </div>
+          {activeOutputPlan?.timeline.narration
+            .filter((item) => item.voiceover?.status === "ready")
+            .map((item) => (
+              <audio
+                key={`${activeOutputPlan.id}:${item.id}:${item.voiceover?.artifactId ?? ""}`}
+                data-composition-voiceover={item.id}
+                preload="auto"
+                src={`/api/video/output-plans/${encodeURIComponent(activeOutputPlan.id)}/voiceover/${encodeURIComponent(item.id)}`}
+                ref={(element) => {
+                  if (element) compositionVoiceoverRefs.current.set(item.id, element);
+                  else compositionVoiceoverRefs.current.delete(item.id);
+                }}
+              />
+            ))}
           {isGenericAsset && showEditingTools && outputPreviewItems.length ? (
             <OutputPreviewStrip
               items={outputPreviewItems}

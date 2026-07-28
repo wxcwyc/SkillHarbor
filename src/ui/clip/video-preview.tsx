@@ -9,9 +9,10 @@ type VideoPreviewProps = {
   hint?: string;
   videoRef?: React.RefObject<HTMLVideoElement | null>;
   onTimeUpdate?: (currentMs: number) => void;
+  onPause?: () => void;
 };
 
-export function VideoPreview({ src, label, title, hint, videoRef, onTimeUpdate }: VideoPreviewProps) {
+export function VideoPreview({ src, label, title, hint, videoRef, onTimeUpdate, onPause }: VideoPreviewProps) {
   return (
     <div className="video-preview-shell">
       <div className="video-preview-header">
@@ -27,6 +28,7 @@ export function VideoPreview({ src, label, title, hint, videoRef, onTimeUpdate }
         src={src}
         onLoadedMetadata={(event) => onTimeUpdate?.(Math.round(event.currentTarget.currentTime * 1000))}
         onTimeUpdate={(event) => onTimeUpdate?.(Math.round(event.currentTarget.currentTime * 1000))}
+        onPause={onPause}
       />
       {hint ? <p>{hint}</p> : null}
     </div>

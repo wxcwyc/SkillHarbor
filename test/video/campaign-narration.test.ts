@@ -186,6 +186,26 @@ describe("campaign narration", () => {
     })).toMatchObject({ ok: false });
   });
 
+  test("rejects editorial-room phrasing that sounds unnatural in audience-facing narration", () => {
+    const { candidates, portrait, brief } = fixture();
+
+    expect(validateCampaignNarration({
+      narration: [
+        { candidateId: candidates[0]!.id, text: "木制坡道先用高低差把入口立住。" },
+        { candidateId: candidates[1]!.id, text: "石拱和木栈道把空间收紧，路线慢慢有了方向感。" },
+        { candidateId: candidates[2]!.id, text: "看点是地方怎么被走明白。想看更多实机探索，继续关注。" },
+      ],
+      candidates,
+      portrait,
+      brief,
+    })).toMatchObject({
+      ok: false,
+      reasons: expect.arrayContaining([
+        expect.stringContaining("编辑室表达"),
+      ]),
+    });
+  });
+
   test("turns a generic follow instruction into a natural entity-specific CTA", () => {
     const { portrait, brief } = fixture();
     const genericBrief = { ...brief, cta: "引导继续关注相关内容" };

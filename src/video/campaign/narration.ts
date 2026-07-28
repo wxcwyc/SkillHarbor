@@ -48,6 +48,13 @@ const INTERNAL_STRATEGY_LANGUAGE = [
   "这份会带路的",
 ];
 
+const EDITORIAL_ROOM_LANGUAGE = [
+  { pattern: /把(?:入口|空间|路线|层次).{0,8}(?:立住|收紧|拉开|铺开)/, label: "把空间或入口立住/收紧/拉开" },
+  { pattern: /(?:地方|路线|空间).{0,8}(?:走明白|讲明白)/, label: "把地方或路线走明白" },
+  { pattern: /高低差.{0,8}(?:立住|建立)/, label: "用高低差立住内容" },
+  { pattern: /形成方向感|完成空间叙事/, label: "抽象空间分析" },
+];
+
 const RESULT_CLAIMS = /证明|证实|验证|任务完成|完成任务|取得胜利|成功通关|击败|反杀|获胜/;
 const PUNCTUATION = /[\s，。！？；：、“”‘’《》（）()【】\[\]…—-]/g;
 
@@ -169,6 +176,8 @@ export function validateCampaignNarration(input: {
     }
     const banned = INTERNAL_STRATEGY_LANGUAGE.find((term) => item.text.includes(term));
     if (banned) reasons.push(`第 ${index + 1} 段包含内部策略语言“${banned}”`);
+    const editorialPhrase = EDITORIAL_ROOM_LANGUAGE.find(({ pattern }) => pattern.test(item.text));
+    if (editorialPhrase) reasons.push(`第 ${index + 1} 段包含不自然的编辑室表达“${editorialPhrase.label}”`);
     if (contentLength(item.text) > narrationCharacterBudget(candidate)) {
       reasons.push(`第 ${index + 1} 段超过片段可承载字数`);
     }

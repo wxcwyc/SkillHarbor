@@ -62,6 +62,7 @@ function outputPlanFixture(id: string, title: string): OutputPlan {
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn());
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
 });
 
 afterEach(() => {
@@ -71,6 +72,84 @@ afterEach(() => {
 });
 
 describe("VideoEditor", () => {
+  test("plays ready AI voiceover with the composition preview", async () => {
+    const fetchMock = vi.mocked(fetch);
+    const plan = outputPlanFixture("output_preview_voice", "探索路线");
+    plan.timeline.narration = [{
+      id: "narration_preview_voice",
+      clipId: plan.timeline.clips[0]!.id,
+      startMs: 0,
+      endMs: 8_000,
+      text: "沿着石拱走上木栈道，海边灯塔就在前面。",
+      evidenceIds: ["evidence_output_preview_voice"],
+      voiceover: {
+        status: "ready",
+        artifactId: "artifact_preview_voice",
+        storagePath: "/tmp/preview-voice.mp3",
+      },
+    }];
+    plan.timeline.audio = {
+      originalVolume: 0.35,
+      voiceoverVolume: 0.8,
+      voice: { language: "zh-CN", voice: "alloy", speed: 1.1 },
+      bgm: null,
+    };
+
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url === "/api/video/assets?assetId=video_asset_load_race") {
+        return new Response(JSON.stringify({ asset: {
+          id: "video_asset_load_race",
+          source: "direct",
+          originalUrl: "https://cdn.example.com/preview-voice.mp4",
+          platformMetadata: { playbackUrl: "https://cdn.example.com/preview-voice.mp4" },
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/clip-assets?assetId=video_asset_load_race") return new Response(JSON.stringify({ clipAssets: [] }), { status: 200 });
+      if (url === "/api/video/plans?assetId=video_asset_load_race") return new Response(JSON.stringify({ plans: [] }), { status: 200 });
+      if (url === "/api/video/campaigns?jobId=job_load_race") {
+        return new Response(JSON.stringify({ campaigns: [{
+          id: "campaign_load_race",
+          status: "ready",
+          outputs: [{
+            id: plan.id,
+            angle: plan.angle,
+            hypothesis: plan.hypothesis,
+            targetPlatform: plan.targetPlatform,
+            durationTargetMs: 8_000,
+            timeline: plan.timeline.clips,
+            hook: plan.hook,
+            storyline: plan.storyline,
+            caption: plan.caption,
+            cta: plan.cta,
+            riskNotes: [],
+            diversityNotes: [],
+          }],
+        }] }), { status: 200 });
+      }
+      if (url === `/api/video/output-plans/${plan.id}`) {
+        return new Response(JSON.stringify({ outputPlan: plan }), { status: 200 });
+      }
+      if (url === `/api/video/output-plans/${plan.id}/versions`) return new Response(JSON.stringify({ versions: [] }), { status: 200 });
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+    });
+
+    render(<VideoEditor videoId="video_asset_load_race" initialJobId="job_load_race" workflowStage="edit" />);
+
+    const previewButton = await screen.findByRole("button", { name: "预览方案 探索路线" });
+    const voiceover = await waitFor(() => {
+      const element = document.querySelector<HTMLAudioElement>("[data-composition-voiceover='narration_preview_voice']");
+      expect(element).not.toBeNull();
+      return element!;
+    });
+
+    fireEvent.click(previewButton);
+
+    await waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalled());
+    expect(voiceover.volume).toBe(0.8);
+    expect(voiceover.playbackRate).toBe(1.1);
+  });
+
   test("preserves the active analysis depth when rerunning analysis", async () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
