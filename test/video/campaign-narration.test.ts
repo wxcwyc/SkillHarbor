@@ -223,22 +223,28 @@ describe("campaign narration", () => {
     expect(result.narration.at(-1)?.text).toContain(brief.cta);
   });
 
-  test("fits slightly overlong LLM copy to clip budgets without replacing it with fallback copy", async () => {
+  test("asks the LLM to rewrite overlong copy instead of truncating it into an incomplete sentence", async () => {
     const { candidates, portrait, brief } = fixture();
-    const write = vi.fn().mockResolvedValueOnce([
-      {
-        candidateId: candidates[0]!.id,
-        text: "木制坡道从草地一直伸进高大的攻城装置，角色越往里走，梁柱越压近镜头，这个短暂入口已经把中世纪据点的重量和第一次踏入未知区域的期待同时立了起来。",
-      },
-      {
-        candidateId: candidates[1]!.id,
-        text: "沿着石板路向城墙推进，路面、山坡和建筑的距离变化，让这片区域真正有了可探索的尺度。",
-      },
-      {
-        candidateId: candidates[2]!.id,
-        text: "登上瞭望台再转向中央火盆，这次探索终于有了一个安静但完整的停点。想看更多实机探索，继续关注。",
-      },
-    ]);
+    const write = vi.fn()
+      .mockResolvedValueOnce([
+        {
+          candidateId: candidates[0]!.id,
+          text: "木制坡道从草地一直伸进高大的攻城装置，角色越往里走，梁柱越压近镜头，这个短暂入口已经把中世纪据点的重量和第一次踏入未知区域的期待同时立了起来。",
+        },
+        {
+          candidateId: candidates[1]!.id,
+          text: "沿着石板路向城墙推进，路面、山坡和建筑的距离变化，让这片区域真正有了可探索的尺度。",
+        },
+        {
+          candidateId: candidates[2]!.id,
+          text: "登上瞭望台再转向中央火盆，这次探索终于有了一个安静但完整的停点。想看更多实机探索，继续关注。",
+        },
+      ])
+      .mockResolvedValueOnce([
+        { candidateId: candidates[0]!.id, text: "木制坡道通向攻城装置，先把据点的厚重感立住。" },
+        { candidateId: candidates[1]!.id, text: "石板路贴着城墙延伸，几步路就交代了这片区域的尺度。" },
+        { candidateId: candidates[2]!.id, text: "瞭望台转入火盆平台，探索在高处停住。想看更多实机探索，继续关注。" },
+      ]);
 
     const result = await generateCampaignNarration({
       candidates,
@@ -248,9 +254,11 @@ describe("campaign narration", () => {
       targetPlatform: "douyin",
     }, write);
 
-    expect(write).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write.mock.calls[1]![0].correctionReasons).toContain("第 1 段超过片段可承载字数");
     expect(result.mode).toBe("llm");
     expect(result.narration[0]!.text).toContain("木制坡道");
+    expect(result.narration[0]!.text).not.toContain("这个短暂入口已经把中世纪据点");
     expect(result.narration.at(-1)!.text).toContain(brief.cta);
     result.narration.forEach((item, index) => {
       expect([...item.text.replace(/[，。！？；：“”《》]/g, "")].length).toBeLessThanOrEqual(

@@ -148,6 +148,9 @@ describe("campaign planner", () => {
     const narratorCall = llmMocks.requestStructuredJson.mock.calls.find(([, callOptions]) => (
       callOptions.usageSource === "llm.video_campaign_narration"
     ));
+    expect(narratorCall?.[1].systemPrompt).toContain("整套解说是一条连续口播");
+    expect(narratorCall?.[1].systemPrompt).toContain("别把它当、你就懂了、味道就出来了");
+    expect(narratorCall?.[1].systemPrompt).toContain("每一段都必须以完整句子结束");
     expect(narratorCall?.[0]).toMatchObject({
       videoPortrait: { summary: portrait.summary },
       creativeBrief: {

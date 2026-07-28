@@ -41,6 +41,11 @@ const INTERNAL_STRATEGY_LANGUAGE = [
   "目标受众",
   "逐渐清晰",
   "留下落点",
+  "别把它当",
+  "你就懂了",
+  "味道就出来了",
+  "一点点被你走出来",
+  "这份会带路的",
 ];
 
 const RESULT_CLAIMS = /证明|证实|验证|任务完成|完成任务|取得胜利|成功通关|击败|反杀|获胜/;
@@ -90,28 +95,6 @@ function fitSentence(value: string, maxChars: number, suffix = "") {
   const bodyBudget = Math.max(1, maxChars - suffixLength);
   const body = compact(value.replace(/[。！？]+$/g, ""), bodyBudget);
   return `${ensureSentence(body)}${cleanSuffix ? ensureSentence(cleanSuffix) : ""}`;
-}
-
-function fitGeneratedNarration(
-  narration: CampaignNarrationItem[],
-  candidates: CampaignCandidate[],
-  portrait: VideoPortrait,
-  brief: CreativeBrief,
-) {
-  if (narration.length !== candidates.length) return narration;
-  const cta = campaignNarrationCta(portrait, brief);
-  return narration.map((item, index) => {
-    const candidate = candidates[index];
-    if (!candidate || item.candidateId !== candidate.id) return item;
-    const maxChars = narrationCharacterBudget(candidate);
-    if (contentLength(item.text) <= maxChars) return item;
-    const preserveCta = index === candidates.length - 1 && item.text.includes(cta);
-    const body = preserveCta ? item.text.replace(cta, "") : item.text;
-    return {
-      ...item,
-      text: fitSentence(body, maxChars, preserveCta ? cta : ""),
-    };
-  });
 }
 
 export function campaignNarrationCta(portrait: VideoPortrait, brief: CreativeBrief) {
@@ -218,7 +201,7 @@ export async function generateCampaignNarration(
 ): Promise<{ narration: CampaignNarrationItem[]; mode: "llm" | "deterministic"; degradedReason?: string }> {
   if (writer) {
     let correctionReasons: string[] = [];
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
       logCampaign("info", "narration.attempt.started", {
         portraitId: input.portrait.id,
         briefId: input.brief.id,
@@ -257,14 +240,8 @@ export async function generateCampaignNarration(
         });
         continue;
       }
-      const fittedNarration = fitGeneratedNarration(
-        narration,
-        input.candidates,
-        input.portrait,
-        input.brief,
-      );
       const validation = validateCampaignNarration({
-        narration: fittedNarration,
+        narration,
         candidates: input.candidates,
         portrait: input.portrait,
         brief: input.brief,
@@ -275,14 +252,14 @@ export async function generateCampaignNarration(
           briefId: input.brief.id,
           angle: input.angle,
           attempt: attempt + 1,
-          segments: fittedNarration.map((item, index) => ({
+          segments: narration.map((item, index) => ({
             candidateId: item.candidateId,
             characters: contentLength(item.text),
             budget: narrationCharacterBudget(input.candidates[index]!),
             preview: campaignTextPreview(item.text),
           })),
         });
-        return { narration: fittedNarration, mode: "llm" };
+        return { narration, mode: "llm" };
       }
       correctionReasons = validation.reasons;
       logCampaign("warn", "narration.attempt.rejected", {
@@ -291,7 +268,7 @@ export async function generateCampaignNarration(
         angle: input.angle,
         attempt: attempt + 1,
         reasons: validation.reasons,
-        segments: fittedNarration.map((item, index) => ({
+        segments: narration.map((item, index) => ({
           candidateId: item.candidateId,
           characters: contentLength(item.text),
           budget: input.candidates[index] ? narrationCharacterBudget(input.candidates[index]!) : null,
