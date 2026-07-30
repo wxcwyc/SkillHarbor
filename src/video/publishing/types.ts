@@ -60,6 +60,11 @@ export interface PublicationStrategySnapshot {
   segmentStructure: unknown;
   narration: string;
   format: string;
+  aspectRatio?: "16:9" | "9:16" | "1:1";
+  enabledClipRoles?: string[];
+  narrationStyle?: Record<string, unknown>;
+  durationMs?: number;
+  renderFingerprint?: string;
 }
 
 export type PublicationStatus =
@@ -76,6 +81,7 @@ export interface Publication {
   outputPlanId: string;
   outputPlanRevision: number;
   renderArtifactId: string;
+  renderArtifactFingerprint?: string;
   connectionId: string;
   platform: "youtube";
   metadataSnapshot: PublicationMetadataSnapshot;
@@ -113,6 +119,7 @@ export interface PublishingJob {
   resumableSessionUrl: string | null;
   lastErrorCode: string | null;
   lastErrorMessage: string | null;
+  retryable?: boolean;
   createdAt: string;
   updatedAt: string;
 }

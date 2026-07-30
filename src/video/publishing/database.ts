@@ -45,6 +45,24 @@ export interface PublishingDatabase {
   publications: {
     insert(value: Publication): Publication;
     get(id: string): Publication | null;
+    list(): Publication[];
+    createWithJob(
+      publication: Publication,
+      job: PublishingJob,
+    ): {
+      publication: Publication;
+      job: PublishingJob;
+      created: boolean;
+    };
+    retry(
+      publicationId: string,
+      job: PublishingJob,
+      retriedAt: string,
+    ): { publication: Publication; job: PublishingJob } | null;
+    cancel(
+      publicationId: string,
+      cancelledAt: string,
+    ): { publication: Publication; jobs: PublishingJob[] } | null;
   };
   jobs: {
     insert(value: PublishingJob): PublishingJob;
@@ -176,11 +194,17 @@ function connectionFromRow(row: SqlRow): YouTubeConnection {
 }
 
 function publicationFromRow(row: SqlRow): Publication {
+  const renderArtifactFingerprint = nullable(
+    row.render_artifact_fingerprint,
+  );
   return {
     id: String(row.id),
     outputPlanId: String(row.output_plan_id),
     outputPlanRevision: Number(row.output_plan_revision),
     renderArtifactId: String(row.render_artifact_id),
+    ...(renderArtifactFingerprint
+      ? { renderArtifactFingerprint }
+      : {}),
     connectionId: String(row.connection_id),
     platform: String(row.platform) as Publication["platform"],
     metadataSnapshot: parse(row.metadata_snapshot),
@@ -198,6 +222,7 @@ function publicationFromRow(row: SqlRow): Publication {
 }
 
 function jobFromRow(row: SqlRow): PublishingJob {
+  const retryable = Number(row.retryable ?? 0) === 1;
   return {
     id: String(row.id),
     publicationId: String(row.publication_id),
@@ -212,6 +237,7 @@ function jobFromRow(row: SqlRow): PublishingJob {
     resumableSessionUrl: nullable(row.resumable_session_url),
     lastErrorCode: nullable(row.last_error_code),
     lastErrorMessage: nullable(row.last_error_message),
+    ...(retryable ? { retryable: true } : {}),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
@@ -294,6 +320,7 @@ function initialize(database: DatabaseSync): void {
       output_plan_id TEXT NOT NULL,
       output_plan_revision INTEGER NOT NULL,
       render_artifact_id TEXT NOT NULL,
+      render_artifact_fingerprint TEXT NOT NULL DEFAULT '',
       connection_id TEXT NOT NULL REFERENCES youtube_connections(id),
       platform TEXT NOT NULL,
       metadata_snapshot TEXT NOT NULL,
@@ -323,6 +350,7 @@ function initialize(database: DatabaseSync): void {
       resumable_session_url TEXT,
       last_error_code TEXT,
       last_error_message TEXT,
+      retryable INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -397,6 +425,30 @@ function initialize(database: DatabaseSync): void {
         format
       );
   `);
+
+  const ensureColumn = (
+    table: string,
+    column: string,
+    definition: string,
+  ) => {
+    const columns = database
+      .prepare(`PRAGMA table_info(${table})`)
+      .all()
+      .map((row) => String((row as { name: string }).name));
+    if (!columns.includes(column)) {
+      database.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
+  };
+  ensureColumn(
+    "publications",
+    "render_artifact_fingerprint",
+    "TEXT NOT NULL DEFAULT ''",
+  );
+  ensureColumn(
+    "publishing_jobs",
+    "retryable",
+    "INTEGER NOT NULL DEFAULT 0",
+  );
 }
 
 export function openPublishingDatabase(options: {
@@ -588,16 +640,18 @@ export function openPublishingDatabase(options: {
         .prepare(
           `INSERT INTO publications (
             id, output_plan_id, output_plan_revision, render_artifact_id,
-            connection_id, platform, metadata_snapshot, strategy_snapshot,
+            render_artifact_fingerprint, connection_id, platform,
+            metadata_snapshot, strategy_snapshot,
             privacy_status, scheduled_at, published_at, provider_video_id,
             provider_url, status, idempotency_key, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           value.id,
           value.outputPlanId,
           value.outputPlanRevision,
           value.renderArtifactId,
+          value.renderArtifactFingerprint ?? "",
           value.connectionId,
           value.platform,
           json(value.metadataSnapshot),
@@ -620,6 +674,182 @@ export function openPublishingDatabase(options: {
         .get(id) as SqlRow | undefined;
       return row ? clone(publicationFromRow(row)) : null;
     },
+    list(): Publication[] {
+      return database
+        .prepare("SELECT * FROM publications ORDER BY created_at DESC, id DESC")
+        .all()
+        .map((row) => clone(publicationFromRow(row as SqlRow)));
+    },
+    createWithJob(
+      publication: Publication,
+      job: PublishingJob,
+    ): {
+      publication: Publication;
+      job: PublishingJob;
+      created: boolean;
+    } {
+      database.exec("BEGIN IMMEDIATE TRANSACTION");
+      try {
+        const existingRow = database
+          .prepare(
+            "SELECT * FROM publications WHERE idempotency_key = ? LIMIT 1",
+          )
+          .get(publication.idempotencyKey) as SqlRow | undefined;
+        if (existingRow) {
+          const existing = publicationFromRow(existingRow);
+          const existingJobRow = database
+            .prepare(
+              `SELECT * FROM publishing_jobs
+               WHERE publication_id = ?
+               ORDER BY created_at, id
+               LIMIT 1`,
+            )
+            .get(existing.id) as SqlRow | undefined;
+          if (!existingJobRow) {
+            throw new Error("Idempotent publication is missing its upload job");
+          }
+          database.exec("COMMIT");
+          return {
+            publication: clone(existing),
+            job: clone(jobFromRow(existingJobRow)),
+            created: false,
+          };
+        }
+
+        publications.insert(publication);
+        jobs.insert(job);
+        database.exec("COMMIT");
+        return {
+          publication: clone(publication),
+          job: clone(job),
+          created: true,
+        };
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    retry(
+      publicationId: string,
+      job: PublishingJob,
+      retriedAt: string,
+    ): { publication: Publication; job: PublishingJob } | null {
+      database.exec("BEGIN IMMEDIATE TRANSACTION");
+      try {
+        const publicationRow = database
+          .prepare("SELECT * FROM publications WHERE id = ?")
+          .get(publicationId) as SqlRow | undefined;
+        const latestJobRow = database
+          .prepare(
+            `SELECT * FROM publishing_jobs
+             WHERE publication_id = ?
+             ORDER BY created_at DESC, id DESC
+             LIMIT 1`,
+          )
+          .get(publicationId) as SqlRow | undefined;
+        if (!publicationRow || !latestJobRow) {
+          database.exec("ROLLBACK");
+          return null;
+        }
+        const publication = publicationFromRow(publicationRow);
+        const latestJob = jobFromRow(latestJobRow);
+        if (
+          publication.status !== "failed" ||
+          latestJob.status !== "failed" ||
+          !latestJob.retryable
+        ) {
+          database.exec("ROLLBACK");
+          return null;
+        }
+
+        database
+          .prepare(
+            "UPDATE publications SET status = 'queued', updated_at = ? WHERE id = ?",
+          )
+          .run(retriedAt, publicationId);
+        jobs.insert(job);
+        database.exec("COMMIT");
+        return {
+          publication: {
+            ...publication,
+            status: "queued",
+            updatedAt: retriedAt,
+          },
+          job: clone(job),
+        };
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    cancel(
+      publicationId: string,
+      cancelledAt: string,
+    ): { publication: Publication; jobs: PublishingJob[] } | null {
+      database.exec("BEGIN IMMEDIATE TRANSACTION");
+      try {
+        const publicationRow = database
+          .prepare("SELECT * FROM publications WHERE id = ?")
+          .get(publicationId) as SqlRow | undefined;
+        const latestJobRow = database
+          .prepare(
+            `SELECT * FROM publishing_jobs
+             WHERE publication_id = ?
+             ORDER BY created_at DESC, id DESC
+             LIMIT 1`,
+          )
+          .get(publicationId) as SqlRow | undefined;
+        if (!publicationRow) {
+          database.exec("ROLLBACK");
+          return null;
+        }
+        const publication = publicationFromRow(publicationRow);
+        if (
+          publication.status === "published" ||
+          (latestJobRow && jobFromRow(latestJobRow).status === "completed")
+        ) {
+          database.exec("ROLLBACK");
+          return null;
+        }
+
+        database
+          .prepare(
+            "UPDATE publications SET status = 'cancelled', updated_at = ? WHERE id = ?",
+          )
+          .run(cancelledAt, publicationId);
+          database
+          .prepare(
+            `UPDATE publishing_jobs
+             SET status = 'cancelled', stage = 'cancelled',
+                 run_at = NULL, lease_owner = NULL,
+                 lease_expires_at = NULL, resumable_session_url = NULL,
+                 retryable = 0, updated_at = ?
+             WHERE publication_id = ?
+               AND status IN ('queued', 'running', 'retry_wait', 'failed')`,
+          )
+          .run(cancelledAt, publicationId);
+        const storedJobs = database
+          .prepare(
+            `SELECT * FROM publishing_jobs
+             WHERE publication_id = ?
+             ORDER BY created_at, id`,
+          )
+          .all(publicationId)
+          .map((row) => jobFromRow(row as SqlRow));
+        database.exec("COMMIT");
+        return {
+          publication: {
+            ...publication,
+            status: "cancelled",
+            updatedAt: cancelledAt,
+          },
+          jobs: clone(storedJobs),
+        };
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
   };
 
   const jobs = {
@@ -629,8 +859,8 @@ export function openPublishingDatabase(options: {
           `INSERT INTO publishing_jobs (
             id, publication_id, kind, status, stage, progress, attempt, run_at,
             lease_owner, lease_expires_at, resumable_session_url,
-            last_error_code, last_error_message, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            last_error_code, last_error_message, retryable, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           value.id,
@@ -646,6 +876,7 @@ export function openPublishingDatabase(options: {
           value.resumableSessionUrl,
           value.lastErrorCode,
           value.lastErrorMessage,
+          value.retryable ? 1 : 0,
           value.createdAt,
           value.updatedAt,
         );
