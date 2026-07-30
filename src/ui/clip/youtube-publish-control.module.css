@@ -1,0 +1,142 @@
+.control {
+  display: grid;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--editor-line);
+  border-radius: 6px;
+  background: #0d1216;
+}
+
+.readiness {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.readiness span {
+  padding: 4px 8px;
+  border: 1px solid #2a343a;
+  border-radius: 999px;
+  color: #7f8c92;
+  font-size: 11px;
+}
+
+.ready {
+  border-color: #2fbf90 !important;
+  color: #d7fff0 !important;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.fieldset {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--editor-line);
+  border-radius: 5px;
+}
+
+.fieldset legend {
+  padding: 0 6px;
+  color: #9eabb1;
+  font-size: 11px;
+}
+
+.fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fieldset input[type="radio"] {
+  margin: 0;
+}
+
+.datetime {
+  display: grid !important;
+  gap: 6px;
+}
+
+.datetime input {
+  min-width: 0;
+}
+
+.status {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--editor-line);
+  border-radius: 5px;
+  background: #11171b;
+}
+
+.status strong,
+.status p {
+  margin: 0;
+}
+
+.statusProgress strong {
+  color: #d7e0e4;
+}
+
+.statusSuccess strong {
+  color: #69ddb8;
+}
+
+.statusDanger strong {
+  color: #ff8d8d;
+}
+
+.statusWarning strong {
+  color: #ffd18b;
+}
+
+.progress {
+  display: grid;
+  gap: 6px;
+}
+
+.progress > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: #b8c4ca;
+  font-size: 12px;
+}
+
+.progress progress {
+  width: 100%;
+  height: 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  accent-color: #2fbf90;
+}
+
+.progress progress::-webkit-progress-bar {
+  background: #202a30;
+}
+
+.progress progress::-webkit-progress-value {
+  background: #2fbf90;
+}
+
+.progress progress::-moz-progress-bar {
+  background: #2fbf90;
+}
+
+.error {
+  margin: 0;
+  color: #ff9b9b;
+}
+
+@media (max-width: 720px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -481,6 +481,31 @@ describe("publication service creation", () => {
     expect(result.job.nextAttemptAt).toBe("2026-07-31T08:00:00.000Z");
   });
 
+  it.each(["unlisted", "public"] as const)(
+    "rejects a scheduled %s publication before persistence",
+    async (privacyStatus) => {
+      const { service, persistence } = setup();
+
+      await expect(
+        service.create({
+          connectionId: "connection-1",
+          outputPlanId: "output-plan-1",
+          expectedRevision: 4,
+          renderArtifactId: "artifact-1",
+          privacyStatus,
+          scheduledAt: "2026-07-31T08:00:00.000Z",
+        }),
+      ).rejects.toMatchObject({
+        name: "PublicationServiceError",
+        code: "SCHEDULED_PUBLICATION_MUST_BE_PRIVATE",
+        status: 422,
+      });
+
+      expect(persistence.publications).toHaveLength(0);
+      expect(persistence.jobs).toHaveLength(0);
+    },
+  );
+
   it("freezes all publication inputs without storing the raw artifact path", async () => {
     const { service } = setup();
     const result = await service.create({
@@ -489,7 +514,6 @@ describe("publication service creation", () => {
       expectedRevision: 4,
       renderArtifactId: "artifact-1",
       privacyStatus: "unlisted",
-      scheduledAt: "2026-07-31T08:00:00.000Z",
     });
 
     expect(result.created).toBe(true);
@@ -500,7 +524,7 @@ describe("publication service creation", () => {
       renderArtifactFingerprint: "storage-path-fingerprint",
       connectionId: "connection-1",
       privacyStatus: "unlisted",
-      scheduledAt: "2026-07-31T08:00:00.000Z",
+      scheduledAt: null,
       metadataSnapshot: {
         title: "值得关注的中世纪开放世界",
         description: "探索、建设与反抗势力发展都发生在同一片世界。",

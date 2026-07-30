@@ -242,6 +242,19 @@ function normalizeScheduledAt(
   return parsed.toISOString();
 }
 
+function assertScheduledPrivacy(
+  scheduledAt: string | null,
+  privacyStatus: PublicationPrivacyStatus,
+) {
+  if (scheduledAt && privacyStatus !== "private") {
+    fail(
+      "SCHEDULED_PUBLICATION_MUST_BE_PRIVATE",
+      422,
+      "Scheduled publication must be private",
+    );
+  }
+}
+
 function assertPrivacy(
   value: unknown,
 ): asserts value is PublicationPrivacyStatus {
@@ -462,6 +475,7 @@ export function createPublicationService(
         command.scheduledAt,
         timestampDate,
       );
+      assertScheduledPrivacy(scheduledAt, command.privacyStatus);
 
       const connection = await dependencies.loadConnection(
         command.connectionId,

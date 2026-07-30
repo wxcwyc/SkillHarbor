@@ -3,9 +3,19 @@
 import React, { useState } from "react";
 
 import type { OutputDeliveryMetadata, OutputPlan } from "../../video/output-plan/types";
+import { YoutubePublishControl } from "./youtube-publish-control";
 import { YoutubeChannelSelector, type YouTubeChannelConnection } from "./youtube-channel-selector";
 
-type Artifact = { kind: "video" | "subtitle" | "voiceover" | "delivery"; downloadUrl: string };
+type Artifact = {
+  id?: string;
+  kind: "video" | "subtitle" | "voiceover" | "delivery";
+  downloadUrl: string;
+  sizeBytes?: number;
+  durationMs?: number;
+  width?: number;
+  height?: number;
+  outputPlanRevision?: number;
+};
 
 type Props = {
   plan: OutputPlan;
@@ -20,6 +30,11 @@ type Props = {
 export function VideoPublicationPanel(props: Props) {
   const { plan } = props;
   const [selectedChannel, setSelectedChannel] = useState<YouTubeChannelConnection | null>(null);
+  const finalVideoArtifact = props.artifacts.find((artifact) =>
+    artifact.kind === "video" && artifact.outputPlanRevision === plan.revision,
+  );
+  const publicationPackageReady = plan.delivery.generation?.status === "succeeded"
+    && plan.delivery.generation.validationErrors.length === 0;
 
   function handleSelectionChange(connection: YouTubeChannelConnection | null) {
     setSelectedChannel(connection);
@@ -40,6 +55,23 @@ export function VideoPublicationPanel(props: Props) {
         selectedConnectionId={selectedChannel?.id ?? null}
         onSelectionChange={handleSelectionChange}
         navigate={props.navigate}
+      />
+      <YoutubePublishControl
+        outputPlanId={plan.id}
+        outputPlanRevision={plan.revision}
+        publicationPackageReady={publicationPackageReady}
+        selectedConnectionId={selectedChannel?.id ?? null}
+        finalVideoArtifact={finalVideoArtifact && finalVideoArtifact.id && typeof finalVideoArtifact.sizeBytes === "number" && typeof finalVideoArtifact.durationMs === "number" && typeof finalVideoArtifact.width === "number" && typeof finalVideoArtifact.height === "number" && typeof finalVideoArtifact.outputPlanRevision === "number"
+          ? {
+              id: finalVideoArtifact.id,
+              sizeBytes: finalVideoArtifact.sizeBytes,
+              durationMs: finalVideoArtifact.durationMs,
+              width: finalVideoArtifact.width,
+              height: finalVideoArtifact.height,
+              downloadUrl: finalVideoArtifact.downloadUrl,
+              outputPlanRevision: finalVideoArtifact.outputPlanRevision,
+            }
+          : null}
       />
       {plan.delivery.generation?.status === "failed" ? (
         <p>{plan.delivery.generation.validationErrors.map((item) => item.message).join("；")}</p>
