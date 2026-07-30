@@ -1,0 +1,189 @@
+.shell {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.kicker {
+  display: block;
+  margin-bottom: 4px;
+  color: #94a3b8;
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.description {
+  margin: 4px 0 0;
+  color: #94a3b8;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.legend {
+  margin-bottom: 10px;
+  padding: 0;
+  color: #e2e8f0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.list {
+  display: grid;
+  gap: 10px;
+}
+
+.row {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid rgba(71, 85, 105, 0.8);
+  background: rgba(15, 23, 42, 0.84);
+}
+
+.rowInteractive {
+  cursor: pointer;
+}
+
+.rowPassive {
+  opacity: 0.92;
+}
+
+.rowSelected {
+  border-color: rgba(56, 189, 248, 0.9);
+}
+
+.rowMain {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.identity {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.title,
+.channelId {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.title {
+  color: #f8fafc;
+  font-size: 14px;
+}
+
+.channelId {
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  color: #cbd5e1;
+  font-size: 12px;
+}
+
+.badge {
+  border: 1px solid currentColor;
+  padding: 1px 6px;
+  color: #cbd5e1;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.badgeActive {
+  color: #93c5fd;
+}
+
+.badgeNeedsReauth {
+  color: #fbbf24;
+}
+
+.badgeRevoked {
+  color: #cbd5e1;
+}
+
+.badgeError {
+  color: #fca5a5;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.primaryButton,
+.secondaryButton,
+.ghostButton {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid rgba(100, 116, 139, 0.85);
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #e2e8f0;
+  font-size: 13px;
+}
+
+.primaryButton {
+  border-color: rgba(56, 189, 248, 0.9);
+}
+
+.ghostButton {
+  color: #fca5a5;
+}
+
+.status,
+.error,
+.emptyState {
+  margin: 0;
+  color: #cbd5e1;
+  font-size: 13px;
+}
+
+.error {
+  color: #fca5a5;
+}
+
+.emptyState {
+  display: grid;
+  gap: 10px;
+}
+
+.statusDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #94a3b8;
+}
+
+@media (max-width: 640px) {
+  .header {
+    flex-direction: column;
+  }
+}
