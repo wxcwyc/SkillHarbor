@@ -719,6 +719,176 @@ describe("uploadToYouTube", () => {
     });
   });
 
+  it("passes the optional signal to stat, read, and every YouTube fetch request", async () => {
+    const bytes = makeVideoBytes(400_000);
+    const sessionUrl = trustedSessionUrl("signal-threading");
+    const controller = new AbortController();
+    const deps = baseDependencies(bytes, [
+      async (_input, init) => {
+        expect(init?.signal).toBe(controller.signal);
+        return new Response(null, {
+          status: 200,
+          headers: { location: sessionUrl },
+        });
+      },
+      async (_input, init) => {
+        expect(init?.signal).toBe(controller.signal);
+        return jsonResponse({ id: "video-signal" }, { status: 200 });
+      },
+      async (_input, init) => {
+        expect(init?.signal).toBe(controller.signal);
+        return jsonResponse({
+          items: [{ id: "video-signal", processingDetails: { processingStatus: "succeeded" } }],
+        });
+      },
+    ]);
+    deps.statFile.mockImplementationOnce(
+      async (path: string, signal?: AbortSignal) => {
+        expect(path).toBe("/private/media/source-video.mp4");
+        expect(signal).toBe(controller.signal);
+        return { size: bytes.byteLength };
+      },
+    );
+    deps.readFileChunk.mockImplementationOnce(
+      async (
+        path: string,
+        start: number,
+        endExclusive: number,
+        signal?: AbortSignal,
+      ) => {
+        expect(path).toBe("/private/media/source-video.mp4");
+        expect(start).toBe(0);
+        expect(endExclusive).toBe(bytes.byteLength);
+        expect(signal).toBe(controller.signal);
+        return bytes.slice(start, endExclusive);
+      },
+    );
+
+    const result = await uploadToYouTube(
+      { ...baseInput(), signal: controller.signal },
+      {
+        fetch: deps.fetchMock,
+        getAccessToken: deps.getAccessToken,
+        statFile: deps.statFile,
+        readFileChunk: deps.readFileChunk,
+        persistSessionUrl: deps.persistSessionUrl,
+        persistProviderVideoId: deps.persistProviderVideoId,
+        onProgress: deps.onProgress,
+      },
+    );
+
+    expect(result.processingStatus).toBe("completed");
+    expect(deps.fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops after stat cancellation before any YouTube request starts", async () => {
+    const bytes = makeVideoBytes(300_000);
+    const controller = new AbortController();
+    const deps = baseDependencies(bytes, []);
+    deps.statFile.mockImplementationOnce(async () => {
+      controller.abort();
+      return { size: bytes.byteLength };
+    });
+
+    await expect(
+      uploadToYouTube(
+        { ...baseInput(), signal: controller.signal },
+        {
+          fetch: deps.fetchMock,
+          getAccessToken: deps.getAccessToken,
+          statFile: deps.statFile,
+          readFileChunk: deps.readFileChunk,
+          persistSessionUrl: deps.persistSessionUrl,
+          persistProviderVideoId: deps.persistProviderVideoId,
+          onProgress: deps.onProgress,
+        },
+      ),
+    ).rejects.toBeDefined();
+
+    expect(deps.fetchMock).not.toHaveBeenCalled();
+    expect(deps.getAccessToken).not.toHaveBeenCalled();
+    expect(deps.readFileChunk).not.toHaveBeenCalled();
+  });
+
+  it("stops after read cancellation before sending the upload chunk request", async () => {
+    const bytes = makeVideoBytes(400_000);
+    const sessionUrl = trustedSessionUrl("abort-before-put");
+    const controller = new AbortController();
+    const deps = baseDependencies(bytes, [
+      async () => {
+        return new Response(null, {
+          status: 200,
+          headers: { location: sessionUrl },
+        });
+      },
+    ]);
+    deps.readFileChunk.mockImplementationOnce(
+      async (_path: string, start: number, endExclusive: number) => {
+        controller.abort();
+        return bytes.slice(start, endExclusive);
+      },
+    );
+
+    await expect(
+      uploadToYouTube(
+        { ...baseInput(), signal: controller.signal },
+        {
+          fetch: deps.fetchMock,
+          getAccessToken: deps.getAccessToken,
+          statFile: deps.statFile,
+          readFileChunk: deps.readFileChunk,
+          persistSessionUrl: deps.persistSessionUrl,
+          persistProviderVideoId: deps.persistProviderVideoId,
+          onProgress: deps.onProgress,
+        },
+      ),
+    ).rejects.toBeDefined();
+
+    expect(deps.fetchCalls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      "POST https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet%2Cstatus",
+    ]);
+  });
+
+  it("stops before processing status lookup when cancelled after persisting the provider video id", async () => {
+    const bytes = makeVideoBytes(400_000);
+    const sessionUrl = trustedSessionUrl("abort-before-status");
+    const controller = new AbortController();
+    const deps = baseDependencies(bytes, [
+      async () => {
+        return new Response(null, {
+          status: 200,
+          headers: { location: sessionUrl },
+        });
+      },
+      async () => {
+        return jsonResponse({ id: "video-no-status" }, { status: 200 });
+      },
+    ]);
+    deps.persistProviderVideoId.mockImplementationOnce(async () => {
+      controller.abort();
+    });
+
+    await expect(
+      uploadToYouTube(
+        { ...baseInput(), signal: controller.signal },
+        {
+          fetch: deps.fetchMock,
+          getAccessToken: deps.getAccessToken,
+          statFile: deps.statFile,
+          readFileChunk: deps.readFileChunk,
+          persistSessionUrl: deps.persistSessionUrl,
+          persistProviderVideoId: deps.persistProviderVideoId,
+          onProgress: deps.onProgress,
+        },
+      ),
+    ).rejects.toBeDefined();
+
+    expect(deps.fetchCalls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      "POST https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet%2Cstatus",
+      `PUT ${sessionUrl}`,
+    ]);
+  });
+
   it("treats a 308 status query without Range as offset zero", async () => {
     const bytes = makeVideoBytes(300_000);
     const sessionUrl = trustedSessionUrl("restart-from-zero");

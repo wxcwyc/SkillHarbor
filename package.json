@@ -9,6 +9,8 @@
     "start": "next start",
     "scheduler": "node ./scripts/leaderboard-scheduler-runner.js",
     "scheduler:once": "node ./scripts/leaderboard-scheduler-runner.js --once",
+    "videoops:worker": "tsx scripts/videoops-worker.ts",
+    "videoops:worker:once": "tsx scripts/videoops-worker.ts --once",
     "test": "vitest run",
     "test:llm-auth": "vitest run test/llm/auth"
   },
@@ -18,7 +20,8 @@
     "next": "^15.2.0",
     "puppeteer-core": "^24.39.1",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "tsx": "^4.21.0"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.6.3",

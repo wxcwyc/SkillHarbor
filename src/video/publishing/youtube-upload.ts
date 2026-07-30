@@ -50,17 +50,19 @@ export interface YouTubeUploadInput {
   chunkSizeBytes: number;
   providerVideoId: string | null;
   resumableSessionUrl: string | null;
+  signal?: AbortSignal;
   metadata: YouTubeUploadMetadata;
 }
 
 export interface YouTubeUploadDependencies {
   fetch: typeof fetch;
   getAccessToken(input?: { forceRefresh?: boolean }): Awaitable<string>;
-  statFile(path: string): Awaitable<{ size: number }>;
+  statFile(path: string, signal?: AbortSignal): Awaitable<{ size: number }>;
   readFileChunk(
     path: string,
     start: number,
     endExclusive: number,
+    signal?: AbortSignal,
   ): Awaitable<Uint8Array>;
   persistSessionUrl(sessionUrl: string): Awaitable<void>;
   persistProviderVideoId(providerVideoId: string): Awaitable<void>;
@@ -221,6 +223,23 @@ function reportProgress(
     onProgress?.({ acknowledgedBytes, totalBytes });
   } catch {
     return;
+  }
+}
+
+function abortError(): DOMException {
+  return new DOMException("This operation was aborted", "AbortError");
+}
+
+function isAbortError(error: unknown): boolean {
+  return Boolean(
+    error instanceof Error &&
+      error.name === "AbortError",
+  );
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw abortError();
   }
 }
 
@@ -514,8 +533,10 @@ async function executeAuthorizedRequest(
   deps: YouTubeUploadDependencies,
   send: (accessToken: string) => Promise<Response>,
   tokenState: { value: string | null },
+  signal?: AbortSignal,
 ): Promise<Response> {
   async function currentToken(): Promise<string> {
+    throwIfAborted(signal);
     if (tokenState.value === null) {
       try {
         tokenState.value = await deps.getAccessToken();
@@ -523,15 +544,21 @@ async function executeAuthorizedRequest(
         throw reauthorizationError();
       }
     }
+    throwIfAborted(signal);
     return tokenState.value;
   }
 
   let response: Response;
   try {
+    throwIfAborted(signal);
     response = await send(await currentToken());
+    throwIfAborted(signal);
   } catch (error) {
     if (error instanceof YouTubeUploadError) {
       throw error;
+    }
+    if (isAbortError(error)) {
+      throw abortError();
     }
     throw networkError();
   }
@@ -542,14 +569,20 @@ async function executeAuthorizedRequest(
 
   try {
     try {
+      throwIfAborted(signal);
       tokenState.value = await deps.getAccessToken({ forceRefresh: true });
     } catch {
       throw reauthorizationError();
     }
+    throwIfAborted(signal);
     response = await send(tokenState.value);
+    throwIfAborted(signal);
   } catch (error) {
     if (error instanceof YouTubeUploadError) {
       throw error;
+    }
+    if (isAbortError(error)) {
+      throw abortError();
     }
     throw networkError();
   }
@@ -565,6 +598,9 @@ async function runBoundary<T>(callback: () => Awaitable<T>): Promise<T> {
   try {
     return await callback();
   } catch (error) {
+    if (isAbortError(error)) {
+      throw abortError();
+    }
     if (error instanceof YouTubeUploadError) {
       throw error;
     }
@@ -594,8 +630,10 @@ async function startSession(
           "x-upload-content-type": input.mimeType,
         },
         body: buildMetadataBody(input.metadata),
+        signal: input.signal,
       }),
     tokenState,
+    input.signal,
   );
 
   if (!response.ok) {
@@ -622,6 +660,7 @@ async function queryCommittedOffset(
   deps: YouTubeUploadDependencies,
   tokenState: { value: string | null },
   totalBytes: number,
+  signal?: AbortSignal,
 ): Promise<ResumableSessionStatus> {
   const response = await executeAuthorizedRequest(
     deps,
@@ -633,8 +672,10 @@ async function queryCommittedOffset(
           "content-length": "0",
           "content-range": `bytes */${totalBytes}`,
         },
+        signal,
       }),
     tokenState,
+    signal,
   );
 
   if (response.status === 308) {
@@ -688,9 +729,11 @@ async function uploadChunk(
     );
   }
 
+  throwIfAborted(input.signal);
   const safeChunk = await runBoundary(() =>
-    deps.readFileChunk(input.filePath, start, endExclusive),
+    deps.readFileChunk(input.filePath, start, endExclusive, input.signal),
   );
+  throwIfAborted(input.signal);
   if (safeChunk.byteLength !== endExclusive - start) {
     throw invalidMetadataError(
       "YOUTUBE_UPLOAD_INVALID_CHUNK_BOUNDS",
@@ -713,8 +756,10 @@ async function uploadChunk(
           "content-range": `bytes ${start}-${endExclusive - 1}/${totalBytes}`,
         },
         body: requestBody,
+        signal: input.signal,
       }),
     tokenState,
+    input.signal,
   );
 
   if (response.status === 308) {
@@ -754,6 +799,7 @@ async function queryProcessingStatus(
   providerVideoId: string,
   deps: YouTubeUploadDependencies,
   tokenState: { value: string | null },
+  signal?: AbortSignal,
 ): Promise<"completed" | "processing"> {
   const url = new URL(YOUTUBE_VIDEOS_URL);
   url.searchParams.set("part", "status,processingDetails");
@@ -767,8 +813,10 @@ async function queryProcessingStatus(
         headers: {
           authorization: `Bearer ${accessToken}`,
         },
+        signal,
       }),
     tokenState,
+    signal,
   );
 
   if (!response.ok) {
@@ -803,7 +851,9 @@ export async function uploadToYouTube(
     assertTrustedSessionUrl(input.resumableSessionUrl);
   }
 
-  const stat = await runBoundary(() => deps.statFile(input.filePath));
+  throwIfAborted(input.signal);
+  const stat = await runBoundary(() => deps.statFile(input.filePath, input.signal));
+  throwIfAborted(input.signal);
   if (!Number.isFinite(stat.size) || stat.size <= 0) {
     throw invalidMetadataError(
       "YOUTUBE_UPLOAD_EMPTY_FILE",
@@ -825,11 +875,13 @@ export async function uploadToYouTube(
       deps,
       tokenState,
       totalBytes,
+      input.signal,
     );
     if (resumableStatus.kind === "complete") {
       acknowledgedBytes = totalBytes;
       providerVideoId = resumableStatus.providerVideoId;
       await persistProviderVideoId(deps, providerVideoId);
+      throwIfAborted(input.signal);
     } else {
       acknowledgedBytes = resumableStatus.acknowledgedBytes;
     }
@@ -849,6 +901,7 @@ export async function uploadToYouTube(
       acknowledgedBytes = totalBytes;
       providerVideoId = outcome.providerVideoId;
       await persistProviderVideoId(deps, providerVideoId);
+      throwIfAborted(input.signal);
       reportProgress(deps.onProgress, acknowledgedBytes, totalBytes);
       break;
     }
@@ -867,8 +920,17 @@ export async function uploadToYouTube(
 
   let processingStatus: YouTubeUploadResult["processingStatus"] = "unknown";
   try {
-    processingStatus = await queryProcessingStatus(providerVideoId, deps, tokenState);
+    throwIfAborted(input.signal);
+    processingStatus = await queryProcessingStatus(
+      providerVideoId,
+      deps,
+      tokenState,
+      input.signal,
+    );
   } catch (error) {
+    if (isAbortError(error)) {
+      throw abortError();
+    }
     if (
       error instanceof YouTubeUploadError &&
       error.category === "provider_processing"
