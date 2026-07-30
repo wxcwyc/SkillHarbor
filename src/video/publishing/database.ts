@@ -1,0 +1,606 @@
+import { mkdirSync } from "node:fs";
+import { dirname, isAbsolute, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+import type {
+  PerformanceSnapshot,
+  PerformanceWindow,
+  Publication,
+  PublishingJob,
+  StrategyEvaluation,
+  StrategyInsight,
+  StrategyInsightStatus,
+  YouTubeConnection,
+} from "./types";
+
+type SqlValue = string | number | null;
+type SqlRow = Record<string, SqlValue>;
+
+export interface PublishingDatabase {
+  connections: {
+    insert(value: YouTubeConnection): YouTubeConnection;
+    get(id: string): YouTubeConnection | null;
+  };
+  publications: {
+    insert(value: Publication): Publication;
+    get(id: string): Publication | null;
+  };
+  jobs: {
+    insert(value: PublishingJob): PublishingJob;
+    get(id: string): PublishingJob | null;
+    listByPublication(publicationId: string): PublishingJob[];
+  };
+  snapshots: {
+    insert(value: PerformanceSnapshot): PerformanceSnapshot;
+    get(
+      publicationId: string,
+      window: PerformanceWindow,
+    ): PerformanceSnapshot | null;
+  };
+  evaluations: {
+    insert(value: StrategyEvaluation): StrategyEvaluation;
+    get(id: string): StrategyEvaluation | null;
+  };
+  insights: {
+    insert(value: StrategyInsight): StrategyInsight;
+    get(id: string): StrategyInsight | null;
+    transitionStatus(
+      id: string,
+      status: StrategyInsightStatus,
+      transitionedAt: string,
+    ): StrategyInsight;
+  };
+  close(): void;
+}
+
+export interface PublishingDatabasePathConfig {
+  explicitPath?: string;
+  environmentPath?: string;
+  nodeEnv?: string;
+  cwd: string;
+}
+
+export function resolvePublishingDatabasePath(
+  config: PublishingDatabasePathConfig,
+): string {
+  const explicitPath = config.explicitPath?.trim();
+  const environmentPath = config.environmentPath?.trim();
+  const configuredPath = explicitPath || environmentPath;
+
+  if (!configuredPath) {
+    if (config.nodeEnv === "production") {
+      throw new Error(
+        "VIDEOOPS_PUBLISHING_DB_PATH is required in production",
+      );
+    }
+    return resolve(config.cwd, ".data/videoops-publishing.sqlite");
+  }
+
+  if (config.nodeEnv === "production" && !isAbsolute(configuredPath)) {
+    throw new Error("Publishing database path must be absolute in production");
+  }
+
+  return isAbsolute(configuredPath)
+    ? configuredPath
+    : resolve(config.cwd, configuredPath);
+}
+
+function clone<T>(value: T): T {
+  return structuredClone(value);
+}
+
+function json(value: unknown): string {
+  return JSON.stringify(value);
+}
+
+function parse<T>(value: SqlValue): T {
+  return JSON.parse(String(value)) as T;
+}
+
+function nullable(value: SqlValue): string | null {
+  return value === null ? null : String(value);
+}
+
+function connectionFromRow(row: SqlRow): YouTubeConnection {
+  return {
+    id: String(row.id),
+    channelId: String(row.channel_id),
+    channelTitle: String(row.channel_title),
+    scopes: parse(row.scopes),
+    encryptedRefreshToken: parse(row.encrypted_refresh_token),
+    accessTokenExpiresAt: nullable(row.access_token_expires_at),
+    status: String(row.status) as YouTubeConnection["status"],
+    lastValidatedAt: nullable(row.last_validated_at),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function publicationFromRow(row: SqlRow): Publication {
+  return {
+    id: String(row.id),
+    outputPlanId: String(row.output_plan_id),
+    outputPlanRevision: Number(row.output_plan_revision),
+    renderArtifactId: String(row.render_artifact_id),
+    connectionId: String(row.connection_id),
+    platform: String(row.platform) as Publication["platform"],
+    metadataSnapshot: parse(row.metadata_snapshot),
+    strategySnapshot: parse(row.strategy_snapshot),
+    privacyStatus: String(row.privacy_status) as Publication["privacyStatus"],
+    scheduledAt: nullable(row.scheduled_at),
+    publishedAt: nullable(row.published_at),
+    providerVideoId: nullable(row.provider_video_id),
+    providerUrl: nullable(row.provider_url),
+    status: String(row.status) as Publication["status"],
+    idempotencyKey: String(row.idempotency_key),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function jobFromRow(row: SqlRow): PublishingJob {
+  return {
+    id: String(row.id),
+    publicationId: String(row.publication_id),
+    kind: String(row.kind),
+    status: String(row.status) as PublishingJob["status"],
+    stage: String(row.stage),
+    progress: Number(row.progress),
+    attempt: Number(row.attempt),
+    nextAttemptAt: nullable(row.run_at),
+    leaseOwner: nullable(row.lease_owner),
+    leaseExpiresAt: nullable(row.lease_expires_at),
+    resumableSessionUrl: nullable(row.resumable_session_url),
+    lastErrorCode: nullable(row.last_error_code),
+    lastErrorMessage: nullable(row.last_error_message),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function snapshotFromRow(row: SqlRow): PerformanceSnapshot {
+  return {
+    id: String(row.id),
+    publicationId: String(row.publication_id),
+    window: String(row.window) as PerformanceWindow,
+    capturedAt: String(row.captured_at),
+    dataThroughDate: nullable(row.data_through_date),
+    status: String(row.status) as PerformanceSnapshot["status"],
+    metrics: parse(row.metrics),
+    rawResponseRef: nullable(row.raw_response_ref),
+  };
+}
+
+function evaluationFromRow(row: SqlRow): StrategyEvaluation {
+  return {
+    id: String(row.id),
+    publicationId: String(row.publication_id),
+    snapshotWindow: String(row.snapshot_window) as PerformanceWindow,
+    baselineScope: parse(row.baseline_scope),
+    baselineSampleSize: Number(row.baseline_sample_size),
+    dataQuality: parse(row.data_quality),
+    objective: String(row.objective),
+    scores: parse(row.scores),
+    deltas: parse(row.deltas),
+    status: String(row.status) as StrategyEvaluation["status"],
+    createdAt: String(row.created_at),
+  };
+}
+
+function insightFromRow(row: SqlRow): StrategyInsight {
+  return {
+    id: String(row.id),
+    evaluationId: String(row.evaluation_id),
+    scope: parse(row.scope),
+    finding: String(row.finding),
+    recommendation: String(row.recommendation),
+    variablesToChange: parse(row.variables_to_change),
+    supportingPublicationIds: parse(row.supporting_publication_ids),
+    confidence: Number(row.confidence),
+    status: String(row.status) as StrategyInsightStatus,
+    acceptedAt: nullable(row.accepted_at),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function initialize(database: DatabaseSync): void {
+  database.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
+    PRAGMA foreign_keys = ON;
+
+    CREATE TABLE IF NOT EXISTS youtube_connections (
+      id TEXT PRIMARY KEY,
+      channel_id TEXT NOT NULL,
+      channel_title TEXT NOT NULL,
+      scopes TEXT NOT NULL,
+      encrypted_refresh_token TEXT NOT NULL,
+      access_token_expires_at TEXT,
+      status TEXT NOT NULL,
+      last_validated_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS publications (
+      id TEXT PRIMARY KEY,
+      output_plan_id TEXT NOT NULL,
+      output_plan_revision INTEGER NOT NULL,
+      render_artifact_id TEXT NOT NULL,
+      connection_id TEXT NOT NULL REFERENCES youtube_connections(id),
+      platform TEXT NOT NULL,
+      metadata_snapshot TEXT NOT NULL,
+      strategy_snapshot TEXT NOT NULL,
+      privacy_status TEXT NOT NULL,
+      scheduled_at TEXT,
+      published_at TEXT,
+      provider_video_id TEXT,
+      provider_url TEXT,
+      status TEXT NOT NULL,
+      idempotency_key TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS publishing_jobs (
+      id TEXT PRIMARY KEY,
+      publication_id TEXT NOT NULL REFERENCES publications(id),
+      kind TEXT NOT NULL,
+      status TEXT NOT NULL,
+      stage TEXT NOT NULL,
+      progress REAL NOT NULL,
+      attempt INTEGER NOT NULL,
+      run_at TEXT,
+      lease_owner TEXT,
+      lease_expires_at TEXT,
+      resumable_session_url TEXT,
+      last_error_code TEXT,
+      last_error_message TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS performance_snapshots (
+      id TEXT PRIMARY KEY,
+      publication_id TEXT NOT NULL REFERENCES publications(id),
+      window TEXT NOT NULL,
+      captured_at TEXT NOT NULL,
+      data_through_date TEXT,
+      status TEXT NOT NULL,
+      metrics TEXT NOT NULL,
+      raw_response_ref TEXT,
+      UNIQUE (publication_id, window)
+    );
+
+    CREATE TABLE IF NOT EXISTS strategy_evaluations (
+      id TEXT PRIMARY KEY,
+      publication_id TEXT NOT NULL,
+      snapshot_window TEXT NOT NULL,
+      baseline_scope TEXT NOT NULL,
+      baseline_sample_size INTEGER NOT NULL,
+      data_quality TEXT NOT NULL,
+      objective TEXT NOT NULL,
+      scores TEXT NOT NULL,
+      deltas TEXT NOT NULL,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (publication_id, snapshot_window)
+        REFERENCES performance_snapshots(publication_id, window)
+    );
+
+    CREATE TABLE IF NOT EXISTS strategy_insights (
+      id TEXT PRIMARY KEY,
+      evaluation_id TEXT NOT NULL REFERENCES strategy_evaluations(id),
+      connection_id TEXT NOT NULL REFERENCES youtube_connections(id),
+      objective TEXT NOT NULL,
+      content_type TEXT NOT NULL,
+      entity_name TEXT,
+      format TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      finding TEXT NOT NULL,
+      recommendation TEXT NOT NULL,
+      variables_to_change TEXT NOT NULL,
+      supporting_publication_ids TEXT NOT NULL,
+      confidence REAL NOT NULL,
+      status TEXT NOT NULL,
+      accepted_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_publishing_connections_channel_status
+      ON youtube_connections(channel_id, status);
+    CREATE INDEX IF NOT EXISTS idx_publishing_publications_connection_status_published
+      ON publications(connection_id, status, published_at);
+    CREATE INDEX IF NOT EXISTS idx_publishing_jobs_status_run_lease
+      ON publishing_jobs(status, run_at, lease_expires_at);
+    CREATE INDEX IF NOT EXISTS idx_publishing_snapshots_publication_window
+      ON performance_snapshots(publication_id, window);
+    CREATE INDEX IF NOT EXISTS idx_publishing_evaluations_publication_window
+      ON strategy_evaluations(publication_id, snapshot_window);
+    CREATE INDEX IF NOT EXISTS idx_publishing_insights_scope
+      ON strategy_insights(
+        status,
+        connection_id,
+        objective,
+        content_type,
+        entity_name,
+        format
+      );
+  `);
+}
+
+export function openPublishingDatabase(options: {
+  path?: string;
+} = {}): PublishingDatabase {
+  const databasePath = resolvePublishingDatabasePath({
+    explicitPath: options.path,
+    environmentPath: process.env.VIDEOOPS_PUBLISHING_DB_PATH,
+    nodeEnv: process.env.NODE_ENV,
+    cwd: process.cwd(),
+  });
+  mkdirSync(dirname(databasePath), { recursive: true });
+  const database = new DatabaseSync(databasePath);
+  initialize(database);
+
+  const connections = {
+    insert(value: YouTubeConnection): YouTubeConnection {
+      database
+        .prepare(
+          `INSERT INTO youtube_connections (
+            id, channel_id, channel_title, scopes, encrypted_refresh_token,
+            access_token_expires_at, status, last_validated_at, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          value.id,
+          value.channelId,
+          value.channelTitle,
+          json(value.scopes),
+          json(value.encryptedRefreshToken),
+          value.accessTokenExpiresAt,
+          value.status,
+          value.lastValidatedAt,
+          value.createdAt,
+          value.updatedAt,
+        );
+      return clone(value);
+    },
+    get(id: string): YouTubeConnection | null {
+      const row = database
+        .prepare("SELECT * FROM youtube_connections WHERE id = ?")
+        .get(id) as SqlRow | undefined;
+      return row ? clone(connectionFromRow(row)) : null;
+    },
+  };
+
+  const publications = {
+    insert(value: Publication): Publication {
+      database
+        .prepare(
+          `INSERT INTO publications (
+            id, output_plan_id, output_plan_revision, render_artifact_id,
+            connection_id, platform, metadata_snapshot, strategy_snapshot,
+            privacy_status, scheduled_at, published_at, provider_video_id,
+            provider_url, status, idempotency_key, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          value.id,
+          value.outputPlanId,
+          value.outputPlanRevision,
+          value.renderArtifactId,
+          value.connectionId,
+          value.platform,
+          json(value.metadataSnapshot),
+          json(value.strategySnapshot),
+          value.privacyStatus,
+          value.scheduledAt,
+          value.publishedAt,
+          value.providerVideoId,
+          value.providerUrl,
+          value.status,
+          value.idempotencyKey,
+          value.createdAt,
+          value.updatedAt,
+        );
+      return clone(value);
+    },
+    get(id: string): Publication | null {
+      const row = database
+        .prepare("SELECT * FROM publications WHERE id = ?")
+        .get(id) as SqlRow | undefined;
+      return row ? clone(publicationFromRow(row)) : null;
+    },
+  };
+
+  const jobs = {
+    insert(value: PublishingJob): PublishingJob {
+      database
+        .prepare(
+          `INSERT INTO publishing_jobs (
+            id, publication_id, kind, status, stage, progress, attempt, run_at,
+            lease_owner, lease_expires_at, resumable_session_url,
+            last_error_code, last_error_message, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          value.id,
+          value.publicationId,
+          value.kind,
+          value.status,
+          value.stage,
+          value.progress,
+          value.attempt,
+          value.nextAttemptAt,
+          value.leaseOwner,
+          value.leaseExpiresAt,
+          value.resumableSessionUrl,
+          value.lastErrorCode,
+          value.lastErrorMessage,
+          value.createdAt,
+          value.updatedAt,
+        );
+      return clone(value);
+    },
+    get(id: string): PublishingJob | null {
+      const row = database
+        .prepare("SELECT * FROM publishing_jobs WHERE id = ?")
+        .get(id) as SqlRow | undefined;
+      return row ? clone(jobFromRow(row)) : null;
+    },
+    listByPublication(publicationId: string): PublishingJob[] {
+      return database
+        .prepare(
+          "SELECT * FROM publishing_jobs WHERE publication_id = ? ORDER BY created_at, id",
+        )
+        .all(publicationId)
+        .map((row) => clone(jobFromRow(row as SqlRow)));
+    },
+  };
+
+  const snapshots = {
+    insert(value: PerformanceSnapshot): PerformanceSnapshot {
+      database
+        .prepare(
+          `INSERT INTO performance_snapshots (
+            id, publication_id, window, captured_at, data_through_date,
+            status, metrics, raw_response_ref
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          value.id,
+          value.publicationId,
+          value.window,
+          value.capturedAt,
+          value.dataThroughDate,
+          value.status,
+          json(value.metrics),
+          value.rawResponseRef,
+        );
+      return clone(value);
+    },
+    get(
+      publicationId: string,
+      window: PerformanceWindow,
+    ): PerformanceSnapshot | null {
+      const row = database
+        .prepare(
+          "SELECT * FROM performance_snapshots WHERE publication_id = ? AND window = ?",
+        )
+        .get(publicationId, window) as SqlRow | undefined;
+      return row ? clone(snapshotFromRow(row)) : null;
+    },
+  };
+
+  const evaluations = {
+    insert(value: StrategyEvaluation): StrategyEvaluation {
+      database
+        .prepare(
+          `INSERT INTO strategy_evaluations (
+            id, publication_id, snapshot_window, baseline_scope,
+            baseline_sample_size, data_quality, objective, scores, deltas,
+            status, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          value.id,
+          value.publicationId,
+          value.snapshotWindow,
+          json(value.baselineScope),
+          value.baselineSampleSize,
+          json(value.dataQuality),
+          value.objective,
+          json(value.scores),
+          json(value.deltas),
+          value.status,
+          value.createdAt,
+        );
+      return clone(value);
+    },
+    get(id: string): StrategyEvaluation | null {
+      const row = database
+        .prepare("SELECT * FROM strategy_evaluations WHERE id = ?")
+        .get(id) as SqlRow | undefined;
+      return row ? clone(evaluationFromRow(row)) : null;
+    },
+  };
+
+  const insights = {
+    insert(value: StrategyInsight): StrategyInsight {
+      database
+        .prepare(
+          `INSERT INTO strategy_insights (
+            id, evaluation_id, connection_id, objective, content_type,
+            entity_name, format, scope, finding, recommendation,
+            variables_to_change, supporting_publication_ids, confidence,
+            status, accepted_at, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          value.id,
+          value.evaluationId,
+          value.scope.connectionId,
+          value.scope.objective,
+          value.scope.contentType,
+          value.scope.entityName,
+          value.scope.format,
+          json(value.scope),
+          value.finding,
+          value.recommendation,
+          json(value.variablesToChange),
+          json(value.supportingPublicationIds),
+          value.confidence,
+          value.status,
+          value.acceptedAt,
+          value.createdAt,
+          value.updatedAt,
+        );
+      return clone(value);
+    },
+    get(id: string): StrategyInsight | null {
+      const row = database
+        .prepare("SELECT * FROM strategy_insights WHERE id = ?")
+        .get(id) as SqlRow | undefined;
+      return row ? clone(insightFromRow(row)) : null;
+    },
+    transitionStatus(
+      id: string,
+      status: StrategyInsightStatus,
+      transitionedAt: string,
+    ): StrategyInsight {
+      const existing = insights.get(id);
+      if (!existing) {
+        throw new Error(`Strategy insight not found: ${id}`);
+      }
+      const acceptedAt =
+        status === "accepted"
+          ? (existing.acceptedAt ?? transitionedAt)
+          : existing.acceptedAt;
+      database
+        .prepare(
+          `UPDATE strategy_insights
+           SET status = ?, accepted_at = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(status, acceptedAt, transitionedAt, id);
+      return {
+        ...existing,
+        status,
+        acceptedAt,
+        updatedAt: transitionedAt,
+      };
+    },
+  };
+
+  return {
+    connections,
+    publications,
+    jobs,
+    snapshots,
+    evaluations,
+    insights,
+    close: () => database.close(),
+  };
+}
