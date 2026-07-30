@@ -11,14 +11,32 @@ export type YouTubeConnectionStatus =
   | "revoked"
   | "error";
 
+export type YouTubeConnectionErrorCategory =
+  | "needs_reauth"
+  | "revoked"
+  | "quota"
+  | "provider_error";
+
 export interface YouTubeConnection {
   id: string;
   channelId: string;
   channelTitle: string;
   scopes: string[];
-  encryptedRefreshToken: EncryptedSecret;
+  encryptedRefreshToken: EncryptedSecret | null;
   accessTokenExpiresAt: string | null;
   status: YouTubeConnectionStatus;
+  lastValidatedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface YouTubeConnectionSummary {
+  id: string;
+  channelId: string;
+  channelTitle: string;
+  scopes: string[];
+  status: YouTubeConnectionStatus;
+  hasRefreshToken: boolean;
   lastValidatedAt: string | null;
   createdAt: string;
   updatedAt: string;

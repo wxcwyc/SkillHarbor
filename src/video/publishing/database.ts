@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -20,6 +21,26 @@ export interface PublishingDatabase {
   connections: {
     insert(value: YouTubeConnection): YouTubeConnection;
     get(id: string): YouTubeConnection | null;
+    list(): YouTubeConnection[];
+    upsertByChannel(value: YouTubeConnection): YouTubeConnection;
+    updateStatus(
+      id: string,
+      value: {
+        status: YouTubeConnection["status"];
+        updatedAt: string;
+        accessTokenExpiresAt?: string | null;
+      },
+    ): YouTubeConnection | null;
+    markValidation(
+      id: string,
+      value: {
+        status: YouTubeConnection["status"];
+        lastValidatedAt: string;
+        accessTokenExpiresAt: string | null;
+        updatedAt: string;
+      },
+    ): YouTubeConnection | null;
+    clearCredentials(id: string, clearedAt: string): YouTubeConnection | null;
   };
   publications: {
     insert(value: Publication): Publication;
@@ -49,6 +70,26 @@ export interface PublishingDatabase {
       status: StrategyInsightStatus,
       transitionedAt: string,
     ): StrategyInsight;
+  };
+  oauthStates: {
+    create(value: {
+      state: string;
+      createdAt: string;
+      expiresAt: string;
+    }): void;
+    consume(
+      state: string,
+      consumedAt: string,
+    ):
+      | {
+          status: "ready";
+          createdAt: string;
+          expiresAt: string;
+          consumedAt: string;
+        }
+      | {
+          status: "missing" | "expired" | "consumed";
+        };
   };
   close(): void;
 }
@@ -101,13 +142,31 @@ function nullable(value: SqlValue): string | null {
   return value === null ? null : String(value);
 }
 
+function encryptedSecretFromRow(value: SqlValue): YouTubeConnection["encryptedRefreshToken"] {
+  const serialized = nullable(value);
+  if (!serialized) {
+    return null;
+  }
+  return parse(serialized);
+}
+
+function encryptedSecretToRow(
+  value: YouTubeConnection["encryptedRefreshToken"],
+): string {
+  return value ? json(value) : "";
+}
+
+function hashState(state: string): string {
+  return createHash("sha256").update(state).digest("hex");
+}
+
 function connectionFromRow(row: SqlRow): YouTubeConnection {
   return {
     id: String(row.id),
     channelId: String(row.channel_id),
     channelTitle: String(row.channel_title),
     scopes: parse(row.scopes),
-    encryptedRefreshToken: parse(row.encrypted_refresh_token),
+    encryptedRefreshToken: encryptedSecretFromRow(row.encrypted_refresh_token),
     accessTokenExpiresAt: nullable(row.access_token_expires_at),
     status: String(row.status) as YouTubeConnection["status"],
     lastValidatedAt: nullable(row.last_validated_at),
@@ -223,6 +282,13 @@ function initialize(database: DatabaseSync): void {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS youtube_oauth_states (
+      state_hash TEXT PRIMARY KEY,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      consumed_at TEXT
+    );
+
     CREATE TABLE IF NOT EXISTS publications (
       id TEXT PRIMARY KEY,
       output_plan_id TEXT NOT NULL,
@@ -311,6 +377,8 @@ function initialize(database: DatabaseSync): void {
 
     CREATE INDEX IF NOT EXISTS idx_publishing_connections_channel_status
       ON youtube_connections(channel_id, status);
+    CREATE INDEX IF NOT EXISTS idx_publishing_oauth_states_expires_consumed
+      ON youtube_oauth_states(expires_at, consumed_at);
     CREATE INDEX IF NOT EXISTS idx_publishing_publications_connection_status_published
       ON publications(connection_id, status, published_at);
     CREATE INDEX IF NOT EXISTS idx_publishing_jobs_status_run_lease
@@ -358,7 +426,7 @@ export function openPublishingDatabase(options: {
           value.channelId,
           value.channelTitle,
           json(value.scopes),
-          json(value.encryptedRefreshToken),
+          encryptedSecretToRow(value.encryptedRefreshToken),
           value.accessTokenExpiresAt,
           value.status,
           value.lastValidatedAt,
@@ -372,6 +440,145 @@ export function openPublishingDatabase(options: {
         .prepare("SELECT * FROM youtube_connections WHERE id = ?")
         .get(id) as SqlRow | undefined;
       return row ? clone(connectionFromRow(row)) : null;
+    },
+    list(): YouTubeConnection[] {
+      return database
+        .prepare("SELECT * FROM youtube_connections ORDER BY created_at, id")
+        .all()
+        .map((row) => clone(connectionFromRow(row as SqlRow)));
+    },
+    upsertByChannel(value: YouTubeConnection): YouTubeConnection {
+      database.exec("BEGIN IMMEDIATE TRANSACTION");
+      try {
+        const existingRow = database
+          .prepare(
+            "SELECT * FROM youtube_connections WHERE channel_id = ? ORDER BY created_at, id LIMIT 1",
+          )
+          .get(value.channelId) as SqlRow | undefined;
+
+        if (existingRow) {
+          const existing = connectionFromRow(existingRow);
+          const next: YouTubeConnection = {
+            ...value,
+            id: existing.id,
+            createdAt: existing.createdAt,
+          };
+          database
+            .prepare(
+              `UPDATE youtube_connections
+               SET channel_title = ?, scopes = ?, encrypted_refresh_token = ?,
+                   access_token_expires_at = ?, status = ?, last_validated_at = ?,
+                   updated_at = ?
+               WHERE id = ?`,
+            )
+            .run(
+              next.channelTitle,
+              json(next.scopes),
+              encryptedSecretToRow(next.encryptedRefreshToken),
+              next.accessTokenExpiresAt,
+              next.status,
+              next.lastValidatedAt,
+              next.updatedAt,
+              existing.id,
+            );
+          database.exec("COMMIT");
+          return clone(next);
+        }
+
+        connections.insert(value);
+        database.exec("COMMIT");
+        return clone(value);
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    updateStatus(
+      id: string,
+      value: {
+        status: YouTubeConnection["status"];
+        updatedAt: string;
+        accessTokenExpiresAt?: string | null;
+      },
+    ): YouTubeConnection | null {
+      const existing = connections.get(id);
+      if (!existing) {
+        return null;
+      }
+      const nextAccessTokenExpiresAt =
+        Object.prototype.hasOwnProperty.call(value, "accessTokenExpiresAt")
+          ? value.accessTokenExpiresAt ?? null
+          : existing.accessTokenExpiresAt;
+      database
+        .prepare(
+          `UPDATE youtube_connections
+           SET status = ?, access_token_expires_at = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(value.status, nextAccessTokenExpiresAt, value.updatedAt, id);
+      return {
+        ...existing,
+        status: value.status,
+        accessTokenExpiresAt: nextAccessTokenExpiresAt,
+        updatedAt: value.updatedAt,
+      };
+    },
+    markValidation(
+      id: string,
+      value: {
+        status: YouTubeConnection["status"];
+        lastValidatedAt: string;
+        accessTokenExpiresAt: string | null;
+        updatedAt: string;
+      },
+    ): YouTubeConnection | null {
+      const existing = connections.get(id);
+      if (!existing) {
+        return null;
+      }
+      database
+        .prepare(
+          `UPDATE youtube_connections
+           SET status = ?, last_validated_at = ?, access_token_expires_at = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          value.status,
+          value.lastValidatedAt,
+          value.accessTokenExpiresAt,
+          value.updatedAt,
+          id,
+        );
+      return {
+        ...existing,
+        status: value.status,
+        lastValidatedAt: value.lastValidatedAt,
+        accessTokenExpiresAt: value.accessTokenExpiresAt,
+        updatedAt: value.updatedAt,
+      };
+    },
+    clearCredentials(id: string, clearedAt: string): YouTubeConnection | null {
+      const existing = connections.get(id);
+      if (!existing) {
+        return null;
+      }
+      database
+        .prepare(
+          `UPDATE youtube_connections
+           SET encrypted_refresh_token = '',
+               access_token_expires_at = NULL,
+               status = 'revoked',
+               updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(clearedAt, id);
+      return {
+        ...existing,
+        encryptedRefreshToken: null,
+        accessTokenExpiresAt: null,
+        status: "revoked",
+        updatedAt: clearedAt,
+      };
     },
   };
 
@@ -594,6 +801,68 @@ export function openPublishingDatabase(options: {
     },
   };
 
+  const oauthStates = {
+    create(value: {
+      state: string;
+      createdAt: string;
+      expiresAt: string;
+    }): void {
+      database
+        .prepare(
+          `INSERT INTO youtube_oauth_states (
+            state_hash, created_at, expires_at, consumed_at
+          ) VALUES (?, ?, ?, NULL)`,
+        )
+        .run(hashState(value.state), value.createdAt, value.expiresAt);
+    },
+    consume(state: string, consumedAt: string) {
+      const stateHash = hashState(state);
+      database.exec("BEGIN IMMEDIATE TRANSACTION");
+      try {
+        const row = database
+          .prepare(
+            "SELECT * FROM youtube_oauth_states WHERE state_hash = ? LIMIT 1",
+          )
+          .get(stateHash) as SqlRow | undefined;
+        if (!row) {
+          database.exec("ROLLBACK");
+          return { status: "missing" as const };
+        }
+        if (nullable(row.consumed_at) !== null) {
+          database.exec("ROLLBACK");
+          return { status: "consumed" as const };
+        }
+        if (String(row.expires_at) <= consumedAt) {
+          database.exec("ROLLBACK");
+          return { status: "expired" as const };
+        }
+        const result = database
+          .prepare(
+            `UPDATE youtube_oauth_states
+             SET consumed_at = ?
+             WHERE state_hash = ? AND consumed_at IS NULL AND expires_at > ?`,
+          )
+          .run(consumedAt, stateHash, consumedAt) as { changes?: number };
+        if (result.changes !== 1) {
+          database.exec("ROLLBACK");
+          return { status: "consumed" as const };
+        }
+        database.exec("COMMIT");
+        return {
+          status: "ready" as const,
+          createdAt: String(row.created_at),
+          expiresAt: String(row.expires_at),
+          consumedAt,
+        };
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+
+  let closed = false;
+
   return {
     connections,
     publications,
@@ -601,6 +870,13 @@ export function openPublishingDatabase(options: {
     snapshots,
     evaluations,
     insights,
-    close: () => database.close(),
+    oauthStates,
+    close: () => {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      database.close();
+    },
   };
 }
