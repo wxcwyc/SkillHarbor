@@ -21,6 +21,7 @@ export const VIDEO_SOURCES = [
   "tiktok",
   "douyin",
   "xiaohongshu",
+  "shipinhao",
   "direct",
   "local",
   "unknown",

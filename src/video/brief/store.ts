@@ -22,10 +22,31 @@ function unique<T extends string>(values: T[]): T[] {
   return [...new Set(values.filter((value) => value.trim()).map((value) => value.trim() as T))];
 }
 
+function sameValues(left: string[], right: string[]) {
+  const normalizedLeft = unique(left).sort();
+  const normalizedRight = unique(right).sort();
+  return normalizedLeft.length === normalizedRight.length &&
+    normalizedLeft.every((value, index) => value === normalizedRight[index]);
+}
+
+function withoutLearningSummary(
+  brief: CreativeBrief,
+  operationStrategy = brief.operationStrategy,
+) {
+  if (!operationStrategy || !brief.strategyLearningSummary) {
+    return operationStrategy;
+  }
+  const suffix = ` 历史表现实验：${brief.strategyLearningSummary}`;
+  return operationStrategy.endsWith(suffix)
+    ? operationStrategy.slice(0, -suffix.length)
+    : operationStrategy;
+}
+
 function validate(brief: CreativeBrief) {
   if (![1, 2, 3].includes(brief.outputCount)) throw new Error("Creative brief output count must be between 1 and 3");
   if (brief.reuseMode !== "same_source") throw new Error("Creative brief reuseMode must be same_source");
   if (brief.targetPlatforms.length === 0) throw new Error("Creative brief requires a target platform");
+  if (!["zh-CN", "en-US"].includes(brief.outputLanguage)) throw new Error("Creative brief output language is invalid");
   if (!brief.audience.trim()) throw new Error("Creative brief audience is required");
   if (!Number.isFinite(brief.durationRangeMs.min) || !Number.isFinite(brief.durationRangeMs.max) ||
     brief.durationRangeMs.min < 1_000 || brief.durationRangeMs.max < brief.durationRangeMs.min) {
@@ -39,7 +60,12 @@ function validate(brief: CreativeBrief) {
 function ensureLoaded() {
   if (loaded) return;
   loaded = true;
-  for (const brief of Object.values(readJsonRecordFile<CreativeBrief>(STORE_PATH))) {
+  for (const stored of Object.values(readJsonRecordFile<CreativeBrief>(STORE_PATH))) {
+    const brief: CreativeBrief = {
+      ...stored,
+      outputLanguage: stored.outputLanguage === "en-US" ? "en-US" : "zh-CN",
+      appliedStrategyInsightIds: unique(stored.appliedStrategyInsightIds ?? []),
+    };
     briefs.set(brief.id, clone(brief));
   }
 }
@@ -54,6 +80,7 @@ export function createStoredCreativeBrief(input: CreateCreativeBriefInput) {
   const version = Math.max(0, ...[...briefs.values()].filter((brief) => brief.jobId === input.jobId).map((brief) => brief.version)) + 1;
   const brief: CreativeBrief = {
     ...structuredClone(input),
+    appliedStrategyInsightIds: unique(input.appliedStrategyInsightIds ?? []),
     id: `creative_brief_${Math.random().toString(36).slice(2, 10)}`,
     version,
     status: "needs_confirmation",
@@ -90,11 +117,19 @@ export function updateCreativeBrief(id: string, update: UpdateCreativeBriefInput
   const existing = briefs.get(id);
   if (!existing) return null;
   if (existing.status !== "needs_confirmation") throw new Error("Only unconfirmed creative briefs can be updated");
+  const nextAudience = update.audience ?? existing.audience;
+  const nextObjective = update.objective ?? existing.objective;
+  const nextTargetPlatforms = unique(update.targetPlatforms ?? existing.targetPlatforms);
+  const strategyScopeChanged =
+    nextAudience.trim() !== existing.audience.trim() ||
+    nextObjective !== existing.objective ||
+    !sameValues(nextTargetPlatforms, existing.targetPlatforms);
   const updated: CreativeBrief = {
     ...existing,
-    audience: update.audience ?? existing.audience,
-    objective: update.objective ?? existing.objective,
-    targetPlatforms: unique(update.targetPlatforms ?? existing.targetPlatforms),
+    audience: nextAudience,
+    objective: nextObjective,
+    targetPlatforms: nextTargetPlatforms,
+    outputLanguage: update.outputLanguage ?? existing.outputLanguage,
     outputCount: update.outputCount ?? existing.outputCount,
     durationRangeMs: structuredClone(update.durationRangeMs ?? existing.durationRangeMs),
     focusPoints: unique(update.focusPoints ?? existing.focusPoints),
@@ -102,6 +137,14 @@ export function updateCreativeBrief(id: string, update: UpdateCreativeBriefInput
     requiredExpressions: unique(update.requiredExpressions ?? existing.requiredExpressions),
     forbiddenExpressions: unique(update.forbiddenExpressions ?? existing.forbiddenExpressions),
     tone: update.tone ?? existing.tone,
+    accountPositioning: update.accountPositioning ?? existing.accountPositioning,
+    operationStrategy: strategyScopeChanged
+      ? withoutLearningSummary(existing, update.operationStrategy ?? existing.operationStrategy)
+      : update.operationStrategy ?? existing.operationStrategy,
+    strategyConnectionId: strategyScopeChanged ? undefined : existing.strategyConnectionId,
+    strategyFormat: strategyScopeChanged ? undefined : existing.strategyFormat,
+    appliedStrategyInsightIds: strategyScopeChanged ? [] : existing.appliedStrategyInsightIds,
+    strategyLearningSummary: strategyScopeChanged ? undefined : existing.strategyLearningSummary,
     cta: update.cta ?? existing.cta,
     strategySource: "user_provided",
     updatedAt: nowIso(),
@@ -117,7 +160,7 @@ export function updateSystemSuggestedCreativeBrief(
   update: Pick<
     CreativeBrief,
     "audience" | "outputCount" | "durationRangeMs" | "focusPoints" |
-    "requiredExpressions" | "forbiddenExpressions" | "tone" | "cta" | "suggestionVersion"
+    "requiredExpressions" | "forbiddenExpressions" | "tone" | "accountPositioning" | "operationStrategy" | "cta" | "suggestionVersion"
   >,
 ) {
   ensureLoaded();

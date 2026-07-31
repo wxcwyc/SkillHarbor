@@ -1,9 +1,11 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 import {
+  channelOperationStrategy,
   creativeFocusLabel,
+  defaultOperationCta,
   OBJECTIVE_LABELS,
   objectiveLabel,
   platformLabel,
@@ -19,11 +21,18 @@ export type BriefPanelValue = {
   audience: string;
   objective: string;
   targetPlatforms: string[];
+  outputLanguage: "zh-CN" | "en-US";
   outputCount: 1 | 2 | 3;
   durationRangeMs: { min: number; max: number };
   focusPoints: string[];
   maxCrossOutputOverlap: number;
   tone: string;
+  accountPositioning?: string;
+  operationStrategy?: string;
+  strategyConnectionId?: string;
+  strategyFormat?: string;
+  appliedStrategyInsightIds?: string[];
+  strategyLearningSummary?: string;
   cta: string;
   strategySource: "system_suggested" | "user_provided";
   staleReason?: string;
@@ -43,7 +52,28 @@ type Props = {
   onGeneratePlan?: (brief: BriefPanelValue) => Promise<void> | void;
 };
 
-const SOCIAL_PLATFORMS = ["douyin", "xiaohongshu", "bilibili", "youtube", "tiktok"];
+const SOCIAL_PLATFORMS = ["douyin", "xiaohongshu", "bilibili", "youtube", "tiktok", "shipinhao"];
+const STRATEGY_FORMAT = "short-vertical";
+
+type StrategyConnection = {
+  id: string;
+  channelTitle: string;
+  status: string;
+};
+
+type StrategyInsightMatch = {
+  id: string;
+  finding: string;
+  recommendation: string;
+  variablesToChange: Array<{
+    variable: string;
+    nextVideoChange: string;
+  }>;
+  evidencePublicationIds: string[];
+  confidence: number;
+  confidenceExplanation: string;
+  limitations: string[];
+};
 
 function formatDuration(ms: number) {
   const seconds = Math.round(ms / 1000);
@@ -97,6 +127,7 @@ export function BriefPanel({
   const [brief, setBrief] = useState<BriefPanelValue | null>(null);
   const [selectedObjective, setSelectedObjective] = useState(objective);
   const [selectedPlatform, setSelectedPlatform] = useState(targetPlatform);
+  const [outputLanguage, setOutputLanguage] = useState<"zh-CN" | "en-US">("zh-CN");
   const [audience, setAudience] = useState("");
   const [outputCount, setOutputCount] = useState<1 | 2 | 3>(1);
   const [minSeconds, setMinSeconds] = useState(15);
@@ -105,7 +136,15 @@ export function BriefPanel({
   const [availableFocusPoints, setAvailableFocusPoints] = useState<string[]>([]);
   const [overlap, setOverlap] = useState(0.65);
   const [tone, setTone] = useState("");
+  const [accountPositioning, setAccountPositioning] = useState("");
+  const [operationStrategy, setOperationStrategy] = useState("");
   const [cta, setCta] = useState("");
+  const [strategyConnections, setStrategyConnections] = useState<StrategyConnection[]>([]);
+  const [strategyConnectionId, setStrategyConnectionId] = useState("");
+  const [strategyMatches, setStrategyMatches] = useState<StrategyInsightMatch[]>([]);
+  const [selectedStrategyInsightIds, setSelectedStrategyInsightIds] = useState<string[]>([]);
+  const [strategyLoading, setStrategyLoading] = useState(false);
+  const strategySelectionTouchedRef = useRef(false);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -115,6 +154,7 @@ export function BriefPanel({
     setBrief(next);
     setSelectedObjective(next?.objective ?? objective);
     setSelectedPlatform(next?.targetPlatforms[0] ?? targetPlatform);
+    setOutputLanguage(next?.outputLanguage ?? "zh-CN");
     setAudience(next?.audience ?? "");
     setOutputCount(next?.outputCount ?? 1);
     setMinSeconds(Math.round((next?.durationRangeMs.min ?? 15_000) / 1000));
@@ -123,7 +163,14 @@ export function BriefPanel({
     setAvailableFocusPoints(next?.focusPoints ?? []);
     setOverlap(next?.maxCrossOutputOverlap ?? 0.65);
     setTone(next?.tone ?? "");
+    setAccountPositioning(next?.accountPositioning ?? "");
+    setOperationStrategy(next?.operationStrategy?.trim() ||
+      channelOperationStrategy(next?.targetPlatforms[0] ?? targetPlatform, next?.objective ?? objective));
     setCta(next?.cta ?? "");
+    if (next) {
+      setStrategyConnectionId(next.strategyConnectionId ?? "");
+      setSelectedStrategyInsightIds(next.appliedStrategyInsightIds ?? []);
+    }
     setDirty(false);
     onStatusChange?.(next);
   }
@@ -152,6 +199,87 @@ export function BriefPanel({
     };
   }, [jobId, portrait?.id, portrait?.status, onStatusChange]);
 
+  useEffect(() => {
+    if (selectedPlatform !== "youtube") {
+      setStrategyConnections([]);
+      setStrategyConnectionId("");
+      setStrategyMatches([]);
+      setSelectedStrategyInsightIds([]);
+      return;
+    }
+    let cancelled = false;
+    void fetch("/api/youtube/connections")
+      .then(async (response) => response.ok ? response.json() : Promise.reject(new Error("频道加载失败")))
+      .then((body: { connections?: StrategyConnection[] }) => {
+        if (cancelled) return;
+        const active = (body.connections ?? []).filter((item) => item.status === "active");
+        setStrategyConnections(active);
+        setStrategyConnectionId((current) => {
+          if (active.some((item) => item.id === current)) return current;
+          return active.length === 1 ? active[0]!.id : "";
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setStrategyConnections([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPlatform]);
+
+  useEffect(() => {
+    if (
+      selectedPlatform !== "youtube" ||
+      !strategyConnectionId ||
+      !portrait ||
+      portrait.status !== "confirmed"
+    ) {
+      setStrategyMatches([]);
+      setSelectedStrategyInsightIds([]);
+      return;
+    }
+    let cancelled = false;
+    strategySelectionTouchedRef.current = false;
+    setStrategyLoading(true);
+    const query = new URLSearchParams({
+      videoPortraitId: portrait.id,
+      connectionId: strategyConnectionId,
+      platform: selectedPlatform,
+      objective: selectedObjective,
+      format: STRATEGY_FORMAT,
+    });
+    void fetch(`/api/video/strategy-insights/matches?${query}`)
+      .then(async (response) => response.ok ? response.json() : Promise.reject(new Error("策略建议加载失败")))
+      .then((body: { matches?: StrategyInsightMatch[] }) => {
+        if (cancelled) return;
+        const matches = body.matches ?? [];
+        setStrategyMatches(matches);
+        const matchIds = new Set(matches.map((match) => match.id));
+        setSelectedStrategyInsightIds((current) => {
+          if (brief) {
+            return (brief.appliedStrategyInsightIds ?? [])
+              .filter((id) => matchIds.has(id));
+          }
+          if (strategySelectionTouchedRef.current) {
+            return current.filter((id) => matchIds.has(id));
+          }
+          return [...matchIds];
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setStrategyMatches([]);
+          setSelectedStrategyInsightIds([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setStrategyLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [brief?.id, portrait?.id, portrait?.status, selectedObjective, selectedPlatform, strategyConnectionId]);
+
   async function createSuggestion() {
     if (!jobId || !portrait) return;
     setBusy(true);
@@ -165,6 +293,12 @@ export function BriefPanel({
           videoPortraitId: portrait.id,
           objective: selectedObjective,
           targetPlatforms: [selectedPlatform],
+          outputLanguage,
+          ...(strategyConnectionId ? {
+            strategyConnectionId,
+            strategyFormat: STRATEGY_FORMAT,
+            strategyInsightIds: selectedStrategyInsightIds,
+          } : {}),
         }),
       });
       const body = await response.json() as { brief?: BriefPanelValue; message?: string; error?: string };
@@ -172,6 +306,44 @@ export function BriefPanel({
       apply(body.brief);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "运营策略生成失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createEditableCopy() {
+    if (!jobId || !portrait || !brief) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/video/briefs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jobId,
+          videoPortraitId: portrait.id,
+          audience,
+          objective: selectedObjective,
+          targetPlatforms: [selectedPlatform],
+          outputLanguage,
+          outputCount,
+          durationRangeMs: { min: minSeconds * 1000, max: maxSeconds * 1000 },
+          focusPoints,
+          maxCrossOutputOverlap: overlap,
+          tone,
+          accountPositioning,
+          operationStrategy,
+          cta,
+          strategyConnectionId: strategyConnectionId || brief.strategyConnectionId,
+          strategyFormat: strategyConnectionId ? STRATEGY_FORMAT : brief.strategyFormat,
+          strategyInsightIds: brief.appliedStrategyInsightIds ?? selectedStrategyInsightIds,
+        }),
+      });
+      const body = await response.json() as { brief?: BriefPanelValue; message?: string; error?: string };
+      if (!response.ok || !body.brief) throw new Error(body.message ?? body.error ?? "策略新版本创建失败");
+      apply(body.brief);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "策略新版本创建失败");
     } finally {
       setBusy(false);
     }
@@ -296,7 +468,7 @@ export function BriefPanel({
 
       {!loading && !brief ? (
         <div className="videoops-brief-create">
-          <div className="videoops-brief-grid">
+          <div className="videoops-brief-grid is-three">
             <label>运营目标
               <select aria-label="运营目标" value={selectedObjective} onChange={(event) => setSelectedObjective(event.target.value)}>
                 {Object.entries(OBJECTIVE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -307,11 +479,64 @@ export function BriefPanel({
                 {platformOptions.map((value) => <option key={value} value={value}>{platformLabel(value)}</option>)}
               </select>
             </label>
+            <label>输出语言
+              <select aria-label="输出语言" value={outputLanguage} onChange={(event) => setOutputLanguage(event.target.value as "zh-CN" | "en-US")}>
+                <option value="zh-CN">中文</option>
+                <option value="en-US">English</option>
+              </select>
+            </label>
           </div>
+          {selectedPlatform === "youtube" && strategyConnections.length > 0 ? (
+            <label className="videoops-brief-field">策略学习频道
+              <select
+                aria-label="策略学习频道"
+                value={strategyConnectionId}
+                onChange={(event) => setStrategyConnectionId(event.target.value)}
+              >
+                <option value="">选择频道</option>
+                {strategyConnections.map((connection) => (
+                  <option key={connection.id} value={connection.id}>{connection.channelTitle}</option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          {strategyLoading ? <p role="status">正在匹配历史策略...</p> : null}
+          {strategyMatches.length > 0 ? (
+            <section className="videoops-brief-focus" aria-label="历史策略建议">
+              <div className="videoops-brief-section-title">
+                <div><strong>历史策略建议</strong><span>{strategyMatches.length} 条</span></div>
+                <p>仅来自当前频道和同作用域的已采纳洞察，只影响这条新视频。</p>
+              </div>
+              <div className="videoops-brief-focus-options">
+                {strategyMatches.map((match) => (
+                  <label key={match.id}>
+                    <input
+                      type="checkbox"
+                      checked={selectedStrategyInsightIds.includes(match.id)}
+                      onChange={() => {
+                        strategySelectionTouchedRef.current = true;
+                        setSelectedStrategyInsightIds((current) =>
+                          current.includes(match.id)
+                            ? current.filter((id) => id !== match.id)
+                            : [...current, match.id]
+                        );
+                      }}
+                    />
+                    <strong>{match.recommendation}</strong>
+                    <span>
+                      置信度 {Math.round(match.confidence * 100)}% ·
+                      证据 {match.evidencePublicationIds.length} 条 ·
+                      {match.variablesToChange.map((change) => change.variable).join("、")}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </section>
+          ) : null}
           <button
             type="button"
             className="videoops-primary-action"
-            disabled={busy || !jobId || portrait?.status !== "confirmed"}
+            disabled={busy || strategyLoading || !jobId || portrait?.status !== "confirmed"}
             onClick={() => void createSuggestion()}
           >
             {busy ? "生成中..." : "根据画像生成策略"}
@@ -332,13 +557,18 @@ export function BriefPanel({
             />
           </label>
 
-          <div className="videoops-brief-grid">
+          <div className="videoops-brief-grid is-three">
             <label className="videoops-brief-field">运营目标
               <select
                 aria-label="运营目标"
                 disabled={!editable}
                 value={selectedObjective}
-                onChange={(event) => change(() => setSelectedObjective(event.target.value))}
+                onChange={(event) => change(() => {
+                  const nextObjective = event.target.value;
+                  setSelectedObjective(nextObjective);
+                  setOperationStrategy(channelOperationStrategy(selectedPlatform, nextObjective));
+                  setCta(defaultOperationCta(selectedPlatform, nextObjective));
+                })}
               >
                 {Object.entries(OBJECTIVE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
@@ -348,9 +578,24 @@ export function BriefPanel({
                 aria-label="目标平台"
                 disabled={!editable}
                 value={selectedPlatform}
-                onChange={(event) => change(() => setSelectedPlatform(event.target.value))}
+                onChange={(event) => change(() => {
+                  setSelectedPlatform(event.target.value);
+                  setOperationStrategy(channelOperationStrategy(event.target.value, selectedObjective));
+                  setCta(defaultOperationCta(event.target.value, selectedObjective));
+                })}
               >
                 {platformOptions.map((value) => <option key={value} value={value}>{platformLabel(value)}</option>)}
+              </select>
+            </label>
+            <label className="videoops-brief-field">输出语言
+              <select
+                aria-label="输出语言"
+                disabled={!editable}
+                value={outputLanguage}
+                onChange={(event) => change(() => setOutputLanguage(event.target.value as "zh-CN" | "en-US"))}
+              >
+                <option value="zh-CN">中文</option>
+                <option value="en-US">English</option>
               </select>
             </label>
           </div>
@@ -419,6 +664,34 @@ export function BriefPanel({
             </label>
           </div>
 
+          <label className="videoops-brief-field">账号定位（可选）
+            <input
+              aria-label="账号定位"
+              disabled={!editable}
+              value={accountPositioning}
+              placeholder="例如：持续提供真实、克制的游戏实机与玩法观察"
+              onChange={(event) => change(() => setAccountPositioning(event.target.value))}
+            />
+          </label>
+
+          <label className="videoops-brief-field">渠道运营策略
+            <textarea
+              aria-label="渠道运营策略"
+              disabled={!editable}
+              value={operationStrategy}
+              onChange={(event) => change(() => setOperationStrategy(event.target.value))}
+            />
+          </label>
+
+          {brief.strategyLearningSummary ? (
+            <section className="videoops-brief-focus" aria-label="已采用历史策略">
+              <div className="videoops-brief-section-title">
+                <div><strong>已采用历史策略</strong><span>{brief.appliedStrategyInsightIds?.length ?? 0} 条</span></div>
+                <p>{brief.strategyLearningSummary}</p>
+              </div>
+            </section>
+          ) : null}
+
           {issue ? <p className="videoops-brief-warning" role="alert">{issue}</p> : null}
 
           {editable ? (
@@ -430,11 +703,14 @@ export function BriefPanel({
                   audience: audience.trim(),
                   objective: selectedObjective,
                   targetPlatforms: [selectedPlatform],
+                  outputLanguage,
                   outputCount,
                   durationRangeMs: { min: minSeconds * 1000, max: maxSeconds * 1000 },
                   focusPoints,
                   maxCrossOutputOverlap: overlap,
                   tone: tone.trim(),
+                  accountPositioning: accountPositioning.trim(),
+                  operationStrategy: operationStrategy.trim(),
                   cta: cta.trim(),
                 })}
               >
@@ -451,7 +727,14 @@ export function BriefPanel({
             </footer>
           ) : null}
           {brief.status === "confirmed" && onGeneratePlan ? (
-            <footer className="videoops-brief-actions is-single">
+            <footer className="videoops-brief-actions">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void createEditableCopy()}
+              >
+                修改策略
+              </button>
               <button
                 type="button"
                 className="videoops-primary-action"

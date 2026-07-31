@@ -8,9 +8,15 @@ import {
   markCreativeBriefStale,
   updateSystemSuggestedCreativeBrief,
 } from "./store";
+import { channelOperationStrategy, defaultOperationCta } from "./presentation";
 import type { CreateCreativeBriefRequest } from "./types";
+import {
+  revalidateSelectedStrategyInsights,
+  type StrategyInsightMatch,
+} from "../publishing/strategy-matching";
+import type { StrategyInsight } from "../publishing/types";
 
-const SUGGESTION_VERSION = 3;
+const SUGGESTION_VERSION = 4;
 
 const NEGATED_EVIDENCE = /(?:没有|未见|未出现|未发生|无法|不能|不适合|避免|缺少|不足|无明确|而非|并非|not\b|without\b|no\s+(?:clear|verified|verifiable))/i;
 
@@ -27,7 +33,7 @@ function keywordScore(text: string, pattern: RegExp) {
   return text.match(pattern)?.length ?? 0;
 }
 
-function suggestedAudience(portrait: VideoPortrait) {
+export function suggestCreativeBriefAudience(portrait: VideoPortrait) {
   const entity = portrait.contentIdentity.entityName;
   const contentType = portrait.contentIdentity.contentType;
   const evidenceText = positiveEvidenceText([
@@ -85,10 +91,50 @@ function hasUserStrategy(input: CreateCreativeBriefRequest) {
   return input.audience !== undefined || input.focusPoints !== undefined || input.outputCount !== undefined ||
     input.durationRangeMs !== undefined || input.maxCrossOutputOverlap !== undefined ||
     input.requiredExpressions !== undefined || input.forbiddenExpressions !== undefined ||
-    input.tone !== undefined || input.cta !== undefined;
+    input.tone !== undefined || input.accountPositioning !== undefined || input.operationStrategy !== undefined || input.cta !== undefined ||
+    input.outputLanguage !== undefined || Boolean(input.strategyInsightIds?.length);
 }
 
-export function createCreativeBrief(input: CreateCreativeBriefRequest) {
+function strategyLearningSummary(matches: StrategyInsightMatch[]) {
+  const changes = matches.flatMap((match) => match.variablesToChange);
+  if (changes.length === 0) return undefined;
+  const labels: Record<string, string> = {
+    duration: "成片时长",
+    clip_structure: "片段结构",
+    narration: "解说表达",
+    cta: "行动引导",
+    title_angle: "标题角度",
+    description: "发布描述",
+    tags: "发布标签",
+    publish_time: "发布时间",
+    format: "视频形态",
+  };
+  return changes
+    .map((change) => `${labels[change.variable] ?? change.variable}：${change.nextVideoChange.trim()}`)
+    .join("；");
+}
+
+function learnedDurationRange(matches: StrategyInsightMatch[]) {
+  for (const change of matches.flatMap((match) => match.variablesToChange)) {
+    if (change.variable !== "duration") continue;
+    const range = change.nextVideoChange.match(/(\d{1,3})\s*(?:秒)?\s*(?:-|~|至|到)\s*(\d{1,3})\s*秒/);
+    if (!range) continue;
+    const min = Number(range[1]);
+    const max = Number(range[2]);
+    if (min >= 1 && max >= min && max <= 180) {
+      return { min: min * 1000, max: max * 1000 };
+    }
+  }
+  return undefined;
+}
+
+export function createCreativeBrief(
+  input: CreateCreativeBriefRequest,
+  options: {
+    strategyInsights?: StrategyInsight[];
+    excludedStrategyInsightIds?: string[];
+  } = {},
+) {
   if (input.reuseMode !== undefined && input.reuseMode !== "same_source") {
     throw new Error("Creative brief reuseMode must be same_source");
   }
@@ -102,22 +148,60 @@ export function createCreativeBrief(input: CreateCreativeBriefRequest) {
   const slices = listPortraitSlices({ jobId: input.jobId, videoPortraitId: portrait.id })
     .filter((slice) => slice.videoPortraitVersion === portrait.version);
   const outputShape = suggestedOutputShape(slices);
+  const requestedInsightIds = [...new Set(input.strategyInsightIds ?? [])];
+  if (requestedInsightIds.length > 0 && input.targetPlatforms.length !== 1) {
+    throw new Error("Selected strategy insights require exactly one target platform");
+  }
+  if (requestedInsightIds.length > 0 && (!input.strategyConnectionId || !input.strategyFormat)) {
+    throw new Error("Strategy connection and format are required for selected insights");
+  }
+  const appliedInsights = requestedInsightIds.length > 0
+    ? revalidateSelectedStrategyInsights(
+      requestedInsightIds,
+      options.strategyInsights ?? [],
+      {
+        connectionId: input.strategyConnectionId!,
+        platform: input.targetPlatforms[0] ?? "",
+        objective: input.objective,
+        contentType: portrait.contentIdentity.contentType,
+        entityId: portrait.entityProfileIds[0] ?? null,
+        entityName: portrait.contentIdentity.entityName || null,
+        format: input.strategyFormat!,
+        audience: input.audience?.trim() || suggestCreativeBriefAudience(portrait),
+        excludedInsightIds: options.excludedStrategyInsightIds,
+      },
+    )
+    : [];
+  const learningSummary = strategyLearningSummary(appliedInsights);
+  const baseOperationStrategy = channelOperationStrategy(
+    input.targetPlatforms[0] ?? "unknown",
+    input.objective,
+  );
   return createStoredCreativeBrief({
     jobId: input.jobId,
     videoPortraitId: portrait.id,
     videoPortraitVersion: portrait.version,
-    audience: input.audience?.trim() || suggestedAudience(portrait),
+    audience: input.audience?.trim() || suggestCreativeBriefAudience(portrait),
     objective: input.objective,
     targetPlatforms: input.targetPlatforms,
+    outputLanguage: input.outputLanguage ?? "zh-CN",
     outputCount: input.outputCount ?? outputShape.outputCount,
-    durationRangeMs: input.durationRangeMs ?? outputShape.durationRangeMs,
+    durationRangeMs: input.durationRangeMs ?? learnedDurationRange(appliedInsights) ?? outputShape.durationRangeMs,
     focusPoints: focusPoints.length > 0 ? focusPoints : portrait.structure.slice(0, 4),
     reuseMode: "same_source",
     maxCrossOutputOverlap: input.maxCrossOutputOverlap ?? 0.65,
     requiredExpressions: input.requiredExpressions ?? portrait.integrityConstraints,
     forbiddenExpressions: input.forbiddenExpressions ?? portrait.risks,
-    tone: input.tone?.trim() || "清晰、紧凑、基于视频证据",
-    cta: input.cta?.trim() || (input.objective === "conversion" ? "引导了解完整信息" : "引导继续关注相关内容"),
+    tone: input.tone?.trim() || "自然、紧凑、有信息量",
+    accountPositioning: input.accountPositioning?.trim() || undefined,
+    operationStrategy: input.operationStrategy?.trim() ||
+      (learningSummary ? `${baseOperationStrategy} 历史表现实验：${learningSummary}` : baseOperationStrategy),
+    strategyConnectionId: input.strategyConnectionId?.trim() || undefined,
+    strategyFormat: input.strategyFormat?.trim() || undefined,
+    appliedStrategyInsightIds: appliedInsights.map((insight) => insight.id),
+    strategyLearningSummary: learningSummary,
+    cta: input.cta?.trim() ||
+      defaultOperationCta(input.targetPlatforms[0] ?? "unknown", input.objective, portrait.contentIdentity.entityName),
     strategySource: hasUserStrategy(input) ? "user_provided" : "system_suggested",
     suggestionVersion: SUGGESTION_VERSION,
     portraitUpdatedAt: portrait.updatedAt,
@@ -144,14 +228,19 @@ export function refreshCreativeBriefStaleness(id: string) {
     const outputShape = suggestedOutputShape(slices);
     const focusPoints = suggestedFocusPoints(portrait);
     return updateSystemSuggestedCreativeBrief(id, {
-      audience: suggestedAudience(portrait),
+      audience: suggestCreativeBriefAudience(portrait),
       outputCount: outputShape.outputCount,
       durationRangeMs: outputShape.durationRangeMs,
       focusPoints: focusPoints.length > 0 ? focusPoints : portrait.structure.slice(0, 4),
       requiredExpressions: portrait.integrityConstraints,
       forbiddenExpressions: portrait.risks,
-      tone: "清晰、紧凑、基于视频证据",
-      cta: brief.objective === "conversion" ? "引导了解完整信息" : "引导继续关注相关内容",
+      tone: "自然、紧凑、有信息量",
+      operationStrategy: channelOperationStrategy(brief.targetPlatforms[0] ?? "unknown", brief.objective),
+      cta: defaultOperationCta(
+        brief.targetPlatforms[0] ?? "unknown",
+        brief.objective,
+        portrait.contentIdentity.entityName,
+      ),
       suggestionVersion: SUGGESTION_VERSION,
     });
   }

@@ -23,7 +23,7 @@ describe("SlicePreviewList", () => {
 
     const card = screen.getByRole("button", { name: /残局反杀成功/ });
     expect(card).toHaveAttribute("aria-current", "true");
-    expect(screen.getAllByText("开场吸引").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("开场吸引力").length).toBeGreaterThan(0);
     expect(screen.getByText("0:10-0:22")).toBeInTheDocument();
     expect(screen.getByRole("presentation")).toHaveAttribute(
       "src",

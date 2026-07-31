@@ -13,6 +13,7 @@ export type CreativeBrief = {
   audience: string;
   objective: VideoObjective;
   targetPlatforms: VideoSource[];
+  outputLanguage: "zh-CN" | "en-US";
   outputCount: 1 | 2 | 3;
   durationRangeMs: { min: number; max: number };
   focusPoints: string[];
@@ -21,6 +22,12 @@ export type CreativeBrief = {
   requiredExpressions: string[];
   forbiddenExpressions: string[];
   tone: string;
+  accountPositioning?: string;
+  operationStrategy?: string;
+  strategyConnectionId?: string;
+  strategyFormat?: string;
+  appliedStrategyInsightIds: string[];
+  strategyLearningSummary?: string;
   cta: string;
   strategySource: CreativeBriefStrategySource;
   suggestionVersion?: number;
@@ -34,13 +41,15 @@ export type CreativeBrief = {
 
 export type CreateCreativeBriefInput = Omit<
   CreativeBrief,
-  "id" | "version" | "status" | "confirmedBy" | "confirmedAt" | "staleReason" | "createdAt" | "updatedAt"
->;
+  "id" | "version" | "status" | "confirmedBy" | "confirmedAt" | "staleReason" | "createdAt" | "updatedAt" |
+  "appliedStrategyInsightIds"
+> & { appliedStrategyInsightIds?: string[] };
 
 export type UpdateCreativeBriefInput = Partial<Pick<
   CreativeBrief,
   "audience" | "objective" | "targetPlatforms" | "outputCount" | "durationRangeMs" |
-  "focusPoints" | "maxCrossOutputOverlap" | "requiredExpressions" | "forbiddenExpressions" | "tone" | "cta"
+  "focusPoints" | "maxCrossOutputOverlap" | "requiredExpressions" | "forbiddenExpressions" | "tone" |
+  "accountPositioning" | "operationStrategy" | "cta" | "outputLanguage"
 >>;
 
 export type CreateCreativeBriefRequest = {
@@ -48,6 +57,7 @@ export type CreateCreativeBriefRequest = {
   videoPortraitId: string;
   objective: VideoObjective;
   targetPlatforms: VideoSource[];
+  outputLanguage?: "zh-CN" | "en-US";
   outputCount?: 1 | 2 | 3;
   durationRangeMs?: { min: number; max: number };
   audience?: string;
@@ -57,5 +67,10 @@ export type CreateCreativeBriefRequest = {
   requiredExpressions?: string[];
   forbiddenExpressions?: string[];
   tone?: string;
+  accountPositioning?: string;
+  operationStrategy?: string;
   cta?: string;
+  strategyConnectionId?: string;
+  strategyFormat?: string;
+  strategyInsightIds?: string[];
 };

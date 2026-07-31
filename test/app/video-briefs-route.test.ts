@@ -62,4 +62,33 @@ describe("video briefs API", () => {
       expect(response.status).toBe(422);
     }
   });
+
+  test("rejects forged insight ids and multi-platform insight application", async () => {
+    const portrait = createVideoPortrait(portraitInput());
+    confirmVideoPortrait(portrait.id);
+    const { POST } = await import("../../app/api/video/briefs/route");
+    const base = {
+      jobId: "videoops_job_api",
+      videoPortraitId: portrait.id,
+      objective: "growth",
+      strategyConnectionId: "connection_1",
+      strategyFormat: "short-vertical",
+      strategyInsightIds: ["missing_insight"],
+    };
+
+    const forged = await POST(new Request("http://localhost/api/video/briefs", {
+      method: "POST",
+      body: JSON.stringify({ ...base, targetPlatforms: ["youtube"] }),
+    }));
+    expect(forged.status).toBe(422);
+
+    const crossPlatform = await POST(new Request("http://localhost/api/video/briefs", {
+      method: "POST",
+      body: JSON.stringify({
+        ...base,
+        targetPlatforms: ["youtube", "douyin"],
+      }),
+    }));
+    expect(crossPlatform.status).toBe(422);
+  });
 });
