@@ -11,6 +11,8 @@ import type {
   StrategyEvaluation,
   StrategyInsight,
   StrategyInsightStatus,
+  StrategyInsightVariable,
+  StrategyInsightVariableChange,
   YouTubeConnection,
 } from "./types";
 
@@ -104,6 +106,28 @@ export interface PublishingDatabase {
   insights: {
     insert(value: StrategyInsight): StrategyInsight;
     get(id: string): StrategyInsight | null;
+    getByEvaluation(evaluationId: string): StrategyInsight | null;
+    insertOrGet(value: StrategyInsight): {
+      insight: StrategyInsight;
+      created: boolean;
+    };
+    list(filters: {
+      status?: StrategyInsightStatus;
+      connectionId?: string;
+      objective?: string;
+      contentType?: string;
+      entityName?: string;
+      format?: string;
+    }): StrategyInsight[];
+    transitionExpected(
+      id: string,
+      expected: "proposed",
+      status: "accepted" | "rejected",
+      transitionedAt: string,
+    ):
+      | { kind: "updated" | "unchanged"; insight: StrategyInsight }
+      | { kind: "conflict"; insight: StrategyInsight }
+      | { kind: "not_found" };
     transitionStatus(
       id: string,
       status: StrategyInsightStatus,
@@ -277,6 +301,60 @@ function snapshotFromRow(row: SqlRow): PerformanceSnapshot {
   };
 }
 
+const STRATEGY_INSIGHT_VARIABLES = new Set<StrategyInsightVariable>([
+  "duration",
+  "clip_structure",
+  "narration",
+  "cta",
+  "title_angle",
+  "description",
+  "tags",
+  "publish_time",
+  "format",
+]);
+
+function insightVariableChanges(
+  value: SqlValue,
+): StrategyInsightVariableChange[] {
+  const parsed = parse<unknown>(value);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((item) => {
+    if (
+      item &&
+      typeof item === "object" &&
+      !Array.isArray(item)
+    ) {
+      const record = item as Record<string, unknown>;
+      return typeof record.variable === "string" &&
+        STRATEGY_INSIGHT_VARIABLES.has(
+          record.variable as StrategyInsightVariable,
+        ) &&
+        typeof record.currentObservation === "string" &&
+        typeof record.nextVideoChange === "string"
+        ? [
+            {
+              variable: record.variable as StrategyInsightVariable,
+              currentObservation: record.currentObservation,
+              nextVideoChange: record.nextVideoChange,
+            },
+          ]
+        : [];
+    }
+    return typeof item === "string" &&
+      STRATEGY_INSIGHT_VARIABLES.has(item as StrategyInsightVariable)
+      ? [
+          {
+            variable: item as StrategyInsightVariable,
+            currentObservation:
+              "旧版洞察仅保存了变量名，缺少结构化观察。",
+            nextVideoChange:
+              "下一条新视频需重新确认该变量是否适用。",
+          },
+        ]
+      : [];
+  });
+}
+
 function evaluationFromRow(row: SqlRow): StrategyEvaluation {
   return {
     id: String(row.id),
@@ -307,9 +385,11 @@ function insightFromRow(row: SqlRow): StrategyInsight {
     scope: parse(row.scope),
     finding: String(row.finding),
     recommendation: String(row.recommendation),
-    variablesToChange: parse(row.variables_to_change),
+    variablesToChange: insightVariableChanges(row.variables_to_change),
     supportingPublicationIds: parse(row.supporting_publication_ids),
     confidence: Number(row.confidence),
+    confidenceExplanation: String(row.confidence_explanation ?? ""),
+    limitations: row.limitations ? parse(row.limitations) : [],
     status: String(row.status) as StrategyInsightStatus,
     acceptedAt: nullable(row.accepted_at),
     createdAt: String(row.created_at),
@@ -429,6 +509,8 @@ function initialize(database: DatabaseSync): void {
       variables_to_change TEXT NOT NULL,
       supporting_publication_ids TEXT NOT NULL,
       confidence REAL NOT NULL,
+      confidence_explanation TEXT NOT NULL DEFAULT '',
+      limitations TEXT NOT NULL DEFAULT '[]',
       status TEXT NOT NULL,
       accepted_at TEXT,
       created_at TEXT NOT NULL,
@@ -497,6 +579,16 @@ function initialize(database: DatabaseSync): void {
     "finalized",
     "INTEGER NOT NULL DEFAULT 0",
   );
+  ensureColumn(
+    "strategy_insights",
+    "confidence_explanation",
+    "TEXT NOT NULL DEFAULT ''",
+  );
+  ensureColumn(
+    "strategy_insights",
+    "limitations",
+    "TEXT NOT NULL DEFAULT '[]'",
+  );
   database.exec("BEGIN IMMEDIATE TRANSACTION");
   try {
     database.exec(`
@@ -537,6 +629,31 @@ function initialize(database: DatabaseSync): void {
         SELECT duplicate_id FROM evaluation_dedup_map
       );
 
+      DELETE FROM strategy_insights
+      WHERE id IN (
+        SELECT id
+        FROM (
+          SELECT
+            id,
+            ROW_NUMBER() OVER (
+              PARTITION BY evaluation_id
+              ORDER BY
+                CASE status
+                  WHEN 'accepted' THEN 3
+                  WHEN 'rejected' THEN 3
+                  WHEN 'superseded' THEN 2
+                  WHEN 'proposed' THEN 1
+                  ELSE 0
+                END DESC,
+                updated_at DESC,
+                created_at DESC,
+                id DESC
+            ) AS row_number
+          FROM strategy_insights
+        )
+        WHERE row_number > 1
+      );
+
       DELETE FROM strategy_evaluations
       WHERE id IN (
         SELECT duplicate_id FROM evaluation_dedup_map
@@ -547,6 +664,10 @@ function initialize(database: DatabaseSync): void {
       CREATE UNIQUE INDEX IF NOT EXISTS
         idx_publishing_evaluations_publication_window_unique
       ON strategy_evaluations(publication_id, snapshot_window);
+
+      CREATE UNIQUE INDEX IF NOT EXISTS
+        idx_publishing_insights_evaluation_unique
+      ON strategy_insights(evaluation_id);
     `);
     database.exec("COMMIT");
   } catch (error) {
@@ -1258,8 +1379,9 @@ export function openPublishingDatabase(options: {
             id, evaluation_id, connection_id, objective, content_type,
             entity_name, format, scope, finding, recommendation,
             variables_to_change, supporting_publication_ids, confidence,
-            status, accepted_at, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            confidence_explanation, limitations, status, accepted_at,
+            created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           value.id,
@@ -1275,6 +1397,8 @@ export function openPublishingDatabase(options: {
           json(value.variablesToChange),
           json(value.supportingPublicationIds),
           value.confidence,
+          value.confidenceExplanation,
+          json(value.limitations),
           value.status,
           value.acceptedAt,
           value.createdAt,
@@ -1287,6 +1411,119 @@ export function openPublishingDatabase(options: {
         .prepare("SELECT * FROM strategy_insights WHERE id = ?")
         .get(id) as SqlRow | undefined;
       return row ? clone(insightFromRow(row)) : null;
+    },
+    getByEvaluation(evaluationId: string): StrategyInsight | null {
+      const row = database
+        .prepare(
+          `SELECT *
+           FROM strategy_insights
+           WHERE evaluation_id = ?
+           ORDER BY updated_at DESC, created_at DESC, id DESC
+           LIMIT 1`,
+        )
+        .get(evaluationId) as SqlRow | undefined;
+      return row ? clone(insightFromRow(row)) : null;
+    },
+    insertOrGet(value: StrategyInsight): {
+      insight: StrategyInsight;
+      created: boolean;
+    } {
+      database.exec("BEGIN IMMEDIATE TRANSACTION");
+      try {
+        const existing = insights.getByEvaluation(value.evaluationId);
+        if (existing) {
+          database.exec("COMMIT");
+          return { insight: existing, created: false };
+        }
+        insights.insert(value);
+        database.exec("COMMIT");
+        return { insight: clone(value), created: true };
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    list(filters: {
+      status?: StrategyInsightStatus;
+      connectionId?: string;
+      objective?: string;
+      contentType?: string;
+      entityName?: string;
+      format?: string;
+    }): StrategyInsight[] {
+      return database
+        .prepare(
+          `SELECT *
+           FROM strategy_insights
+           WHERE (? IS NULL OR status = ?)
+             AND (? IS NULL OR connection_id = ?)
+             AND (? IS NULL OR objective = ?)
+             AND (? IS NULL OR content_type = ?)
+             AND (? IS NULL OR entity_name = ?)
+             AND (? IS NULL OR format = ?)
+           ORDER BY created_at DESC, id DESC`,
+        )
+        .all(
+          filters.status ?? null,
+          filters.status ?? null,
+          filters.connectionId ?? null,
+          filters.connectionId ?? null,
+          filters.objective ?? null,
+          filters.objective ?? null,
+          filters.contentType ?? null,
+          filters.contentType ?? null,
+          filters.entityName ?? null,
+          filters.entityName ?? null,
+          filters.format ?? null,
+          filters.format ?? null,
+        )
+        .map((row) => clone(insightFromRow(row as SqlRow)));
+    },
+    transitionExpected(
+      id: string,
+      expected: "proposed",
+      status: "accepted" | "rejected",
+      transitionedAt: string,
+    ):
+      | { kind: "updated" | "unchanged"; insight: StrategyInsight }
+      | { kind: "conflict"; insight: StrategyInsight }
+      | { kind: "not_found" } {
+      database.exec("BEGIN IMMEDIATE TRANSACTION");
+      try {
+        const existing = insights.get(id);
+        if (!existing) {
+          database.exec("COMMIT");
+          return { kind: "not_found" };
+        }
+        if (existing.status === status) {
+          database.exec("COMMIT");
+          return { kind: "unchanged", insight: existing };
+        }
+        if (existing.status !== expected) {
+          database.exec("COMMIT");
+          return { kind: "conflict", insight: existing };
+        }
+        const acceptedAt =
+          status === "accepted" ? transitionedAt : existing.acceptedAt;
+        database
+          .prepare(
+            `UPDATE strategy_insights
+             SET status = ?, accepted_at = ?, updated_at = ?
+             WHERE id = ? AND status = ?`,
+          )
+          .run(status, acceptedAt, transitionedAt, id, expected);
+        const updated = {
+          ...existing,
+          status,
+          acceptedAt,
+          updatedAt: transitionedAt,
+        };
+        database.exec("COMMIT");
+        return { kind: "updated", insight: updated };
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
     },
     transitionStatus(
       id: string,

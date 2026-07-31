@@ -30,6 +30,7 @@ function sourceOutputPlan(
     targetPlatform: plan.targetPlatform,
     angle: plan.angle,
     hypothesis: plan.hypothesis,
+    cta: plan.cta,
     delivery: {
       title: plan.delivery.title,
       description: plan.delivery.description,

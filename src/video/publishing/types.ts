@@ -59,6 +59,8 @@ export interface PublicationStrategySnapshot {
   entityName: string | null;
   segmentStructure: unknown;
   narration: string;
+  cta?: string;
+  titleAngle?: string;
   format: string;
   aspectRatio?: "16:9" | "9:16" | "1:1";
   enabledClipRoles?: string[];
@@ -195,15 +197,34 @@ export type StrategyInsightStatus =
   | "rejected"
   | "superseded";
 
+export type StrategyInsightVariable =
+  | "duration"
+  | "clip_structure"
+  | "narration"
+  | "cta"
+  | "title_angle"
+  | "description"
+  | "tags"
+  | "publish_time"
+  | "format";
+
+export interface StrategyInsightVariableChange {
+  variable: StrategyInsightVariable;
+  currentObservation: string;
+  nextVideoChange: string;
+}
+
 export interface StrategyInsight {
   id: string;
   evaluationId: string;
   scope: StrategyInsightScope;
   finding: string;
   recommendation: string;
-  variablesToChange: string[];
+  variablesToChange: StrategyInsightVariableChange[];
   supportingPublicationIds: string[];
   confidence: number;
+  confidenceExplanation: string;
+  limitations: string[];
   status: StrategyInsightStatus;
   acceptedAt: string | null;
   createdAt: string;

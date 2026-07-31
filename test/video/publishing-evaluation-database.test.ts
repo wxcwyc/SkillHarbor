@@ -274,7 +274,7 @@ describe("publishing evaluation database boundary", () => {
     database.close();
   });
 
-  it("upgrades pre-Task9 evaluations, finalizes 7d rows, and preserves the latest duplicate", () => {
+  it("upgrades pre-Task9 rows and preserves human terminal insight decisions over newer proposals", () => {
     const initial = openPublishingDatabase({ path: databasePath });
     initial.connections.insert(connection());
     initial.publications.insert(publication());
@@ -331,8 +331,15 @@ describe("publishing evaluation database boundary", () => {
       INSERT INTO strategy_insights VALUES (
         'insight-old-ref', 'evaluation-old', 'connection-1', 'growth',
         'game', 'Game', 'short-vertical', '{}', 'finding',
-        'recommendation', '[]', '[]', 0.5, 'proposed', NULL,
+        'recommendation', '["duration"]', '[]', 0.5, 'accepted',
+        '2026-07-31T08:00:00.000Z',
         '2026-07-31T08:00:00.000Z', '2026-07-31T08:00:00.000Z'
+      );
+      INSERT INTO strategy_insights VALUES (
+        'insight-latest-ref', 'evaluation-latest', 'connection-1', 'growth',
+        'game', 'Game', 'short-vertical', '{}', 'latest finding',
+        'latest recommendation', '["narration"]', '[]', 0.6, 'proposed', NULL,
+        '2026-07-31T09:00:00.000Z', '2026-07-31T09:00:00.000Z'
       );
       PRAGMA foreign_keys = ON;
     `);
@@ -347,9 +354,24 @@ describe("publishing evaluation database boundary", () => {
       finalized: true,
     });
     expect(upgraded.evaluations.get("evaluation-old")).toBeNull();
-    expect(upgraded.insights.get("insight-old-ref")?.evaluationId).toBe(
-      "evaluation-latest",
-    );
+    expect(upgraded.insights.get("insight-latest-ref")).toBeNull();
+    expect(
+      upgraded.insights.getByEvaluation("evaluation-latest"),
+    ).toMatchObject({
+      id: "insight-old-ref",
+      evaluationId: "evaluation-latest",
+      status: "accepted",
+      acceptedAt: "2026-07-31T08:00:00.000Z",
+      variablesToChange: [
+        {
+          variable: "duration",
+          currentObservation: "旧版洞察仅保存了变量名，缺少结构化观察。",
+          nextVideoChange: "下一条新视频需重新确认该变量是否适用。",
+        },
+      ],
+      confidenceExplanation: "",
+      limitations: [],
+    });
     upgraded.close();
 
     const sqlite = new DatabaseSync(databasePath);
@@ -361,6 +383,14 @@ describe("publishing evaluation database boundary", () => {
       | { name: string; sql: string }
       | undefined;
     expect(uniqueIndex?.sql).toContain("CREATE UNIQUE INDEX");
+    const insightUniqueIndex = sqlite
+      .prepare(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND name = ?",
+      )
+      .get("idx_publishing_insights_evaluation_unique") as
+      | { name: string; sql: string }
+      | undefined;
+    expect(insightUniqueIndex?.sql).toContain("CREATE UNIQUE INDEX");
     sqlite.close();
   });
 

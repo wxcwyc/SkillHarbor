@@ -48,6 +48,7 @@ function outputPlan(
     targetPlatform: "youtube",
     angle: "开放世界探索",
     hypothesis: "环境与路线展示能吸引目标玩家",
+    cta: "订阅频道，继续看建设与战斗系统。",
     delivery: {
       title: "值得关注的中世纪开放世界",
       description: "探索、建设与反抗势力发展都发生在同一片世界。",
@@ -539,6 +540,8 @@ describe("publication service creation", () => {
         contentType: "game",
         entityId: "entity-bellwright",
         entityName: "颂钟长鸣",
+        cta: "订阅频道，继续看建设与战斗系统。",
+        titleAngle: "开放世界探索",
         format: "short-vertical",
         aspectRatio: "9:16",
         enabledClipRoles: ["hook", "payoff"],

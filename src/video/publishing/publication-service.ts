@@ -26,6 +26,7 @@ export interface PublicationSourceOutputPlan {
   targetPlatform: string;
   angle: string;
   hypothesis: string;
+  cta?: string;
   delivery: PublicationMetadataSnapshot & {
     aspectRatio: "16:9" | "9:16" | "1:1";
     generation?: {
@@ -110,6 +111,8 @@ export interface PublicPublicationStrategySnapshot {
   entityName: string | null;
   segmentStructure: unknown;
   narration: string;
+  cta?: string;
+  titleAngle?: string;
   format: string;
   aspectRatio?: "16:9" | "9:16" | "1:1";
   enabledClipRoles?: string[];
@@ -305,6 +308,8 @@ function strategySnapshot(
       .map((item) => clean(item.text))
       .filter(Boolean)
       .join(narrationSeparator),
+    ...(plan.cta?.trim() ? { cta: clean(plan.cta) } : {}),
+    ...(plan.angle.trim() ? { titleAngle: clean(plan.angle) } : {}),
     format: formatForAspectRatio(plan.delivery.aspectRatio),
     aspectRatio: plan.delivery.aspectRatio,
     enabledClipRoles: unique(enabledClips.map((clip) => clip.role)),
@@ -385,6 +390,8 @@ export function sanitizePublication(
       entityName: strategy.entityName,
       segmentStructure: structuredClone(strategy.segmentStructure),
       narration: strategy.narration,
+      ...(strategy.cta ? { cta: strategy.cta } : {}),
+      ...(strategy.titleAngle ? { titleAngle: strategy.titleAngle } : {}),
       format: strategy.format,
       ...(strategy.aspectRatio
         ? { aspectRatio: strategy.aspectRatio }

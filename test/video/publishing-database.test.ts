@@ -156,9 +156,17 @@ function insight(): StrategyInsight {
     },
     finding: "Shorter openings retained more viewers.",
     recommendation: "Test a faster opening on the next video.",
-    variablesToChange: ["openingDuration"],
+    variablesToChange: [
+      {
+        variable: "duration",
+        currentObservation: "The opening was comparatively long.",
+        nextVideoChange: "Test a shorter opening on the next video.",
+      },
+    ],
     supportingPublicationIds: ["publication-1"],
     confidence: 0.72,
+    confidenceExplanation: "Five comparable publications support the trend.",
+    limitations: ["Relative performance does not establish causation."],
     status: "proposed",
     acceptedAt: null,
     createdAt: now,
@@ -444,6 +452,86 @@ describe("publishing database", () => {
     );
     expect(acceptedAgain.acceptedAt).toBe(later);
     expect(insight().createdAt).toBe(now);
+    publishing.close();
+  });
+
+  it("filters insights and atomically preserves terminal approval states", () => {
+    const publishing = openPublishingDatabase({ path: databasePath });
+    publishing.connections.insert(connection());
+    publishing.publications.insert(publication());
+    publishing.snapshots.insert(snapshot());
+    publishing.evaluations.insert(evaluation());
+    publishing.insights.insert(insight());
+
+    expect(
+      publishing.insights.list({
+        status: "proposed",
+        connectionId: "connection-1",
+        objective: "growth",
+        contentType: "game",
+        entityName: "Bellwright",
+        format: "short-vertical",
+      }),
+    ).toEqual([insight()]);
+    expect(
+      publishing.insights.transitionExpected(
+        "insight-1",
+        "proposed",
+        "accepted",
+        later,
+      ),
+    ).toMatchObject({
+      kind: "updated",
+      insight: { status: "accepted", acceptedAt: later },
+    });
+    expect(
+      publishing.insights.transitionExpected(
+        "insight-1",
+        "proposed",
+        "accepted",
+        "2026-07-30T05:00:00.000Z",
+      ),
+    ).toMatchObject({
+      kind: "unchanged",
+      insight: { status: "accepted", acceptedAt: later },
+    });
+    expect(
+      publishing.insights.transitionExpected(
+        "insight-1",
+        "proposed",
+        "rejected",
+        "2026-07-30T05:00:00.000Z",
+      ),
+    ).toMatchObject({
+      kind: "conflict",
+      insight: { status: "accepted" },
+    });
+    publishing.close();
+  });
+
+  it("atomically inserts or reuses one insight per evaluation", () => {
+    const publishing = openPublishingDatabase({ path: databasePath });
+    publishing.connections.insert(connection());
+    publishing.publications.insert(publication());
+    publishing.snapshots.insert(snapshot());
+    publishing.evaluations.insert(evaluation());
+    const first = insight();
+    const second = {
+      ...insight(),
+      id: "insight-2",
+      finding: "A competing result",
+    };
+
+    expect(publishing.insights.insertOrGet(first)).toEqual({
+      insight: first,
+      created: true,
+    });
+    expect(publishing.insights.insertOrGet(second)).toEqual({
+      insight: first,
+      created: false,
+    });
+    expect(publishing.insights.getByEvaluation("evaluation-1")).toEqual(first);
+    expect(() => publishing.insights.insert(second)).toThrow();
     publishing.close();
   });
 
