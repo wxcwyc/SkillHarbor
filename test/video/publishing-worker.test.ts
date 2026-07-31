@@ -7,6 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openPublishingDatabase } from "../../src/video/publishing/database";
 import { createPublishingJobQueue } from "../../src/video/publishing/job-queue";
 import { createPublishingWorker } from "../../src/video/publishing/worker";
+import {
+  YOUTUBE_ANALYTICS_SCOPE,
+  collectYouTubeAnalytics,
+} from "../../src/video/publishing/youtube-analytics";
 import type {
   Publication,
   PublishingJob,
@@ -740,4 +744,346 @@ describe("publishing worker", () => {
       competingQueue.close();
     },
   );
+
+  it("marks processing complete and schedules the three analytics windows", async () => {
+    seed({
+      publications: [
+        publication({
+          status: "processing",
+          providerVideoId: "video-1",
+          providerUrl: "https://youtube.example/watch/video-1",
+        }),
+      ],
+      jobs: [
+        job({
+          kind: "youtube_processing_check",
+          stage: "processing",
+        }),
+      ],
+    });
+    const queue = createQueue();
+    let id = 0;
+    const worker = createPublishingWorker({
+      queue,
+      now: () => now,
+      sleep: async () => undefined,
+      leaseRenewIntervalMs: 10_000,
+      generateJobId: () => `generated-job-${++id}`,
+      upload: vi.fn(),
+      checkProcessing: vi.fn(async () => ({
+        state: "completed" as const,
+        publishedAt: initialNow,
+      })),
+      syncPerformance: vi.fn(),
+    });
+
+    await worker.runOnce();
+
+    expect(readPublication("publication-1")).toMatchObject({
+      status: "published",
+      publishedAt: initialNow,
+    });
+    expect(
+      readJobs("publication-1")
+        .filter((item) => item.kind === "youtube_analytics_sync")
+        .map((item) => [item.stage, item.nextAttemptAt]),
+    ).toEqual([
+      ["analytics:24h", "2026-07-31T08:00:00.000Z"],
+      ["analytics:72h", "2026-08-02T08:00:00.000Z"],
+      ["analytics:7d", "2026-08-06T08:00:00.000Z"],
+    ]);
+    queue.close();
+  });
+
+  it.each([
+    ["ready", "completed", null],
+    ["data_pending", "retry_wait", null],
+    ["retryable_failure", "retry_wait", "YOUTUBE_ANALYTICS_QUOTA"],
+    ["permanent_failure", "failed", "YOUTUBE_ANALYTICS_PROVIDER_ERROR"],
+  ] as const)(
+    "processes analytics %s without changing the published publication",
+    async (outcome, expectedJobStatus, expectedErrorCode) => {
+      const originalPublishedAt = "2026-07-29T08:00:00.000Z";
+      seed({
+        publications: [
+          publication({
+            status: "published",
+            publishedAt: originalPublishedAt,
+            providerVideoId: "video-1",
+          }),
+        ],
+        jobs: [
+          job({
+            kind: "youtube_analytics_sync",
+            stage: "analytics:24h",
+          }),
+        ],
+      });
+      const queue = createQueue();
+      const syncPerformance = vi.fn(async () => {
+        if (outcome === "ready") {
+          return { state: "ready" as const };
+        }
+        if (outcome === "data_pending") {
+          return {
+            state: "data_pending" as const,
+            retryAfterMs: 60_000,
+          };
+        }
+        const error = new Error("analytics failed") as Error & {
+          code: string;
+          retryable: boolean;
+          retryAfterMs?: number;
+        };
+        error.code =
+          outcome === "retryable_failure"
+            ? "YOUTUBE_ANALYTICS_QUOTA"
+            : "YOUTUBE_ANALYTICS_PROVIDER_ERROR";
+        error.retryable = outcome === "retryable_failure";
+        if (outcome === "retryable_failure") {
+          error.retryAfterMs = 90_000;
+        }
+        throw error;
+      });
+      const worker = createPublishingWorker({
+        queue,
+        now: () => now,
+        sleep: async () => undefined,
+        leaseRenewIntervalMs: 10_000,
+        upload: vi.fn(),
+        checkProcessing: vi.fn(),
+        syncPerformance,
+      });
+
+      await worker.runOnce();
+
+      expect(syncPerformance).toHaveBeenCalledWith(
+        expect.objectContaining({
+          window: "24h",
+          publication: expect.objectContaining({ status: "published" }),
+          signal: expect.any(AbortSignal),
+          assertLease: expect.any(Function),
+        }),
+      );
+      expect(readJobs("publication-1")[0]).toMatchObject({
+        status: expectedJobStatus,
+        ...(expectedErrorCode ? { lastErrorCode: expectedErrorCode } : {}),
+        ...(outcome === "retryable_failure"
+          ? { nextAttemptAt: "2026-07-30T08:01:52.500Z" }
+          : {}),
+      });
+      expect(readPublication("publication-1")).toMatchObject({
+        status: "published",
+        publishedAt: originalPublishedAt,
+      });
+      queue.close();
+    },
+  );
+
+  it("preserves the analytics window and resumes scope-required work after reauthorization", async () => {
+    const originalPublishedAt = "2026-07-29T08:00:00.000Z";
+    seed({
+      publications: [
+        publication({
+          status: "published",
+          publishedAt: originalPublishedAt,
+          providerVideoId: "video-1",
+        }),
+      ],
+      jobs: [
+        job({
+          id: "analytics-24h",
+          kind: "youtube_analytics_sync",
+          stage: "analytics:24h",
+        }),
+        job({
+          id: "analytics-72h",
+          kind: "youtube_analytics_sync",
+          stage: "analytics:72h",
+          nextAttemptAt: "2026-08-01T08:00:00.000Z",
+        }),
+        job({
+          id: "analytics-7d",
+          kind: "youtube_analytics_sync",
+          stage: "analytics:7d",
+          nextAttemptAt: "2026-08-05T08:00:00.000Z",
+        }),
+      ],
+    });
+    const queue = createQueue();
+    const syncPerformance = vi.fn(
+      async ({ connection }: { connection: YouTubeConnection }) => {
+        if (connection.scopes.includes(YOUTUBE_ANALYTICS_SCOPE)) {
+          return { state: "ready" as const };
+        }
+        await collectYouTubeAnalytics(
+          {
+            videoId: "video-1",
+            scopes: connection.scopes,
+            startDate: "2026-07-29",
+            endDate: "2026-07-30",
+          },
+          {
+            fetch: vi.fn(),
+            getAccessToken: vi.fn(),
+          },
+        );
+        throw new Error("Expected the Analytics scope check to fail");
+      },
+    );
+    const worker = createPublishingWorker({
+      queue,
+      now: () => now,
+      sleep: async () => undefined,
+      leaseRenewIntervalMs: 10_000,
+      upload: vi.fn(),
+      checkProcessing: vi.fn(),
+      syncPerformance,
+    });
+
+    await worker.runOnce();
+
+    expect(readConnection("connection-1")?.status).toBe("needs_reauth");
+    expect(
+      readJobs("publication-1").map((item) => [
+        item.stage,
+        item.nextAttemptAt,
+        item.lastErrorCode,
+      ]),
+    ).toEqual([
+      [
+        "analytics:24h",
+        initialNow,
+        "YOUTUBE_ANALYTICS_REAUTH_REQUIRED",
+      ],
+      [
+        "analytics:72h",
+        "2026-08-01T08:00:00.000Z",
+        "YOUTUBE_ANALYTICS_REAUTH_REQUIRED",
+      ],
+      [
+        "analytics:7d",
+        "2026-08-05T08:00:00.000Z",
+        "YOUTUBE_ANALYTICS_REAUTH_REQUIRED",
+      ],
+    ]);
+    expect(readPublication("publication-1")).toMatchObject({
+      status: "published",
+      publishedAt: originalPublishedAt,
+    });
+    await expect(worker.runOnce()).resolves.toEqual({ processed: false });
+    expect(syncPerformance).toHaveBeenCalledTimes(1);
+
+    const database = openPublishingDatabase({ path: databasePath });
+    database.connections.upsertByChannel(
+      connection({
+        scopes: ["youtube.upload", "youtube.readonly", YOUTUBE_ANALYTICS_SCOPE],
+        status: "active",
+      }),
+    );
+    database.close();
+
+    await expect(worker.runOnce()).resolves.toEqual({ processed: true });
+
+    expect(readJobs("publication-1").find((item) => item.id === "analytics-24h")).toMatchObject({
+      status: "completed",
+      stage: "analytics:ready",
+    });
+    await expect(worker.runOnce()).resolves.toEqual({ processed: false });
+    expect(syncPerformance).toHaveBeenCalledTimes(2);
+    expect(
+      readJobs("publication-1")
+        .filter((item) => item.status === "retry_wait")
+        .map((item) => [item.stage, item.nextAttemptAt]),
+    ).toEqual([
+      ["analytics:72h", "2026-08-01T08:00:00.000Z"],
+      ["analytics:7d", "2026-08-05T08:00:00.000Z"],
+    ]);
+    expect(readPublication("publication-1")).toMatchObject({
+      status: "published",
+      publishedAt: originalPublishedAt,
+    });
+    queue.close();
+  });
+
+  it("prevents an old analytics worker from writing a snapshot after lease loss", async () => {
+    vi.useFakeTimers();
+    seed({
+      publications: [
+        publication({
+          status: "published",
+          publishedAt: "2026-07-29T08:00:00.000Z",
+          providerVideoId: "video-1",
+        }),
+      ],
+      jobs: [
+        job({
+          kind: "youtube_analytics_sync",
+          stage: "analytics:24h",
+        }),
+      ],
+    });
+    const queue = createQueue("worker-1", 50);
+    const competingQueue = createQueue("worker-2", 50);
+    let snapshotsWritten = 0;
+    let reclaimed = false;
+    const wrappedQueue = {
+      ...queue,
+      renewLease: vi.fn(() => {
+        if (!reclaimed) {
+          expect(competingQueue.claimDueJob()?.job.leaseOwner).toBe("worker-2");
+          reclaimed = true;
+        }
+        return null;
+      }),
+    };
+    const worker = createPublishingWorker({
+      queue: wrappedQueue,
+      now: () => now,
+      sleep: async () => undefined,
+      leaseRenewIntervalMs: 20,
+      upload: vi.fn(),
+      checkProcessing: vi.fn(),
+      syncPerformance: async ({ signal, assertLease }) =>
+        new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            try {
+              assertLease();
+              snapshotsWritten += 1;
+              resolve({ state: "ready" as const });
+            } catch (error) {
+              reject(error);
+            }
+          }, 1_000);
+          signal.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              reject(leaseLostError());
+            },
+            { once: true },
+          );
+        }),
+    });
+
+    const running = worker.runOnce();
+    await Promise.resolve();
+    now = new Date("2026-07-30T08:00:00.060Z");
+    await vi.advanceTimersByTimeAsync(20);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(running).resolves.toEqual({ processed: true });
+
+    expect(snapshotsWritten).toBe(0);
+    expect(readJobs("publication-1")[0]).toMatchObject({
+      status: "running",
+      leaseOwner: "worker-2",
+      lastErrorCode: null,
+    });
+    expect(readPublication("publication-1")).toMatchObject({
+      status: "published",
+      publishedAt: "2026-07-29T08:00:00.000Z",
+    });
+    queue.close();
+    competingQueue.close();
+  });
 });

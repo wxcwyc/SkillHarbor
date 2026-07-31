@@ -66,11 +66,23 @@ export interface PublishingDatabase {
   };
   jobs: {
     insert(value: PublishingJob): PublishingJob;
+    getOrInsertActiveAnalytics(value: PublishingJob): {
+      job: PublishingJob;
+      created: boolean;
+    };
     get(id: string): PublishingJob | null;
     listByPublication(publicationId: string): PublishingJob[];
   };
   snapshots: {
     insert(value: PerformanceSnapshot): PerformanceSnapshot;
+    insertIfJobLeaseOwned(
+      value: PerformanceSnapshot,
+      lease: {
+        jobId: string;
+        leaseOwner: string;
+        activeAt: string;
+      },
+    ): PerformanceSnapshot | null;
     get(
       publicationId: string,
       window: PerformanceWindow,
@@ -882,6 +894,42 @@ export function openPublishingDatabase(options: {
         );
       return clone(value);
     },
+    getOrInsertActiveAnalytics(value: PublishingJob): {
+      job: PublishingJob;
+      created: boolean;
+    } {
+      if (value.kind !== "youtube_analytics_sync") {
+        throw new Error("Expected a YouTube Analytics publishing job");
+      }
+      database.exec("BEGIN IMMEDIATE TRANSACTION");
+      try {
+        const existingRow = database
+          .prepare(
+            `SELECT *
+             FROM publishing_jobs
+             WHERE publication_id = ?
+               AND kind = 'youtube_analytics_sync'
+               AND stage = ?
+               AND status IN ('queued', 'running', 'retry_wait')
+             ORDER BY created_at, id
+             LIMIT 1`,
+          )
+          .get(value.publicationId, value.stage) as SqlRow | undefined;
+        if (existingRow) {
+          database.exec("COMMIT");
+          return {
+            job: clone(jobFromRow(existingRow)),
+            created: false,
+          };
+        }
+        jobs.insert(value);
+        database.exec("COMMIT");
+        return { job: clone(value), created: true };
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
     get(id: string): PublishingJob | null {
       const row = database
         .prepare("SELECT * FROM publishing_jobs WHERE id = ?")
@@ -918,6 +966,53 @@ export function openPublishingDatabase(options: {
           value.rawResponseRef,
         );
       return clone(value);
+    },
+    insertIfJobLeaseOwned(
+      value: PerformanceSnapshot,
+      lease: {
+        jobId: string;
+        leaseOwner: string;
+        activeAt: string;
+      },
+    ): PerformanceSnapshot | null {
+      database.exec("BEGIN IMMEDIATE TRANSACTION");
+      try {
+        const existing = snapshots.get(value.publicationId, value.window);
+        if (existing) {
+          database.exec("COMMIT");
+          return existing;
+        }
+        const owned = database
+          .prepare(
+            `SELECT id
+             FROM publishing_jobs
+             WHERE id = ?
+               AND publication_id = ?
+               AND kind = 'youtube_analytics_sync'
+               AND stage = ?
+               AND status = 'running'
+               AND lease_owner = ?
+               AND lease_expires_at IS NOT NULL
+               AND lease_expires_at > ?`,
+          )
+          .get(
+            lease.jobId,
+            value.publicationId,
+            `analytics:${value.window}`,
+            lease.leaseOwner,
+            lease.activeAt,
+          ) as { id?: string } | undefined;
+        if (!owned?.id) {
+          database.exec("ROLLBACK");
+          return null;
+        }
+        snapshots.insert(value);
+        database.exec("COMMIT");
+        return clone(value);
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
     },
     get(
       publicationId: string,

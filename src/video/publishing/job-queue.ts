@@ -81,6 +81,7 @@ export interface PauseConnectionJobsInput {
 
 type OwnedJobState = {
   publicationId: string;
+  kind: string;
   stage: string;
   progress: number;
   attempt: number;
@@ -190,6 +191,7 @@ export function createPublishingJobQueue(options: PublishingJobQueueOptions) {
     const row = state.writes
       .prepare(
         `SELECT jobs.publication_id,
+                jobs.kind,
                 jobs.stage,
                 jobs.progress,
                 jobs.attempt,
@@ -207,6 +209,7 @@ export function createPublishingJobQueue(options: PublishingJobQueueOptions) {
       .get(jobId, state.workerId, activeAt) as
       | {
           publication_id?: string;
+          kind?: string;
           stage?: string;
           progress?: number;
           attempt?: number;
@@ -216,12 +219,18 @@ export function createPublishingJobQueue(options: PublishingJobQueueOptions) {
         }
       | undefined;
 
-    if (!row?.publication_id || !row.stage || row.publication_status === undefined) {
+    if (
+      !row?.publication_id ||
+      !row.kind ||
+      !row.stage ||
+      row.publication_status === undefined
+    ) {
       throw leaseLostError(jobId);
     }
 
     return {
       publicationId: row.publication_id,
+      kind: row.kind,
       stage: row.stage,
       progress: Number(row.progress ?? 0),
       attempt: Number(row.attempt ?? 0),
@@ -313,6 +322,15 @@ export function createPublishingJobQueue(options: PublishingJobQueueOptions) {
                  jobs.status IN ('queued', 'retry_wait')
                  AND jobs.run_at IS NOT NULL
                  AND jobs.run_at <= ?
+                 AND (
+                   jobs.last_error_code IS NULL
+                   OR jobs.last_error_code NOT IN (
+                     'YOUTUBE_UPLOAD_REAUTHORIZATION_REQUIRED',
+                     'YOUTUBE_REAUTH_REQUIRED',
+                     'YOUTUBE_ANALYTICS_REAUTH_REQUIRED'
+                   )
+                   OR youtube_connections.status = 'active'
+                 )
                )
                OR (
                  jobs.status = 'running'
@@ -324,12 +342,17 @@ export function createPublishingJobQueue(options: PublishingJobQueueOptions) {
                  AND jobs.run_at IS NULL
                  AND jobs.last_error_code IN (
                    'YOUTUBE_UPLOAD_REAUTHORIZATION_REQUIRED',
-                   'YOUTUBE_REAUTH_REQUIRED'
+                   'YOUTUBE_REAUTH_REQUIRED',
+                   'YOUTUBE_ANALYTICS_REAUTH_REQUIRED'
                  )
                  AND youtube_connections.status = 'active'
                )
              )
-             AND publications.status NOT IN ('published', 'cancelled')
+             AND publications.status <> 'cancelled'
+             AND (
+               publications.status <> 'published'
+               OR jobs.kind = 'youtube_analytics_sync'
+             )
              ORDER BY
                CASE jobs.status WHEN 'running' THEN 0 ELSE 1 END,
                jobs.run_at ASC,
@@ -367,7 +390,8 @@ export function createPublishingJobQueue(options: PublishingJobQueueOptions) {
                    AND run_at IS NULL
                    AND last_error_code IN (
                      'YOUTUBE_UPLOAD_REAUTHORIZATION_REQUIRED',
-                     'YOUTUBE_REAUTH_REQUIRED'
+                     'YOUTUBE_REAUTH_REQUIRED',
+                     'YOUTUBE_ANALYTICS_REAUTH_REQUIRED'
                    )
                  )
                )`,
@@ -450,11 +474,17 @@ export function createPublishingJobQueue(options: PublishingJobQueueOptions) {
         if (updatedJob.changes !== 1) {
           throw leaseLostError(jobId);
         }
-        state.writes
-          .prepare(
-            "UPDATE publications SET status = ?, updated_at = ? WHERE id = ?",
-          )
-          .run(input.publicationStatus ?? "queued", updatedAt, job.publicationId);
+        if (job.kind !== "youtube_analytics_sync") {
+          state.writes
+            .prepare(
+              "UPDATE publications SET status = ?, updated_at = ? WHERE id = ?",
+            )
+            .run(
+              input.publicationStatus ?? "queued",
+              updatedAt,
+              job.publicationId,
+            );
+        }
       });
 
       return snapshot(jobId)!.job;
@@ -495,11 +525,13 @@ export function createPublishingJobQueue(options: PublishingJobQueueOptions) {
         if (updatedJob.changes !== 1) {
           throw leaseLostError(jobId);
         }
-        state.writes
-          .prepare(
-            "UPDATE publications SET status = 'failed', updated_at = ? WHERE id = ?",
-          )
-          .run(updatedAt, job.publicationId);
+        if (job.kind !== "youtube_analytics_sync") {
+          state.writes
+            .prepare(
+              "UPDATE publications SET status = 'failed', updated_at = ? WHERE id = ?",
+            )
+            .run(updatedAt, job.publicationId);
+        }
       });
 
       return snapshot(jobId)!.job;
@@ -537,15 +569,17 @@ export function createPublishingJobQueue(options: PublishingJobQueueOptions) {
         if (updatedJob.changes !== 1) {
           throw leaseLostError(jobId);
         }
-        updatePublication(
-          {
-            id: job.publicationId,
-            status: job.publicationStatus,
-            publishedAt: job.publishedAt,
-          },
-          input,
-          updatedAt,
-        );
+        if (job.kind !== "youtube_analytics_sync") {
+          updatePublication(
+            {
+              id: job.publicationId,
+              status: job.publicationStatus,
+              publishedAt: job.publishedAt,
+            },
+            input,
+            updatedAt,
+          );
+        }
       });
 
       return snapshot(jobId)!.job;
@@ -583,15 +617,17 @@ export function createPublishingJobQueue(options: PublishingJobQueueOptions) {
         if (updatedJob.changes !== 1) {
           throw leaseLostError(jobId);
         }
-        updatePublication(
-          {
-            id: job.publicationId,
-            status: job.publicationStatus,
-            publishedAt: job.publishedAt,
-          },
-          input,
-          updatedAt,
-        );
+        if (job.kind !== "youtube_analytics_sync") {
+          updatePublication(
+            {
+              id: job.publicationId,
+              status: job.publicationStatus,
+              publishedAt: job.publishedAt,
+            },
+            input,
+            updatedAt,
+          );
+        }
         for (const nextJob of input.nextJobs ?? []) {
           insertJob(nextJob, updatedAt);
         }
@@ -628,8 +664,14 @@ export function createPublishingJobQueue(options: PublishingJobQueueOptions) {
           .prepare(
             `UPDATE publishing_jobs
              SET status = 'retry_wait',
-                 stage = ?,
-                 run_at = NULL,
+                 stage = CASE
+                   WHEN kind = 'youtube_analytics_sync' THEN stage
+                   ELSE ?
+                 END,
+                 run_at = CASE
+                   WHEN kind = 'youtube_analytics_sync' THEN run_at
+                   ELSE NULL
+                 END,
                  lease_owner = NULL,
                  lease_expires_at = NULL,
                  last_error_code = ?,

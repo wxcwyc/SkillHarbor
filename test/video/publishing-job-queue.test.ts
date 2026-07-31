@@ -556,4 +556,145 @@ describe("publishing job queue", () => {
 
     queue.close();
   });
+
+  it("claims analytics work for a published publication but never reclaims upload or processing work", () => {
+    seed({
+      publications: [
+        publication({
+          status: "published",
+          publishedAt: "2026-07-29T08:00:00.000Z",
+          providerVideoId: "video-1",
+        }),
+      ],
+      jobs: [
+        job({
+          id: "upload-after-published",
+          kind: "youtube_upload",
+          stage: "waiting",
+        }),
+        job({
+          id: "processing-after-published",
+          kind: "youtube_processing_check",
+          stage: "processing",
+        }),
+        job({
+          id: "analytics-after-published",
+          kind: "youtube_analytics_sync",
+          stage: "analytics:24h",
+        }),
+      ],
+    });
+    const queue = createQueue("worker-a");
+
+    expect(queue.claimDueJob()?.job.id).toBe("analytics-after-published");
+    queue.complete("analytics-after-published", {
+      stage: "analytics:ready",
+      progress: 1,
+    });
+    expect(queue.claimDueJob()).toBeNull();
+    expect(queue.getJob("upload-after-published")?.status).toBe("queued");
+    expect(queue.getJob("processing-after-published")?.status).toBe("queued");
+
+    queue.close();
+  });
+
+  it("gates scheduled reauthorization retries on an active connection without blocking other retries", () => {
+    seed({
+      connections: [connection({ status: "needs_reauth" })],
+      publications: [
+        publication({
+          status: "published",
+          publishedAt: "2026-07-29T08:00:00.000Z",
+          providerVideoId: "video-1",
+        }),
+      ],
+      jobs: [
+        job({
+          id: "reauth-due",
+          kind: "youtube_analytics_sync",
+          status: "retry_wait",
+          stage: "analytics:24h",
+          nextAttemptAt: initialNow,
+          lastErrorCode: "YOUTUBE_ANALYTICS_REAUTH_REQUIRED",
+        }),
+        job({
+          id: "ordinary-retry",
+          kind: "youtube_analytics_sync",
+          status: "retry_wait",
+          stage: "analytics:72h",
+          nextAttemptAt: initialNow,
+          lastErrorCode: "YOUTUBE_ANALYTICS_PROVIDER_ERROR",
+          retryable: true,
+        }),
+      ],
+    });
+    const queue = createQueue("worker-a");
+
+    expect(queue.claimDueJob()?.job.id).toBe("ordinary-retry");
+    queue.complete("ordinary-retry", {
+      stage: "analytics:ready",
+      progress: 1,
+    });
+    expect(queue.claimDueJob()).toBeNull();
+
+    activateConnection();
+
+    expect(queue.claimDueJob()?.job.id).toBe("reauth-due");
+    queue.close();
+  });
+
+  it.each([
+    ["completed", "complete"],
+    ["retry_wait", "retry"],
+    ["failed", "permanent"],
+  ] as const)(
+    "keeps a published publication immutable when analytics becomes %s",
+    (expectedJobStatus, action) => {
+      const originalPublishedAt = "2026-07-29T08:00:00.000Z";
+      seed({
+        publications: [
+          publication({
+            status: "published",
+            publishedAt: originalPublishedAt,
+            providerVideoId: "video-1",
+          }),
+        ],
+        jobs: [
+          job({
+            kind: "youtube_analytics_sync",
+            stage: "analytics:24h",
+          }),
+        ],
+      });
+      const queue = createQueue("worker-a");
+      expect(queue.claimDueJob()?.job.id).toBe("job-1");
+
+      if (action === "complete") {
+        queue.complete("job-1", {
+          stage: "analytics:ready",
+          progress: 1,
+        });
+      } else if (action === "retry") {
+        queue.failRetryable("job-1", {
+          stage: "analytics:data_pending",
+          code: "YOUTUBE_ANALYTICS_DATA_PENDING",
+          message: "Analytics coverage is pending",
+          baseDelayMs: 60_000,
+        });
+      } else {
+        queue.failPermanent("job-1", {
+          stage: "analytics:failed",
+          code: "YOUTUBE_ANALYTICS_PROVIDER_ERROR",
+          message: "Analytics failed",
+        });
+      }
+
+      expect(queue.getJob("job-1")?.status).toBe(expectedJobStatus);
+      expect(readPublication("publication-1")).toMatchObject({
+        status: "published",
+        publishedAt: originalPublishedAt,
+      });
+      queue.close();
+    },
+  );
 });

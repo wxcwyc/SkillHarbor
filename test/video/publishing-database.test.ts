@@ -387,6 +387,32 @@ describe("publishing database", () => {
     publishing.close();
   });
 
+  it("atomically reuses one active analytics job across independent database connections", () => {
+    const first = openPublishingDatabase({ path: databasePath });
+    first.connections.insert(connection());
+    first.publications.insert(publication());
+    const second = openPublishingDatabase({ path: databasePath });
+    const firstCandidate: PublishingJob = {
+      ...job(),
+      id: "analytics-a",
+      kind: "youtube_analytics_sync",
+      stage: "analytics:24h",
+    };
+    const secondCandidate: PublishingJob = {
+      ...firstCandidate,
+      id: "analytics-b",
+    };
+
+    const created = first.jobs.getOrInsertActiveAnalytics(firstCandidate);
+    const reused = second.jobs.getOrInsertActiveAnalytics(secondCandidate);
+
+    expect(created).toEqual({ job: firstCandidate, created: true });
+    expect(reused).toEqual({ job: firstCandidate, created: false });
+    expect(first.jobs.listByPublication("publication-1")).toHaveLength(1);
+    second.close();
+    first.close();
+  });
+
   it("transitions insight status without replacing its creation timestamp", () => {
     const publishing = openPublishingDatabase({ path: databasePath });
     publishing.connections.insert(connection());

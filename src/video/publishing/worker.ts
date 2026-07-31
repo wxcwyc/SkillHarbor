@@ -1,4 +1,8 @@
 import { PUBLISHING_JOB_LEASE_LOST } from "./job-queue";
+import {
+  createScheduledPerformanceJobs,
+  performanceWindowFromStage,
+} from "./performance-service";
 import type {
   ClaimedPublishingJob,
   CompleteJobInput,
@@ -49,12 +53,25 @@ export interface ProcessingCheckContext {
   signal: AbortSignal;
 }
 
+export interface PerformanceSyncContext extends ProcessingCheckContext {
+  window: "24h" | "72h" | "7d";
+  assertLease(): void;
+}
+
+export interface PerformanceSyncSuccess {
+  state: "ready" | "data_pending";
+  retryAfterMs?: number;
+}
+
 export interface PublishingWorkerOptions {
   queue: QueueLike;
   upload(context: UploadJobContext): Awaitable<UploadJobSuccess>;
   checkProcessing(
     context: ProcessingCheckContext,
   ): Awaitable<ProcessingCheckSuccess>;
+  syncPerformance?(
+    context: PerformanceSyncContext,
+  ): Awaitable<PerformanceSyncSuccess>;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
   pollIntervalMs?: number;
@@ -263,12 +280,18 @@ export function createPublishingWorker(options: PublishingWorkerOptions) {
       });
       lease.throwIfLost();
       if (result.state === "completed") {
+        const publishedAt = result.publishedAt ?? now().toISOString();
         options.queue.complete(claimed.job.id, {
           stage: "published",
           progress: 1,
           publicationStatus: "published",
           providerUrl: result.providerUrl ?? null,
-          publishedAt: result.publishedAt ?? now().toISOString(),
+          publishedAt,
+          nextJobs: createScheduledPerformanceJobs({
+            publicationId: claimed.publication.id,
+            publishedAt,
+            generateId: generateJobId,
+          }),
         });
         return;
       }
@@ -311,6 +334,77 @@ export function createPublishingWorker(options: PublishingWorkerOptions) {
     }
   }
 
+  async function processPerformance(
+    claimed: ClaimedPublishingJob,
+  ): Promise<void> {
+    const lease = startLeaseGuard(claimed.job.id);
+    try {
+      const window = performanceWindowFromStage(claimed.job.stage);
+      if (!window || !options.syncPerformance) {
+        options.queue.failPermanent(claimed.job.id, {
+          stage: claimed.job.stage,
+          code: "PUBLISHING_ANALYTICS_JOB_INVALID",
+          message: "Analytics publishing job is invalid",
+        });
+        return;
+      }
+      const result = await options.syncPerformance({
+        ...claimed,
+        window,
+        signal: lease.signal,
+        assertLease: lease.throwIfLost,
+      });
+      lease.throwIfLost();
+      if (result.state === "data_pending") {
+        options.queue.failRetryable(claimed.job.id, {
+          stage: `analytics:${window}`,
+          code: "YOUTUBE_ANALYTICS_DATA_PENDING",
+          message: "YouTube Analytics coverage is pending",
+          baseDelayMs: result.retryAfterMs ?? 60 * 60 * 1000,
+        });
+        return;
+      }
+      options.queue.complete(claimed.job.id, {
+        stage: "analytics:ready",
+        progress: 1,
+      });
+    } catch (error) {
+      if (lease.shouldSuppress(error)) {
+        return;
+      }
+      if (isReauthError(error)) {
+        options.queue.pauseConnectionJobs(claimed.connection.id, {
+          stage: "analytics:reauthorization_required",
+          code: errorCode(error),
+          message: errorMessage(error),
+        });
+        return;
+      }
+      if (isRetryableError(error)) {
+        const retryAfterMs =
+          error &&
+          typeof error === "object" &&
+          typeof (error as { retryAfterMs?: unknown }).retryAfterMs === "number"
+            ? Number((error as { retryAfterMs: number }).retryAfterMs)
+            : 60 * 60 * 1000;
+        options.queue.failRetryable(claimed.job.id, {
+          stage: claimed.job.stage,
+          code: errorCode(error),
+          message: errorMessage(error),
+          baseDelayMs: retryAfterMs,
+        });
+        return;
+      }
+      options.queue.failPermanent(claimed.job.id, {
+        stage: claimed.job.stage,
+        code: errorCode(error),
+        message: errorMessage(error),
+      });
+    } finally {
+      lease.stop();
+    }
+  }
+
   return {
     stop(): void {
       stopped = true;
@@ -327,6 +421,10 @@ export function createPublishingWorker(options: PublishingWorkerOptions) {
       }
       if (claimed.job.kind === "youtube_processing_check") {
         await processCheck(claimed);
+        return { processed: true };
+      }
+      if (claimed.job.kind === "youtube_analytics_sync") {
+        await processPerformance(claimed);
         return { processed: true };
       }
 

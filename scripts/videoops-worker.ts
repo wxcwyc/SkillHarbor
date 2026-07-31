@@ -5,7 +5,9 @@ import { statSync } from "node:fs";
 import { getRenderArtifact } from "../src/video/render/store";
 import { openPublishingDatabase } from "../src/video/publishing/database";
 import { createPublishingJobQueue } from "../src/video/publishing/job-queue";
+import { createPerformanceService } from "../src/video/publishing/performance-service";
 import { createYouTubeOAuthService } from "../src/video/publishing/youtube-oauth";
+import { collectYouTubeAnalytics } from "../src/video/publishing/youtube-analytics";
 import { createPublishingWorker } from "../src/video/publishing/worker";
 import { uploadToYouTube } from "../src/video/publishing/youtube-upload";
 
@@ -260,6 +262,47 @@ async function main(): Promise<void> {
         state,
         providerUrl: watchUrl(providerVideoId),
       };
+    },
+    syncPerformance: async ({
+      job,
+      publication,
+      connection,
+      window,
+      signal,
+      assertLease,
+    }) => {
+      if (!job.leaseOwner) {
+        throw makeWorkerError(
+          "PUBLISHING_JOB_LEASE_LOST",
+          "Publishing job lease was lost",
+          { category: "worker_state", retryable: false },
+        );
+      }
+      const performance = createPerformanceService({
+        database: db,
+        collect: (input) =>
+          collectYouTubeAnalytics(input, {
+            fetch,
+            getAccessToken: async () => {
+              const token = await oauth.getAccessToken(connection.id);
+              return token.accessToken;
+            },
+          }),
+      });
+      const result = await performance.syncWindow(publication.id, window, {
+        signal,
+        assertCanPersist: assertLease,
+        lease: {
+          jobId: job.id,
+          leaseOwner: job.leaseOwner,
+        },
+      });
+      return result.status === "ready"
+        ? { state: "ready" as const }
+        : {
+            state: "data_pending" as const,
+            retryAfterMs: result.retryAfterMs,
+          };
     },
   });
 
