@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import React from "react";
 
 const NAV_ITEMS = [
   { href: "/", label: "首页" },
   { href: "/clip", label: "剪辑" },
   { href: "/clip/library", label: "素材库" },
+  { href: "/clip/publications", label: "发布运营" },
   { href: "/search", label: "搜索" },
   { href: "/projects", label: "解析项目库" },
   { href: "/chat", label: "Chat" },
@@ -20,7 +22,16 @@ function isActive(pathname: string, href: string) {
     return pathname === "/";
   }
   if (href === "/clip") {
-    return pathname === "/clip" || (pathname.startsWith("/clip/") && !pathname.startsWith("/clip/library"));
+    return pathname === "/clip" || (
+      pathname.startsWith("/clip/")
+      && !pathname.startsWith("/clip/library")
+      && !pathname.startsWith("/clip/publications")
+      && !pathname.startsWith("/clip/insights")
+    );
+  }
+  if (href === "/clip/publications") {
+    return pathname.startsWith("/clip/publications")
+      || pathname.startsWith("/clip/insights");
   }
 
   return pathname === href || pathname.startsWith(`${href}/`);
