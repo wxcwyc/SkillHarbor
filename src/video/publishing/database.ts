@@ -87,10 +87,19 @@ export interface PublishingDatabase {
       publicationId: string,
       window: PerformanceWindow,
     ): PerformanceSnapshot | null;
+    listReady(window: PerformanceWindow): PerformanceSnapshot[];
   };
   evaluations: {
     insert(value: StrategyEvaluation): StrategyEvaluation;
     get(id: string): StrategyEvaluation | null;
+    getByPublicationWindow(
+      publicationId: string,
+      window: PerformanceWindow,
+    ): StrategyEvaluation | null;
+    saveForWindow(
+      value: StrategyEvaluation,
+      options: { administratorOverride: boolean },
+    ): StrategyEvaluation;
   };
   insights: {
     insert(value: StrategyInsight): StrategyInsight;
@@ -279,7 +288,14 @@ function evaluationFromRow(row: SqlRow): StrategyEvaluation {
     objective: String(row.objective),
     scores: parse(row.scores),
     deltas: parse(row.deltas),
+    components: row.components ? parse(row.components) : [],
+    objectiveScore:
+      row.objective_score === null || row.objective_score === undefined
+        ? null
+        : Number(row.objective_score),
+    limitations: row.limitations ? parse(row.limitations) : [],
     status: String(row.status) as StrategyEvaluation["status"],
+    finalized: Number(row.finalized ?? 0) === 1,
     createdAt: String(row.created_at),
   };
 }
@@ -389,7 +405,11 @@ function initialize(database: DatabaseSync): void {
       objective TEXT NOT NULL,
       scores TEXT NOT NULL,
       deltas TEXT NOT NULL,
+      components TEXT NOT NULL DEFAULT '[]',
+      objective_score REAL,
+      limitations TEXT NOT NULL DEFAULT '[]',
       status TEXT NOT NULL,
+      finalized INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       FOREIGN KEY (publication_id, snapshot_window)
         REFERENCES performance_snapshots(publication_id, window)
@@ -461,6 +481,78 @@ function initialize(database: DatabaseSync): void {
     "retryable",
     "INTEGER NOT NULL DEFAULT 0",
   );
+  ensureColumn(
+    "strategy_evaluations",
+    "components",
+    "TEXT NOT NULL DEFAULT '[]'",
+  );
+  ensureColumn("strategy_evaluations", "objective_score", "REAL");
+  ensureColumn(
+    "strategy_evaluations",
+    "limitations",
+    "TEXT NOT NULL DEFAULT '[]'",
+  );
+  ensureColumn(
+    "strategy_evaluations",
+    "finalized",
+    "INTEGER NOT NULL DEFAULT 0",
+  );
+  database.exec("BEGIN IMMEDIATE TRANSACTION");
+  try {
+    database.exec(`
+      UPDATE strategy_evaluations
+      SET finalized = 1
+      WHERE snapshot_window = '7d';
+
+      CREATE TEMP TABLE evaluation_dedup_map (
+        duplicate_id TEXT PRIMARY KEY,
+        keep_id TEXT NOT NULL
+      );
+
+      INSERT INTO evaluation_dedup_map (duplicate_id, keep_id)
+      WITH ranked AS (
+        SELECT
+          id,
+          FIRST_VALUE(id) OVER (
+            PARTITION BY publication_id, snapshot_window
+            ORDER BY created_at DESC, id DESC
+          ) AS keep_id,
+          ROW_NUMBER() OVER (
+            PARTITION BY publication_id, snapshot_window
+            ORDER BY created_at DESC, id DESC
+          ) AS row_number
+        FROM strategy_evaluations
+      )
+      SELECT id, keep_id
+      FROM ranked
+      WHERE row_number > 1;
+
+      UPDATE strategy_insights
+      SET evaluation_id = (
+        SELECT keep_id
+        FROM evaluation_dedup_map
+        WHERE duplicate_id = strategy_insights.evaluation_id
+      )
+      WHERE evaluation_id IN (
+        SELECT duplicate_id FROM evaluation_dedup_map
+      );
+
+      DELETE FROM strategy_evaluations
+      WHERE id IN (
+        SELECT duplicate_id FROM evaluation_dedup_map
+      );
+
+      DROP TABLE evaluation_dedup_map;
+
+      CREATE UNIQUE INDEX IF NOT EXISTS
+        idx_publishing_evaluations_publication_window_unique
+      ON strategy_evaluations(publication_id, snapshot_window);
+    `);
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 export function openPublishingDatabase(options: {
@@ -1025,38 +1117,136 @@ export function openPublishingDatabase(options: {
         .get(publicationId, window) as SqlRow | undefined;
       return row ? clone(snapshotFromRow(row)) : null;
     },
+    listReady(window: PerformanceWindow): PerformanceSnapshot[] {
+      return database
+        .prepare(
+          `SELECT *
+           FROM performance_snapshots
+           WHERE window = ? AND status = 'ready'
+           ORDER BY captured_at, id`,
+        )
+        .all(window)
+        .map((row) => clone(snapshotFromRow(row as SqlRow)));
+    },
+  };
+
+  const writeEvaluation = (
+    value: StrategyEvaluation,
+    id = value.id,
+  ): StrategyEvaluation => {
+    database
+      .prepare(
+        `INSERT INTO strategy_evaluations (
+          id, publication_id, snapshot_window, baseline_scope,
+          baseline_sample_size, data_quality, objective, scores, deltas,
+          components, objective_score, limitations, status, finalized,
+          created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        value.publicationId,
+        value.snapshotWindow,
+        json(value.baselineScope),
+        value.baselineSampleSize,
+        json(value.dataQuality),
+        value.objective,
+        json(value.scores),
+        json(value.deltas),
+        json(value.components),
+        value.objectiveScore,
+        json(value.limitations),
+        value.status,
+        value.finalized ? 1 : 0,
+        value.createdAt,
+      );
+    return clone({ ...value, id });
   };
 
   const evaluations = {
     insert(value: StrategyEvaluation): StrategyEvaluation {
-      database
-        .prepare(
-          `INSERT INTO strategy_evaluations (
-            id, publication_id, snapshot_window, baseline_scope,
-            baseline_sample_size, data_quality, objective, scores, deltas,
-            status, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          value.id,
-          value.publicationId,
-          value.snapshotWindow,
-          json(value.baselineScope),
-          value.baselineSampleSize,
-          json(value.dataQuality),
-          value.objective,
-          json(value.scores),
-          json(value.deltas),
-          value.status,
-          value.createdAt,
-        );
-      return clone(value);
+      return evaluations.saveForWindow(value, {
+        administratorOverride: false,
+      });
     },
     get(id: string): StrategyEvaluation | null {
       const row = database
         .prepare("SELECT * FROM strategy_evaluations WHERE id = ?")
         .get(id) as SqlRow | undefined;
       return row ? clone(evaluationFromRow(row)) : null;
+    },
+    getByPublicationWindow(
+      publicationId: string,
+      window: PerformanceWindow,
+    ): StrategyEvaluation | null {
+      const row = database
+        .prepare(
+          `SELECT *
+           FROM strategy_evaluations
+           WHERE publication_id = ? AND snapshot_window = ?
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1`,
+        )
+        .get(publicationId, window) as SqlRow | undefined;
+      return row ? clone(evaluationFromRow(row)) : null;
+    },
+    saveForWindow(
+      value: StrategyEvaluation,
+      options: { administratorOverride: boolean },
+    ): StrategyEvaluation {
+      database.exec("BEGIN IMMEDIATE TRANSACTION");
+      try {
+        const existing = evaluations.getByPublicationWindow(
+          value.publicationId,
+          value.snapshotWindow,
+        );
+        if (existing?.finalized && !options.administratorOverride) {
+          throw new Error("Final evaluation cannot be recalculated");
+        }
+        if (!existing) {
+          const inserted = writeEvaluation(value);
+          database.exec("COMMIT");
+          return inserted;
+        }
+        const stored = { ...value, id: existing.id };
+        database
+          .prepare(
+            `UPDATE strategy_evaluations
+             SET baseline_scope = ?,
+                 baseline_sample_size = ?,
+                 data_quality = ?,
+                 objective = ?,
+                 scores = ?,
+                 deltas = ?,
+                 components = ?,
+                 objective_score = ?,
+                 limitations = ?,
+                 status = ?,
+                 finalized = ?,
+                 created_at = ?
+             WHERE id = ?`,
+          )
+          .run(
+            json(stored.baselineScope),
+            stored.baselineSampleSize,
+            json(stored.dataQuality),
+            stored.objective,
+            json(stored.scores),
+            json(stored.deltas),
+            json(stored.components),
+            stored.objectiveScore,
+            json(stored.limitations),
+            stored.status,
+            stored.finalized ? 1 : 0,
+            stored.createdAt,
+            stored.id,
+          );
+        database.exec("COMMIT");
+        return clone(stored);
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
     },
   };
 

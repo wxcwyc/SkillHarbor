@@ -131,7 +131,11 @@ function evaluation(): StrategyEvaluation {
     objective: "growth",
     scores: { watchQuality: 0.7 },
     deltas: { watchQuality: 0.1 },
+    components: [],
+    objectiveScore: 100,
+    limitations: [],
     status: "evaluable",
+    finalized: false,
     createdAt: now,
   };
 }

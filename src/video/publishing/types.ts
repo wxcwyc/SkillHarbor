@@ -160,7 +160,21 @@ export interface StrategyEvaluation {
   objective: string;
   scores: Record<string, number | null>;
   deltas: Record<string, number | null>;
+  components: Array<{
+    metric: string;
+    value: number | null;
+    baseline: number | null;
+    index: number | null;
+    weight: number;
+    availability:
+      | "available"
+      | "metric_unavailable"
+      | "baseline_unavailable";
+  }>;
+  objectiveScore: number | null;
+  limitations: string[];
   status: "descriptive" | "low_confidence" | "evaluable";
+  finalized: boolean;
   createdAt: string;
 }
 
