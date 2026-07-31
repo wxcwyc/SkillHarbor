@@ -42,7 +42,11 @@ function watchUrl(providerVideoId: string): string {
 
 function parseProcessingState(
   payload: Record<string, unknown>,
-): "processing" | "completed" {
+): {
+  state: "processing" | "completed";
+  releaseState: "private" | "released" | "unknown";
+  publishedAt: string | null;
+} {
   const items = Array.isArray(payload.items)
     ? (payload.items as Array<Record<string, unknown>>)
     : [];
@@ -63,6 +67,22 @@ function parseProcessingState(
     typeof item.status === "object" && item.status !== null
       ? (item.status as Record<string, unknown>)
       : null;
+  const snippet =
+    typeof item.snippet === "object" && item.snippet !== null
+      ? (item.snippet as Record<string, unknown>)
+      : null;
+  const privacyStatus =
+    typeof statusObject?.privacyStatus === "string"
+      ? statusObject.privacyStatus
+      : null;
+  const releaseState =
+    privacyStatus === "private"
+      ? "private"
+      : privacyStatus === "public" || privacyStatus === "unlisted"
+        ? "released"
+        : "unknown";
+  const publishedAt =
+    typeof snippet?.publishedAt === "string" ? snippet.publishedAt : null;
   const state =
     typeof processingDetails?.processingStatus === "string"
       ? processingDetails.processingStatus
@@ -75,14 +95,14 @@ function parseProcessingState(
     state === "processed" ||
     state === "completed"
   ) {
-    return "completed";
+    return { state: "completed", releaseState, publishedAt };
   }
   if (
     state === "processing" ||
     state === "uploaded" ||
     state === "pending"
   ) {
-    return "processing";
+    return { state: "processing", releaseState, publishedAt };
   }
   if (
     state === "failed" ||
@@ -96,7 +116,7 @@ function parseProcessingState(
     );
   }
 
-  return "processing";
+  return { state: "processing", releaseState, publishedAt };
 }
 
 async function readFileChunk(
@@ -223,7 +243,7 @@ async function main(): Promise<void> {
 
       const { accessToken } = await oauth.getAccessToken(connection.id);
       const url = new URL(PROCESSING_STATUS_URL);
-      url.searchParams.set("part", "status,processingDetails");
+      url.searchParams.set("part", "snippet,status,processingDetails");
       url.searchParams.set("id", providerVideoId);
 
       const response = await fetch(url, {
@@ -257,9 +277,9 @@ async function main(): Promise<void> {
       }
 
       const payload = (await response.json()) as Record<string, unknown>;
-      const state = parseProcessingState(payload);
+      const result = parseProcessingState(payload);
       return {
-        state,
+        ...result,
         providerUrl: watchUrl(providerVideoId),
       };
     },

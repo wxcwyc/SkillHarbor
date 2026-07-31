@@ -1029,9 +1029,16 @@ export function openPublishingDatabase(options: {
           return null;
         }
         const publication = publicationFromRow(publicationRow);
+        const latestJob = latestJobRow ? jobFromRow(latestJobRow) : null;
         if (
-          publication.status === "published" ||
-          (latestJobRow && jobFromRow(latestJobRow).status === "completed")
+          publication.status !== "queued" ||
+          publication.providerVideoId !== null ||
+          !latestJob ||
+          latestJob.kind !== "youtube_upload" ||
+          latestJob.stage !== "waiting" ||
+          latestJob.resumableSessionUrl !== null ||
+          latestJob.leaseOwner !== null ||
+          !["queued", "retry_wait", "failed"].includes(latestJob.status)
         ) {
           database.exec("ROLLBACK");
           return null;

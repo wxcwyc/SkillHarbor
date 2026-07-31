@@ -712,7 +712,7 @@ describe("publication lifecycle", () => {
 });
 
 describe("publication SQLite command boundary", () => {
-  it("clears scheduling, lease, and resumable upload state on cancel", async () => {
+  it("cancels work only before provider upload begins", async () => {
     const directory = mkdtempSync(join(tmpdir(), "publication-cancel-"));
     const database = openPublishingDatabase({
       path: join(directory, "publishing.sqlite"),
@@ -741,9 +741,6 @@ describe("publication SQLite command boundary", () => {
       database.jobs.insert({
         ...generated.job,
         nextAttemptAt: "2026-07-30T08:05:00.000Z",
-        leaseOwner: "worker-1",
-        leaseExpiresAt: "2026-07-30T08:10:00.000Z",
-        resumableSessionUrl: "https://upload.example/session",
       });
 
       const cancelled = database.publications.cancel(
@@ -762,6 +759,87 @@ describe("publication SQLite command boundary", () => {
       expect(
         database.jobs.get(generated.job.id),
       ).toMatchObject(cancelled!.jobs[0]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    {
+      name: "a running upload",
+      publication: {},
+      job: {
+        status: "running" as const,
+        stage: "waiting",
+        leaseOwner: "worker-1",
+        leaseExpiresAt: "2026-07-30T08:10:00.000Z",
+      },
+    },
+    {
+      name: "a persisted resumable session",
+      publication: { status: "uploading" as const },
+      job: {
+        status: "retry_wait" as const,
+        stage: "uploading",
+        resumableSessionUrl:
+          "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=session-1",
+      },
+    },
+    {
+      name: "a provider video id",
+      publication: {
+        status: "processing" as const,
+        providerVideoId: "provider-video-1",
+      },
+      job: {
+        status: "retry_wait" as const,
+        stage: "processing",
+      },
+    },
+  ])("rejects cancellation after provider upload begins: $name", async ({ publication: publicationOverrides, job: jobOverrides }) => {
+    const directory = mkdtempSync(join(tmpdir(), "publication-cancel-started-"));
+    const database = openPublishingDatabase({
+      path: join(directory, "publishing.sqlite"),
+    });
+    try {
+      const generated = await setup().service.create({
+        connectionId: "connection-1",
+        outputPlanId: "output-plan-1",
+        expectedRevision: 4,
+        renderArtifactId: "artifact-1",
+        privacyStatus: "private",
+      });
+      database.connections.insert({
+        id: "connection-1",
+        channelId: "channel-1",
+        channelTitle: "Channel",
+        scopes: ["youtube.upload"],
+        encryptedRefreshToken: null,
+        accessTokenExpiresAt: null,
+        status: "active",
+        lastValidatedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      });
+      database.publications.insert({
+        ...generated.publication,
+        ...publicationOverrides,
+      });
+      database.jobs.insert({
+        ...generated.job,
+        ...jobOverrides,
+      });
+
+      expect(
+        database.publications.cancel(
+          "publication-1",
+          "2026-07-30T08:01:00.000Z",
+        ),
+      ).toBeNull();
+      expect(database.publications.get("publication-1")?.status).not.toBe(
+        "cancelled",
+      );
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });

@@ -33,6 +33,7 @@ export interface UploadJobSuccess {
 
 export interface ProcessingCheckSuccess {
   state: "processing" | "completed";
+  releaseState?: "private" | "released" | "unknown";
   providerUrl?: string | null;
   publishedAt?: string | null;
   retryAfterMs?: number;
@@ -280,6 +281,36 @@ export function createPublishingWorker(options: PublishingWorkerOptions) {
       });
       lease.throwIfLost();
       if (result.state === "completed") {
+        if (
+          claimed.publication.scheduledAt &&
+          result.releaseState !== "released"
+        ) {
+          const scheduledTime = new Date(
+            claimed.publication.scheduledAt,
+          ).getTime();
+          const nextCheckAt = new Date(
+            Math.max(
+              now().getTime() + processingCheckDelayMs,
+              Number.isFinite(scheduledTime) ? scheduledTime : 0,
+            ),
+          ).toISOString();
+          options.queue.complete(claimed.job.id, {
+            stage: "processed_waiting_for_release",
+            progress: 1,
+            publicationStatus: "processing",
+            providerUrl: result.providerUrl ?? null,
+            nextJobs: [
+              {
+                id: generateJobId(),
+                publicationId: claimed.publication.id,
+                kind: "youtube_processing_check",
+                runAt: nextCheckAt,
+                stage: "processing",
+              },
+            ],
+          });
+          return;
+        }
         const publishedAt = result.publishedAt ?? now().toISOString();
         options.queue.complete(claimed.job.id, {
           stage: "published",

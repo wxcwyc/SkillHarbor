@@ -178,6 +178,52 @@ function networkError(): YouTubeUploadError {
   );
 }
 
+function tokenProviderError(error: unknown): YouTubeUploadError {
+  if (error instanceof YouTubeUploadError) {
+    return error;
+  }
+  if (error instanceof TypeError) {
+    return networkError();
+  }
+  if (error && typeof error === "object") {
+    const category =
+      typeof (error as { category?: unknown }).category === "string"
+        ? String((error as { category: string }).category)
+        : null;
+    const status =
+      typeof (error as { status?: unknown }).status === "number"
+        ? Number((error as { status: number }).status)
+        : 502;
+    if (category === "quota") {
+      return quotaError();
+    }
+    if (category === "provider_error") {
+      return providerError(
+        "YOUTUBE_UPLOAD_PROVIDER_ERROR",
+        status,
+        "YouTube token provider request failed",
+        status >= 500,
+      );
+    }
+    if (
+      category === "needs_reauth" ||
+      category === "revoked" ||
+      category === "reauthorization"
+    ) {
+      return reauthorizationError();
+    }
+    if ((error as { retryable?: unknown }).retryable === true) {
+      return providerError(
+        "YOUTUBE_UPLOAD_PROVIDER_ERROR",
+        status,
+        "YouTube token provider request failed",
+        true,
+      );
+    }
+  }
+  return reauthorizationError();
+}
+
 function processingError(): YouTubeUploadError {
   return new YouTubeUploadError(
     "YOUTUBE_UPLOAD_PROVIDER_PROCESSING_FAILED",
@@ -540,8 +586,8 @@ async function executeAuthorizedRequest(
     if (tokenState.value === null) {
       try {
         tokenState.value = await deps.getAccessToken();
-      } catch {
-        throw reauthorizationError();
+      } catch (error) {
+        throw tokenProviderError(error);
       }
     }
     throwIfAborted(signal);
@@ -571,8 +617,8 @@ async function executeAuthorizedRequest(
     try {
       throwIfAborted(signal);
       tokenState.value = await deps.getAccessToken({ forceRefresh: true });
-    } catch {
-      throw reauthorizationError();
+    } catch (error) {
+      throw tokenProviderError(error);
     }
     throwIfAborted(signal);
     response = await send(tokenState.value);

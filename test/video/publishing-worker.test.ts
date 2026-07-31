@@ -475,6 +475,96 @@ describe("publishing worker", () => {
     queue.close();
   });
 
+  it("waits for a scheduled video to become public before starting analytics windows", async () => {
+    seed({
+      publications: [
+        publication({
+          status: "processing",
+          scheduledAt: "2026-07-30T09:00:00.000Z",
+          providerVideoId: "video-1",
+          providerUrl: "https://youtube.example/watch/video-1",
+        }),
+      ],
+      jobs: [
+        job({
+          id: "job-1",
+          kind: "youtube_processing_check",
+          stage: "processing",
+          nextAttemptAt: initialNow,
+        }),
+      ],
+    });
+    const queue = createQueue();
+    let generatedJobIndex = 0;
+    const checkProcessing = vi
+      .fn()
+      .mockResolvedValueOnce({
+        state: "completed" as const,
+        releaseState: "private" as const,
+      })
+      .mockResolvedValueOnce({
+        state: "completed" as const,
+        releaseState: "released" as const,
+        publishedAt: "2026-07-30T09:00:05.000Z",
+      });
+    const worker = createPublishingWorker({
+      queue,
+      now: () => now,
+      sleep: async () => undefined,
+      leaseRenewIntervalMs: 10_000,
+      processingCheckDelayMs: 5_000,
+      generateJobId: () => `generated-job-${++generatedJobIndex}`,
+      upload: vi.fn(async () => ({
+        providerVideoId: "video-ignored",
+        providerUrl: "https://youtube.example/watch/video-ignored",
+        processingStatus: "completed" as const,
+      })),
+      checkProcessing,
+    });
+
+    await worker.runOnce();
+
+    expect(readPublication("publication-1")).toMatchObject({
+      status: "processing",
+      publishedAt: null,
+    });
+    expect(
+      readJobs("publication-1").map((item) => [
+        item.kind,
+        item.status,
+        item.stage,
+      ]),
+    ).toEqual(
+      expect.arrayContaining([
+        [
+          "youtube_processing_check",
+          "completed",
+          "processed_waiting_for_release",
+        ],
+        ["youtube_processing_check", "queued", "processing"],
+      ]),
+    );
+
+    now = new Date("2026-07-30T09:00:05.000Z");
+    await worker.runOnce();
+
+    expect(readPublication("publication-1")).toMatchObject({
+      status: "published",
+      publishedAt: "2026-07-30T09:00:05.000Z",
+    });
+    expect(
+      readJobs("publication-1")
+        .filter((item) => item.kind === "youtube_analytics_sync")
+        .map((item) => item.nextAttemptAt),
+    ).toEqual([
+      "2026-07-31T09:00:05.000Z",
+      "2026-08-02T09:00:05.000Z",
+      "2026-08-06T09:00:05.000Z",
+    ]);
+
+    queue.close();
+  });
+
   it("keeps the publication in processing when processing checks fail retryably", async () => {
     seed({
       publications: [

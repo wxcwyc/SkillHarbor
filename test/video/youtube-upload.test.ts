@@ -958,6 +958,28 @@ describe("uploadToYouTube", () => {
     },
   );
 
+  it("keeps token-provider network failures retryable", async () => {
+    const bytes = makeVideoBytes(300_000);
+
+    const failure = await uploadToYouTube(baseInput(), {
+      fetch: vi.fn(),
+      getAccessToken: vi.fn(async () => {
+        throw new TypeError("token endpoint network failure");
+      }),
+      statFile: vi.fn(async () => ({ size: bytes.byteLength })),
+      readFileChunk: vi.fn(async () => bytes),
+      persistSessionUrl: vi.fn(),
+      persistProviderVideoId: vi.fn(),
+    }).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(YouTubeUploadError);
+    expect(failure).toMatchObject({
+      code: "YOUTUBE_UPLOAD_NETWORK_ERROR",
+      category: "retryable_network",
+      retryable: true,
+    });
+  });
+
   it("rejects invalid local metadata, invalid chunk sizes, and empty files before any network call", async () => {
     const bytes = makeVideoBytes(10);
     const fetchMock = vi.fn();
@@ -1343,6 +1365,51 @@ describe("uploadToYouTube", () => {
     });
     expectNoSecrets(refreshFailure, ["secret-access-token"]);
   });
+
+  it.each([
+    {
+      category: "quota",
+      status: 429,
+      routeCode: "YOUTUBE_PROVIDER_QUOTA_EXCEEDED",
+      expectedCode: "YOUTUBE_UPLOAD_QUOTA_EXCEEDED",
+      expectedCategory: "quota",
+    },
+    {
+      category: "provider_error",
+      status: 503,
+      routeCode: "YOUTUBE_PROVIDER_ERROR",
+      expectedCode: "YOUTUBE_UPLOAD_PROVIDER_ERROR",
+      expectedCategory: "provider_error",
+    },
+  ])(
+    "preserves retryable token-provider failures: $category",
+    async ({ category, status, routeCode, expectedCode, expectedCategory }) => {
+      const bytes = makeVideoBytes(300_000);
+      const tokenError = Object.assign(new Error("sanitized token provider failure"), {
+        category,
+        status,
+        routeCode,
+      });
+
+      const failure = await uploadToYouTube(baseInput(), {
+        fetch: vi.fn(),
+        getAccessToken: vi.fn(async () => {
+          throw tokenError;
+        }),
+        statFile: vi.fn(async () => ({ size: bytes.byteLength })),
+        readFileChunk: vi.fn(async () => bytes),
+        persistSessionUrl: vi.fn(),
+        persistProviderVideoId: vi.fn(),
+      }).catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(YouTubeUploadError);
+      expect(failure).toMatchObject({
+        code: expectedCode,
+        category: expectedCategory,
+        retryable: true,
+      });
+    },
+  );
 
   it("classifies bounded reauthorization failures and failed provider processing", async () => {
     const bytes = makeVideoBytes(300_000);
