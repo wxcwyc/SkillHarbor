@@ -11,6 +11,7 @@ export type OutputPreviewItem = {
   clipCount: number;
   sourceAssetId: string;
   thumbnailMs: number;
+  videoUrl?: string;
 };
 
 function durationLabel(durationMs: number) {
@@ -21,18 +22,20 @@ export function OutputPreviewStrip(props: {
   items: OutputPreviewItem[];
   activeId?: string | null;
   playing?: boolean;
+  mode?: "plans" | "renders";
   onSelect: (id: string) => void;
 }) {
   if (!props.items.length) return null;
+  const renderMode = props.mode === "renders";
 
   return (
-    <section className="videoops-output-preview" aria-label="成片方案预览">
+    <section className="videoops-output-preview" aria-label={renderMode ? "已生成成片" : "成片方案预览"}>
       <header>
         <div>
-          <strong>成片方案</strong>
-          <span>点击缩略图立即预览</span>
+          <strong>{renderMode ? "已生成成片" : "成片方案"}</strong>
+          <span>{renderMode ? "每个方案仅保留最新成片" : "点击缩略图立即预览"}</span>
         </div>
-        <b>{props.items.length} 个输出</b>
+        <b>{props.items.length} 个{renderMode ? "成片" : "输出"}</b>
       </header>
       <div className="videoops-output-preview-list">
         {props.items.map((item) => {
@@ -42,7 +45,7 @@ export function OutputPreviewStrip(props: {
               key={item.id}
               type="button"
               className={active ? "is-active" : ""}
-              aria-label={`预览方案 ${item.title}`}
+              aria-label={`${renderMode ? "预览最终成片" : "预览方案"} ${item.title}`}
               aria-current={active || undefined}
               onClick={() => props.onSelect(item.id)}
             >
@@ -53,7 +56,7 @@ export function OutputPreviewStrip(props: {
                   src={`/api/video/slice-thumbnail?assetId=${encodeURIComponent(item.sourceAssetId)}&timestampMs=${item.thumbnailMs}`}
                   onError={(event) => { event.currentTarget.hidden = true; }}
                 />
-                <span>{active && props.playing ? "正在播放" : item.label}</span>
+                <span>{renderMode ? "已生成" : active && props.playing ? "正在播放" : item.label}</span>
               </span>
               <span className="videoops-output-preview-copy">
                 <strong>{item.title}</strong>

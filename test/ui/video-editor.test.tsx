@@ -25,6 +25,8 @@ function outputPlanFixture(id: string, title: string): OutputPlan {
     cta: "关注",
     riskNotes: [],
     diversityNotes: [],
+    activeLanguage: "zh-CN",
+    narrationVariants: {},
     timeline: {
       schemaVersion: 1,
       clips: [{
@@ -42,8 +44,22 @@ function outputPlanFixture(id: string, title: string): OutputPlan {
         riskFlags: [],
         enabled: true,
       }],
-      subtitles: [],
-      narration: [],
+      subtitles: [{
+        id: "subtitle_candidate_2",
+        clipId: "candidate_2",
+        startMs: 0,
+        endMs: 10_000,
+        text: "原始完整口播",
+        stylePreset: "clean",
+      }],
+      narration: [{
+        id: "narration_full_output_2",
+        startMs: 0,
+        endMs: 10_000,
+        text: "原始完整口播",
+        evidenceIds: ["evidence_2"],
+        voiceover: { status: "queued" },
+      }],
       audio: { originalVolume: 1, voiceoverVolume: 1, bgm: null },
     },
     delivery: {
@@ -72,6 +88,227 @@ afterEach(() => {
 });
 
 describe("VideoEditor", () => {
+  test("aborts publication generation when pending output-plan persistence fails", async () => {
+    const fetchMock = vi.mocked(fetch);
+    const plan = outputPlanFixture("output_save_failure", "保存失败方案");
+    plan.timeline.narration[0]!.voiceover = {
+      status: "ready",
+      artifactId: "artifact_save_failure",
+      storagePath: "/tmp/save-failure.mp3",
+    };
+    let publicationRequests = 0;
+
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url === "/api/video/assets?assetId=video_asset_save_failure") {
+        return new Response(JSON.stringify({ asset: {
+          id: "video_asset_save_failure",
+          source: "direct",
+          originalUrl: "https://cdn.example.com/save-failure.mp4",
+          platformMetadata: { playbackUrl: "https://cdn.example.com/save-failure.mp4" },
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/clip-assets?assetId=video_asset_save_failure") {
+        return new Response(JSON.stringify({ clipAssets: [] }), { status: 200 });
+      }
+      if (url === "/api/video/plans?assetId=video_asset_save_failure") {
+        return new Response(JSON.stringify({ plans: [] }), { status: 200 });
+      }
+      if (url === "/api/video/campaigns?jobId=job_load_race") {
+        return new Response(JSON.stringify({ campaigns: [{
+          id: plan.campaignId,
+          status: "ready",
+          outputs: [{
+            id: plan.id,
+            angle: plan.angle,
+            hypothesis: plan.hypothesis,
+            targetPlatform: plan.targetPlatform,
+            durationTargetMs: 8_000,
+            timeline: plan.timeline.clips,
+            hook: plan.hook,
+            storyline: plan.storyline,
+            caption: plan.caption,
+            cta: plan.cta,
+            riskNotes: [],
+            diversityNotes: [],
+          }],
+        }] }), { status: 200 });
+      }
+      if (url === `/api/video/output-plans/${plan.id}` && init?.method === "PATCH") {
+        return new Response(JSON.stringify({ error: "save_failed" }), { status: 503 });
+      }
+      if (url === `/api/video/output-plans/${plan.id}`) {
+        return new Response(JSON.stringify({ outputPlan: plan }), { status: 200 });
+      }
+      if (url === `/api/video/output-plans/${plan.id}/voiceover` && init?.method === "POST") {
+        return new Response(JSON.stringify({
+          outputPlan: plan,
+          queuedNarrationIds: plan.timeline.narration.map((item) => item.id),
+        }), { status: 202 });
+      }
+      if (url === `/api/video/output-plans/${plan.id}/versions`) {
+        return new Response(JSON.stringify({ versions: [] }), { status: 200 });
+      }
+      if (url === `/api/video/output-plans/${plan.id}/publication`) {
+        publicationRequests += 1;
+        return new Response(JSON.stringify({ outputPlan: plan }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+    });
+
+    render(
+      <VideoEditor
+        videoId="video_asset_save_failure"
+        initialJobId="job_load_race"
+        workflowStage="publish"
+      />,
+    );
+
+    fireEvent.change(await screen.findByLabelText("发布标题"), { target: { value: "尚未保存的新标题" } });
+    fireEvent.click(screen.getByRole("button", { name: "重新生成发布文案" }));
+
+    await screen.findByText("save_failed");
+    expect(publicationRequests).toBe(0);
+    expect(screen.getByLabelText("发布标题")).toHaveValue("尚未保存的新标题");
+  });
+
+  test("does not issue an immediate duplicate request before the voiceover poll interval", async () => {
+    const fetchMock = vi.mocked(fetch);
+    const plan = outputPlanFixture("output_poll_rate", "配音轮询");
+    let detailRequests = 0;
+    const neverRespond = new Promise<Response>(() => {});
+
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url === "/api/video/assets?assetId=video_asset_load_race") {
+        return new Response(JSON.stringify({ asset: {
+          id: "video_asset_load_race",
+          source: "direct",
+          originalUrl: "https://cdn.example.com/poll-rate.mp4",
+          platformMetadata: { playbackUrl: "https://cdn.example.com/poll-rate.mp4" },
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/clip-assets?assetId=video_asset_load_race") {
+        return new Response(JSON.stringify({ clipAssets: [] }), { status: 200 });
+      }
+      if (url === "/api/video/plans?assetId=video_asset_load_race") {
+        return new Response(JSON.stringify({ plans: [] }), { status: 200 });
+      }
+      if (url === "/api/video/campaigns?jobId=job_load_race") {
+        return new Response(JSON.stringify({ campaigns: [{
+          id: "campaign_load_race",
+          status: "ready",
+          outputs: [{
+            id: plan.id,
+            angle: plan.angle,
+            hypothesis: plan.hypothesis,
+            targetPlatform: plan.targetPlatform,
+            durationTargetMs: 8_000,
+            timeline: plan.timeline.clips,
+            hook: plan.hook,
+            storyline: plan.storyline,
+            caption: plan.caption,
+            cta: plan.cta,
+            riskNotes: [],
+            diversityNotes: [],
+          }],
+        }] }), { status: 200 });
+      }
+      if (url === `/api/video/output-plans/${plan.id}`) {
+        detailRequests += 1;
+        if (detailRequests >= 3) return neverRespond;
+        return new Response(JSON.stringify({ outputPlan: plan }), { status: 200 });
+      }
+      if (url === `/api/video/output-plans/${plan.id}/versions`) {
+        return new Response(JSON.stringify({ versions: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+    });
+
+    render(<VideoEditor videoId="video_asset_load_race" initialJobId="job_load_race" workflowStage="edit" />);
+
+    await screen.findByRole("button", { name: "预览方案 配音轮询" });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(detailRequests).toBe(1);
+  });
+
+  test("resubmits voiceover work returned to queued after the server restarts", async () => {
+    const fetchMock = vi.mocked(fetch);
+    const queuedPlan = outputPlanFixture("output_restart_recovery", "重启恢复配音");
+    const generatingPlan = structuredClone(queuedPlan);
+    generatingPlan.timeline.narration[0]!.voiceover = {
+      status: "generating",
+      generationId: "generation_before_restart",
+    };
+    let detailRequests = 0;
+    let voiceoverRequests = 0;
+
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url === "/api/video/assets?assetId=video_asset_restart_recovery") {
+        return new Response(JSON.stringify({ asset: {
+          id: "video_asset_restart_recovery",
+          source: "direct",
+          originalUrl: "https://cdn.example.com/restart-recovery.mp4",
+          platformMetadata: { playbackUrl: "https://cdn.example.com/restart-recovery.mp4" },
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/clip-assets?assetId=video_asset_restart_recovery") {
+        return new Response(JSON.stringify({ clipAssets: [] }), { status: 200 });
+      }
+      if (url === "/api/video/plans?assetId=video_asset_restart_recovery") {
+        return new Response(JSON.stringify({ plans: [] }), { status: 200 });
+      }
+      if (url === "/api/video/campaigns?jobId=job_load_race") {
+        return new Response(JSON.stringify({ campaigns: [{
+          id: queuedPlan.campaignId,
+          status: "ready",
+          outputs: [{
+            id: queuedPlan.id,
+            angle: queuedPlan.angle,
+            hypothesis: queuedPlan.hypothesis,
+            targetPlatform: queuedPlan.targetPlatform,
+            durationTargetMs: 8_000,
+            timeline: queuedPlan.timeline.clips,
+            hook: queuedPlan.hook,
+            storyline: queuedPlan.storyline,
+            caption: queuedPlan.caption,
+            cta: queuedPlan.cta,
+            riskNotes: [],
+            diversityNotes: [],
+          }],
+        }] }), { status: 200 });
+      }
+      if (url === `/api/video/output-plans/${queuedPlan.id}`) {
+        detailRequests += 1;
+        return new Response(JSON.stringify({ outputPlan: queuedPlan }), { status: 200 });
+      }
+      if (url === `/api/video/output-plans/${queuedPlan.id}/voiceover` && init?.method === "POST") {
+        voiceoverRequests += 1;
+        return new Response(JSON.stringify({ outputPlan: generatingPlan }), { status: 202 });
+      }
+      if (url === `/api/video/output-plans/${queuedPlan.id}/versions`) {
+        return new Response(JSON.stringify({ versions: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+    });
+
+    render(
+      <VideoEditor
+        videoId="video_asset_restart_recovery"
+        initialJobId="job_load_race"
+        workflowStage="edit"
+      />,
+    );
+
+    await screen.findByRole("button", { name: "预览方案 重启恢复配音" });
+    await waitFor(() => expect(voiceoverRequests).toBe(1));
+    await waitFor(() => expect(detailRequests).toBeGreaterThan(1), { timeout: 3_000 });
+
+    expect(voiceoverRequests).toBe(2);
+  });
+
   test("plays ready AI voiceover with the composition preview", async () => {
     const fetchMock = vi.mocked(fetch);
     const plan = outputPlanFixture("output_preview_voice", "探索路线");
@@ -86,6 +323,9 @@ describe("VideoEditor", () => {
         status: "ready",
         artifactId: "artifact_preview_voice",
         storagePath: "/tmp/preview-voice.mp3",
+        durationMs: 6_500,
+        playbackRate: 0.93,
+        startOffsetMs: 250,
       },
     }];
     plan.timeline.audio = {
@@ -147,7 +387,8 @@ describe("VideoEditor", () => {
 
     await waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalled());
     expect(voiceover.volume).toBe(0.8);
-    expect(voiceover.playbackRate).toBe(1.1);
+    expect(voiceover.playbackRate).toBe(0.93);
+    expect(screen.getByLabelText("视频预览缓冲")).toBeInTheDocument();
   });
 
   test("preserves the active analysis depth when rerunning analysis", async () => {
@@ -313,6 +554,9 @@ describe("VideoEditor", () => {
     view.unmount();
     const callsAfterUnmount = fetchMock.mock.calls.length;
 
+    await vi.advanceTimersByTimeAsync(650);
+    await Promise.resolve();
+    await Promise.resolve();
     await vi.advanceTimersByTimeAsync(2_000);
     resolveAnalyze(new Response(JSON.stringify({
       bundle: {
@@ -356,9 +600,11 @@ describe("VideoEditor", () => {
     expect(screen.getByRole("complementary", { name: "编辑检查器" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "多轨时间轴" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "专业时间轴" })).toBeInTheDocument();
-    for (const tab of ["片段", "解说字幕", "AI 配音", "BGM", "画面", "发布"]) {
+    for (const tab of ["片段", "解说字幕", "AI 配音", "BGM", "画面"]) {
       expect(screen.getByRole("tab", { name: tab })).toBeInTheDocument();
     }
+    expect(screen.queryByRole("tab", { name: "发布" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "进入发布" })).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "方案" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "生成运营方案" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "保存方案" })).not.toBeInTheDocument();
@@ -385,9 +631,10 @@ describe("VideoEditor", () => {
 
     render(<VideoEditor videoId="youtube_legacy_123" />);
 
-    for (const tab of ["片段", "解说字幕", "AI 配音", "BGM", "画面", "发布"]) {
+    for (const tab of ["片段", "解说字幕", "AI 配音", "BGM", "画面"]) {
       expect(screen.getByRole("tab", { name: tab })).toBeInTheDocument();
     }
+    expect(screen.queryByRole("tab", { name: "发布" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "生成高光" }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith("/api/youtube/highlights", expect.objectContaining({ method: "POST" }));
@@ -438,7 +685,14 @@ describe("VideoEditor", () => {
           riskFlags: [],
           enabled: true,
         }],
-        subtitles: [],
+        subtitles: [{
+          id: "subtitle_voice_1",
+          clipId: "candidate_voice_1",
+          startMs: 0,
+          endMs: 8_000,
+          text: "旧文案",
+          stylePreset: "clean" as const,
+        }],
         narration: [{
           id: "narration_voice_1",
           clipId: "candidate_voice_1",
@@ -607,7 +861,7 @@ describe("VideoEditor", () => {
       return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
     });
 
-    render(
+    const view = render(
       <VideoEditor
         videoId="video_asset_voice"
         initialJobId="job_voice"
@@ -627,6 +881,15 @@ describe("VideoEditor", () => {
       "/api/video/output-plans/output_voice_1",
       expect.objectContaining({ method: "PATCH" }),
     );
+    const narrationSave = fetchMock.mock.calls.find(([input, request]) =>
+      input.toString() === "/api/video/output-plans/output_voice_1" && request?.method === "PATCH",
+    );
+    expect(JSON.parse(narrationSave?.[1]?.body as string)).toMatchObject({
+      timeline: {
+        narration: [{ text: "新文案已排队", voiceover: { status: "queued" } }],
+        subtitles: [{ text: "新文案已排队" }],
+      },
+    });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/video/output-plans/output_voice_1/voiceover",
       expect.objectContaining({ method: "POST" }),
@@ -649,12 +912,27 @@ describe("VideoEditor", () => {
     await flushAsyncWork();
     expect(screen.getByLabelText("配音速度")).toHaveValue("1.2");
 
-    fireEvent.click(screen.getByRole("tab", { name: "发布" }));
+    view.rerender(
+      <VideoEditor
+        videoId="video_asset_voice"
+        initialJobId="job_voice"
+        workflowStage="publish"
+      />,
+    );
     expect(screen.getByLabelText("发布标题")).toHaveValue("服务端回写标题");
 
+    view.rerender(
+      <VideoEditor
+        videoId="video_asset_voice"
+        initialJobId="job_voice"
+        workflowStage="edit"
+      />,
+    );
     fireEvent.click(screen.getByRole("tab", { name: "AI 配音" }));
     expect(screen.getAllByText("等待生成").length).toBeGreaterThan(0);
 
+    await vi.advanceTimersByTimeAsync(2_000);
+    await flushAsyncWork();
     expect(fetchMock.mock.calls.filter(([input, request]) =>
       input.toString() === "/api/video/output-plans/output_voice_1" && !request?.method,
     ).length).toBeGreaterThan(1);
@@ -677,7 +955,13 @@ describe("VideoEditor", () => {
     await flushAsyncWork();
 
     expect(screen.getAllByText("第二方案片段").length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("tab", { name: "发布" }));
+    view.rerender(
+      <VideoEditor
+        videoId="video_asset_voice"
+        initialJobId="job_voice"
+        workflowStage="publish"
+      />,
+    );
     expect(screen.getByLabelText("发布标题")).toHaveValue("第二方案标题");
   });
 
@@ -747,21 +1031,23 @@ describe("VideoEditor", () => {
       return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
     });
 
-    render(<VideoEditor videoId="video_asset_load_race" initialJobId="job_load_race" workflowStage="edit" />);
+    const view = render(<VideoEditor videoId="video_asset_load_race" initialJobId="job_load_race" workflowStage="edit" />);
 
     fireEvent.click(await screen.findByRole("button", { name: "预览方案 方案 B" }));
     expect((await screen.findAllByText("方案 B")).length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("tab", { name: "发布" }));
+    view.rerender(<VideoEditor videoId="video_asset_load_race" initialJobId="job_load_race" workflowStage="publish" />);
 
     resolveFirstPlan(new Response(JSON.stringify({ outputPlan: firstPlan }), { status: 200 }));
     await Promise.resolve();
     await Promise.resolve();
-    expect(screen.getByLabelText("发布标题")).toHaveValue("方案 B");
+    expect(await screen.findByLabelText("发布标题")).toHaveValue("方案 B");
 
+    view.rerender(<VideoEditor videoId="video_asset_load_race" initialJobId="job_load_race" workflowStage="edit" />);
     fireEvent.click(screen.getByRole("button", { name: "预览方案 方案 A" }));
-    await waitFor(() => expect(screen.getByLabelText("发布标题")).toHaveValue("方案 A"));
+    await waitFor(() => expect(screen.getAllByText("方案 A").length).toBeGreaterThan(0));
     fireEvent.click(screen.getByRole("button", { name: "预览方案 方案 B" }));
-    await waitFor(() => expect(screen.getByLabelText("发布标题")).toHaveValue("方案 B"));
+    await waitFor(() => expect(screen.getAllByText("方案 B").length).toBeGreaterThan(0));
+    view.rerender(<VideoEditor videoId="video_asset_load_race" initialJobId="job_load_race" workflowStage="publish" />);
 
     resolveFirstVersions(new Response(JSON.stringify({
       versions: [{ id: "stale_version", version: 99, revision: 99 }],
@@ -1068,6 +1354,7 @@ describe("VideoEditor", () => {
   test("routes generic video assets through VideoOps APIs instead of YouTube highlight APIs", async () => {
     const fetchMock = vi.mocked(fetch);
     let campaignGeneration = 0;
+    let renderStatusRequests = 0;
     let output2Revision = 1;
     let output2Timeline: OutputTimelineV1 = {
       schemaVersion: 1 as const,
@@ -1245,7 +1532,8 @@ describe("VideoEditor", () => {
           JSON.stringify({
             campaign: {
               id: "campaign_1",
-              status: "ready",
+              status: "needs_review",
+              needsReviewReason: "narration_generation_failed",
               outputs: [{
                 id: "output_1", angle: "操作视角", hypothesis: "高技巧提高关注", targetPlatform: "douyin", durationTargetMs: 12_000,
                 timeline: [{ candidateId: "candidate_1", title: "残局反杀", startMs: 0, endMs: 12_000, role: "hook" }],
@@ -1278,7 +1566,28 @@ describe("VideoEditor", () => {
           id: fourth ? "output_4" : second ? "output_2" : "output_1", campaignId: fourth ? "campaign_2" : "campaign_1", campaignVersion: 1, jobId: "videoops_job_123",
           revision: second ? output2Revision : requestBody ? requestBody.expectedRevision + 1 : 1, schemaVersion: 1, status: "active", sourceAssetIds: ["video_asset_123"],
           angle: fourth ? "新方案" : second ? "决策视角" : "操作视角", hypothesis: "测试假设", targetPlatform: "douyin", hook: "钩子", storyline: [clip.role], caption: "文案", cta: "关注", riskNotes: [], diversityNotes: [],
-          timeline: second ? output2Timeline : requestBody?.timeline ?? { schemaVersion: 1, clips: [clip], subtitles: [], narration: [], audio: { originalVolume: 1, voiceoverVolume: 1, bgm: null } },
+          timeline: second ? output2Timeline : requestBody?.timeline ?? {
+            schemaVersion: 1,
+            clips: [clip],
+            subtitles: [{
+              id: "subtitle_preview",
+              startMs: 0,
+              endMs: 4_000,
+              text: "关键操作",
+              stylePreset: "clean",
+            }],
+            narration: [],
+            audio: { originalVolume: 1, voiceoverVolume: 1, bgm: null },
+            subtitleStyle: {
+              preset: "clean",
+              fontColor: "#FFFFFF",
+              backgroundColor: "#000000",
+              position: "bottom",
+              fontSize: 46,
+              effect: "outline",
+              marginV: 72,
+            },
+          },
           delivery: second ? output2Delivery : requestBody?.delivery ?? { title: fourth ? "新方案片段" : second ? "残局决策" : "残局反杀", description: "关键操作复盘", tags: ["游戏"], aspectRatio: "9:16", subtitleMode: "burn_in", publicationChecklist: ["检查事实"] },
           createdAt: "2026-07-16T00:00:00.000Z", updatedAt: "2026-07-16T00:00:01.000Z",
         } }), { status: 200, headers: { "content-type": "application/json" } });
@@ -1333,7 +1642,42 @@ describe("VideoEditor", () => {
           { status: 202, headers: { "content-type": "application/json" } }
         );
       }
+      if (url === "/api/video/renders?jobId=videoops_job_123") {
+        return new Response(JSON.stringify({
+          renders: [
+            { id: "history_render_2", outputPlanId: "output_2", outputPlanRevision: 3, status: "completed", updatedAt: "2026-07-16T00:01:00.000Z" },
+            { id: "history_render_1", outputPlanId: "output_1", outputPlanRevision: 1, status: "completed", updatedAt: "2026-07-16T00:00:00.000Z" },
+          ],
+        }), { status: 200 });
+      }
+      if (url === "/api/video/renders/history_render_1" || url === "/api/video/renders/history_render_2") {
+        const outputPlanId = url.endsWith("history_render_1") ? "output_1" : "output_2";
+        const artifact = {
+          id: `artifact_${outputPlanId}`,
+          kind: "video",
+          outputPlanId,
+          downloadUrl: `/api/video/artifacts/artifact_${outputPlanId}`,
+          sizeBytes: 1048576,
+          durationMs: outputPlanId === "output_1" ? 12_000 : 10_000,
+          width: 1080,
+          height: 1920,
+          outputPlanRevision: outputPlanId === "output_1" ? 1 : 3,
+        };
+        return new Response(JSON.stringify({
+          job: { id: url.split("/").at(-1), outputPlanId, status: "completed", progress: 1 },
+          artifact,
+          artifacts: [artifact],
+        }), { status: 200 });
+      }
       if (url === "/api/video/renders/video_render_1") {
+        renderStatusRequests += 1;
+        if (renderStatusRequests === 1) {
+          return new Response(JSON.stringify({
+            job: { id: "video_render_1", status: "running", stage: "ffmpeg", progress: 0.57 },
+            artifact: null,
+            artifacts: [],
+          }), { status: 200 });
+        }
         const artifact = { id: "artifact_1", kind: "video", downloadUrl: "/api/video/artifacts/artifact_1", sizeBytes: 1048576, durationMs: 10_000, width: 1080, height: 1920, outputPlanRevision: 3 };
         const subtitle = { id: "artifact_srt", kind: "subtitle", downloadUrl: "/api/video/artifacts/artifact_srt", sizeBytes: 128, durationMs: 10_000, width: 0, height: 0, outputPlanRevision: 3 };
         const delivery = { id: "artifact_delivery", kind: "delivery", downloadUrl: "/api/video/artifacts/artifact_delivery", sizeBytes: 256, durationMs: 10_000, width: 0, height: 0, outputPlanRevision: 3 };
@@ -1345,7 +1689,7 @@ describe("VideoEditor", () => {
     const onWorkflowStageRequest = vi.fn();
     const onWorkflowStateChange = vi.fn();
     function Harness() {
-      const [stage, setStage] = React.useState<"campaign" | "edit">("campaign");
+      const [stage, setStage] = React.useState<"campaign" | "edit" | "publish">("campaign");
       return <>
         <button type="button" onClick={() => setStage("campaign")}>测试返回策略</button>
         <VideoEditor
@@ -1356,7 +1700,7 @@ describe("VideoEditor", () => {
           onWorkflowStateChange={onWorkflowStateChange}
           onWorkflowStageRequest={(next) => {
             onWorkflowStageRequest(next);
-            if (next === "edit") setStage("edit");
+            if (next === "edit" || next === "publish") setStage(next);
           }}
         />
       </>;
@@ -1382,6 +1726,7 @@ describe("VideoEditor", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/video/campaigns", expect.objectContaining({ method: "POST" }));
     });
     expect(onWorkflowStageRequest).toHaveBeenCalledWith("edit");
+    expect(screen.queryByText("当前画像没有足够的可定位候选，请补充字幕、可信资料或重新分析后再生成。")).not.toBeInTheDocument();
     expect(screen.queryByText("生成运营成片")).not.toBeInTheDocument();
     expect(screen.getByRole("complementary", { name: "片段素材" })).toBeInTheDocument();
     expect(screen.getByRole("complementary", { name: "编辑检查器" })).toBeInTheDocument();
@@ -1389,6 +1734,7 @@ describe("VideoEditor", () => {
     expect(screen.getByRole("region", { name: "片段设置" })).toHaveTextContent("残局反杀");
     expect(screen.getByRole("region", { name: "片段设置" })).toHaveTextContent("0:00 - 0:12");
     expect(screen.getByRole("button", { name: "播放成片" })).toBeInTheDocument();
+    expect(screen.getByLabelText("字幕实时预览")).toHaveTextContent("关键操作");
     const preview = screen.getByLabelText("视频预览");
     Object.defineProperty(preview, "currentTime", { configurable: true, writable: true, value: 6 });
     Object.defineProperty(preview, "play", {
@@ -1433,16 +1779,10 @@ describe("VideoEditor", () => {
     expect(screen.getAllByText("决策视角")).toHaveLength(2);
 
     fireEvent.click(screen.getByRole("tab", { name: "解说字幕" }));
-    fireEvent.change(screen.getByLabelText("解说字幕文本"), { target: { value: "这一步关键决策改变了局面" } });
-    fireEvent.click(screen.getByRole("button", { name: "添加到当前片段" }));
-    await waitFor(() => {
-      const saves = fetchMock.mock.calls.filter(([input, request]) => input.toString() === "/api/video/output-plans/output_2" && request?.method === "PATCH");
-      expect(JSON.parse(saves.at(-1)?.[1]?.body as string)).toMatchObject({ timeline: { narration: [{ text: "这一步关键决策改变了局面", evidenceIds: ["evidence_2"], voiceover: { status: "queued" } }] } });
-    }, { timeout: 2_000 });
+    expect(screen.getByText("一篇完整口播，对应一条连续配音")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "添加到当前片段" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "AI 配音" }));
-    await waitFor(() => {
-      expect(screen.getByRole("region", { name: "AI 配音设置" })).toHaveTextContent("等待生成");
-    }, { timeout: 2_000 });
+    expect(screen.getByRole("region", { name: "AI 配音设置" })).toBeInTheDocument();
 
     expect(screen.getByText(/共 2 个输出/)).toBeInTheDocument();
     fireEvent.click(screen.getByText("输出操作"));
@@ -1456,27 +1796,48 @@ describe("VideoEditor", () => {
       );
     });
     expect(fetchMock.mock.calls.map(([input]) => input.toString()).join("\n")).not.toContain("/api/youtube/highlights/compose");
-    fireEvent.click(screen.getByRole("tab", { name: "发布" }));
-    fireEvent.click(screen.getByRole("button", { name: "导出成片" }));
+    fireEvent.click(screen.getByRole("button", { name: "进入发布" }));
+    expect(await screen.findByRole("region", { name: "发布设置" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "返回成片编辑" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "已生成成片" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "预览最终成片 操作视角" }));
+    expect(await screen.findByLabelText("最终成片预览")).toHaveAttribute(
+      "src",
+      "/api/video/artifacts/artifact_output_1",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "预览最终成片 决策视角" }));
+    expect(await screen.findByLabelText("最终成片预览")).toHaveAttribute(
+      "src",
+      "/api/video/artifacts/artifact_output_2",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /生成最终成片$/ }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/video/renders",
         expect.objectContaining({ method: "POST" })
       );
     });
-    expect(await screen.findByText(/MP4 已生成/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "下载 MP4" })).toHaveAttribute("href", "/api/video/artifacts/artifact_1");
+    expect(await screen.findByRole("progressbar", { name: "最终成片生成进度" })).toHaveValue(57);
+    expect(screen.getByText("正在合成视频、字幕与音频")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByLabelText("最终成片预览")).toHaveAttribute("src", "/api/video/artifacts/artifact_1");
+    });
+    expect(screen.getByRole("link", { name: "下载最终成片" })).toHaveAttribute("href", "/api/video/artifacts/artifact_1");
     expect(screen.getByRole("link", { name: "下载字幕" })).toHaveAttribute("href", "/api/video/artifacts/artifact_srt");
-    expect(screen.getByRole("link", { name: "下载发布清单" })).toHaveAttribute("href", "/api/video/artifacts/artifact_delivery");
-
-    fireEvent.click(screen.getByRole("tab", { name: "解说字幕" }));
-    fireEvent.change(screen.getByLabelText("解说字幕文本"), { target: { value: "未保存的解说字幕草稿" } });
-    fireEvent.click(screen.getByRole("button", { name: "复制输出" }));
-    expect((await screen.findAllByText("BGM 版本")).length).toBeGreaterThan(0);
-    expect(screen.getByLabelText("解说字幕文本")).toHaveValue("");
-    fireEvent.click(screen.getByRole("tab", { name: "BGM" }));
-    expect(screen.getByLabelText("背景音乐 URL")).toHaveValue("https://cdn.example.com/new-bgm.mp3");
-    expect(screen.queryByText(/v1 · r3/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "下载发布清单" })).toHaveAttribute(
+      "href",
+      "/api/video/output-plans/output_2/publication",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "预览最终成片 操作视角" }));
+    expect(await screen.findByLabelText("最终成片预览")).toHaveAttribute(
+      "src",
+      "/api/video/artifacts/artifact_output_1",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "预览最终成片 决策视角" }));
+    expect(await screen.findByLabelText("最终成片预览")).toHaveAttribute(
+      "src",
+      "/api/video/artifacts/artifact_1",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "测试返回策略" }));
     fireEvent.click(await screen.findByRole("button", { name: "生成剪辑方案" }));

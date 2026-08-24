@@ -11,6 +11,7 @@ beforeEach(() => __resetRenderRunnerWritesForTests());
 describe("executeFfmpegRenderPlan", () => {
   test("writes concat list and executes ffmpeg commands in order", async () => {
     const execFile = vi.fn().mockResolvedValue({ stdout: "", stderr: "" });
+    const onProgress = vi.fn();
     const plan: FfmpegRenderPlan = {
       available: true,
       concatListPath: "/tmp/render/concat.txt",
@@ -26,11 +27,12 @@ describe("executeFfmpegRenderPlan", () => {
       execFile,
       mkdir: vi.fn().mockResolvedValue(undefined),
       writeFile: vi.fn().mockResolvedValue(undefined),
-    });
+    }, undefined, onProgress);
 
     expect(result).toEqual({ status: "rendered", outputPath: "/tmp/render/out.mp4" });
     expect(execFile).toHaveBeenNthCalledWith(1, "ffmpeg", ["-i", "a.mp4"]);
     expect(execFile).toHaveBeenNthCalledWith(2, "ffmpeg", ["-i", "concat.txt"]);
+    expect(onProgress.mock.calls.map(([progress]) => progress)).toEqual([0, 0.5, 1]);
   });
 
   test("returns unavailable without executing when render plan is unavailable", async () => {

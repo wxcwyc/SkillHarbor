@@ -1,4 +1,22 @@
 import type { VideoSource } from "../types";
+import type { CampaignNarrationGeneration } from "./narration";
+
+export type CampaignNarrationLanguage = "zh-CN" | "en-US";
+
+export type CampaignNarrationVariant = {
+  language: CampaignNarrationLanguage;
+  narration: Array<{
+    candidateId: string;
+    text: string;
+  }>;
+  fullNarration: string;
+  narrationGeneration: CampaignNarrationGeneration;
+  voice: {
+    language: CampaignNarrationLanguage;
+    voice: string;
+    speed: number;
+  };
+};
 
 export type CampaignTimelineClip = {
   candidateId: string;
@@ -27,8 +45,11 @@ export type CampaignOutputPlan = {
     candidateId: string;
     text: string;
   }>;
+  fullNarration?: string;
+  narrationGeneration?: CampaignNarrationGeneration;
+  narrationVariants?: Partial<Record<CampaignNarrationLanguage, CampaignNarrationVariant>>;
   voice?: {
-    language: "zh-CN" | "en-US";
+    language: CampaignNarrationLanguage;
     voice: string;
     speed: number;
   };
@@ -43,7 +64,7 @@ export type CampaignPlan = {
   jobId: string;
   version: number;
   status: "ready" | "needs_review" | "stale";
-  needsReviewReason?: "no_timed_candidates" | "strategy_validation_failed";
+  needsReviewReason?: "no_timed_candidates" | "strategy_validation_failed" | "narration_generation_failed";
   videoPortraitId: string;
   videoPortraitVersion: number;
   creativeBriefId: string;

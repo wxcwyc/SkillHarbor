@@ -239,6 +239,7 @@ describe("video semantic understanding service", () => {
     expect(result.providerVersion).toBe("gpt-5.4-mini");
     expect(result.degradedReason).toBe("llm_output_partially_validated");
     expect(requestStructuredJson.mock.calls[0]?.[1].systemPrompt).toContain("简体中文");
+    expect(requestStructuredJson.mock.calls[0]?.[1].systemPrompt).toContain("operationalTags 只描述素材可能的剪辑用途");
   });
 
   test("falls back to deterministic transcript/frameOcr segments when LLM is missing or fails, without issuing a network request for missing auth", async () => {

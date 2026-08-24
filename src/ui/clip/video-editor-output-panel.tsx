@@ -2,10 +2,8 @@
 
 import React, { useEffect, useRef, useState } from "react";
 
-import type { NarrationItem, OutputDeliveryMetadata, OutputPlan } from "../../video/output-plan/types";
+import type { NarrationItem, OutputLanguage, OutputPlan } from "../../video/output-plan/types";
 import type { InspectorPanelTab } from "./video-editor-inspector";
-
-type Artifact = { kind: "video" | "subtitle" | "voiceover" | "delivery"; downloadUrl: string };
 
 type Props = {
   tab: InspectorPanelTab;
@@ -17,9 +15,6 @@ type Props = {
   bgmVolume: number;
   aspectRatio: "16:9" | "9:16" | "1:1";
   subtitleMode: "burn_in" | "sidecar";
-  renderBusy: boolean;
-  renderMessage: string | null;
-  artifacts: Artifact[];
   onSubtitleTextChange: (value: string) => void;
   onSubtitleStyleChange: (value: Props["subtitleStyle"]) => void;
   onAddSubtitle: () => void;
@@ -30,6 +25,8 @@ type Props = {
   onUpdateNarration: (id: string, text: string) => void;
   onDeleteNarration: (id: string) => void;
   onVoiceoverVolumeChange: (value: number) => void;
+  onLanguageChange: (value: OutputLanguage) => void;
+  languageSwitchBusy: boolean;
   onVoiceSettingsChange: (value: NonNullable<OutputPlan["timeline"]["audio"]["voice"]>) => void;
   onRetryNarrationVoiceover: (narrationId: string) => void;
   onRetryAllVoiceovers: () => void;
@@ -43,8 +40,6 @@ type Props = {
   onBgmVolumeChange: (value: number) => void;
   onAspectRatioChange: (value: Props["aspectRatio"]) => void;
   onSubtitleModeChange: (value: Props["subtitleMode"]) => void;
-  onDeliveryChange: (value: OutputDeliveryMetadata) => void;
-  onRender: () => void;
 };
 
 type VoiceoverStatusMeta = {
@@ -65,7 +60,11 @@ function time(ms: number) {
 
 function voiceoverFailureDetail(reason?: string) {
   if (reason === "tts_provider_unavailable") return "AI 配音服务未配置或暂时不可用";
+  if (reason === "process_interrupted") return "服务器重启中断了配音任务，请重新生成";
   if (reason === "tts_storage_path_mismatch") return "配音文件保存失败";
+  if (reason === "tts_duration_unavailable") return "无法读取配音时长，请检查 ffprobe 后重试";
+  if (reason === "tts_duration_mismatch_short") return "解说过短，无法覆盖成片时长，请重新生成解说字幕";
+  if (reason === "tts_duration_mismatch_long") return "解说过长，无法在结尾前自然读完，请重新生成解说字幕";
   if (reason === "voiceover_generation_failed" || reason === "tts_generation_failed") return "AI 配音生成失败";
   return "AI 配音生成失败，请重试";
 }
@@ -91,6 +90,13 @@ function voiceoverStatusMeta(item: NarrationItem): VoiceoverStatusMeta {
     };
   }
   return { label: "等待生成", tone: "neutral", retryable: false };
+}
+
+function narrationVariantAvailable(
+  variant: OutputPlan["narrationVariants"][OutputLanguage] | undefined,
+) {
+  if (!variant || variant.narrationGeneration?.status === "failed") return false;
+  return variant.narration === undefined || variant.narration.length > 0;
 }
 
 export function VideoEditorOutputPanel(props: Props) {
@@ -131,14 +137,20 @@ export function VideoEditorOutputPanel(props: Props) {
       fontColor: "#FFFFFF",
       backgroundColor: "#000000",
       position: "bottom" as const,
+      fontSize: 46,
+      effect: "outline" as const,
+      marginV: 72,
     };
+    const fontSize = appearance.fontSize ?? 46;
+    const effect = appearance.effect ?? "outline";
+    const marginV = appearance.marginV ?? 72;
     return (
       <section className="videoops-property-panel" aria-label="解说字幕编辑">
         <div className="videoops-property-heading">
           <div>
             <span>成片文案</span>
             <strong>运营解说与画面字幕</strong>
-            <small>与当前成片时间线同步</small>
+            <small>一篇完整口播，对应一条连续配音</small>
           </div>
           <button
             type="button"
@@ -146,19 +158,22 @@ export function VideoEditorOutputPanel(props: Props) {
             disabled={props.narrationRewriteBusy || !plan.timeline.clips.some((clip) => clip.enabled)}
             onClick={props.onRewriteNarration}
           >
-            {props.narrationRewriteBusy ? "正在重写..." : "重写整条解说"}
+            {props.narrationRewriteBusy
+              ? "正在重写..."
+              : plan.narrationGeneration?.status === "failed"
+                ? "重新生成解说"
+                : "重写整条解说"}
           </button>
         </div>
-        <label>
-          新增解说字幕
-          <textarea
-            aria-label="解说字幕文本"
-            value={props.narrationText}
-            onChange={(event) => props.onNarrationTextChange(event.target.value)}
-            placeholder="输入与当前片段事实和运营策略一致的文案"
-          />
-        </label>
-        <button type="button" disabled={!props.narrationText.trim()} onClick={props.onAddNarration}>添加到当前片段</button>
+        {plan.narrationGeneration?.status === "failed" ? (
+          <div className="videoops-brief-error" role="alert">
+            <strong>解说生成失败</strong>
+            <p>分镜和片段方案已保留，请重新生成解说。</p>
+            {plan.narrationGeneration.validationErrors[0]?.message ? (
+              <small>{plan.narrationGeneration.validationErrors[0].message}</small>
+            ) : null}
+          </div>
+        ) : null}
         <div className="videoops-property-row">
           <label>
             样式
@@ -179,6 +194,36 @@ export function VideoEditorOutputPanel(props: Props) {
         </div>
         <div className="videoops-property-row">
           <label>
+            字号 {fontSize}px
+            <input
+              aria-label="字幕字号"
+              type="range"
+              min={24}
+              max={72}
+              step={1}
+              value={fontSize}
+              onChange={(event) => props.onSubtitleAppearanceChange({ ...appearance, fontSize: Number(event.target.value) })}
+            />
+          </label>
+          <label>
+            效果
+            <select
+              aria-label="字幕效果"
+              value={effect}
+              onChange={(event) => props.onSubtitleAppearanceChange({
+                ...appearance,
+                effect: event.target.value as NonNullable<typeof appearance.effect>,
+              })}
+            >
+              <option value="outline">描边</option>
+              <option value="shadow">阴影</option>
+              <option value="background">背景框</option>
+              <option value="none">无效果</option>
+            </select>
+          </label>
+        </div>
+        <div className="videoops-property-row">
+          <label>
             字幕颜色
             <input aria-label="字幕颜色" type="color" value={appearance.fontColor} onChange={(event) => props.onSubtitleAppearanceChange({ ...appearance, fontColor: event.target.value.toUpperCase() })} />
           </label>
@@ -187,6 +232,19 @@ export function VideoEditorOutputPanel(props: Props) {
             <input aria-label="字幕背景颜色" type="color" value={appearance.backgroundColor} onChange={(event) => props.onSubtitleAppearanceChange({ ...appearance, backgroundColor: event.target.value.toUpperCase() })} />
           </label>
         </div>
+        <label>
+          边缘距离 {marginV}px
+          <input
+            aria-label="字幕边缘距离"
+            type="range"
+            min={24}
+            max={240}
+            step={4}
+            value={marginV}
+            disabled={appearance.position === "center"}
+            onChange={(event) => props.onSubtitleAppearanceChange({ ...appearance, marginV: Number(event.target.value) })}
+          />
+        </label>
         {plan.timeline.narration.length ? plan.timeline.narration.map((item) => (
           <div key={item.id} className="videoops-property-item is-stacked videoops-narration-card">
             <div className="videoops-property-meta">
@@ -205,24 +263,33 @@ export function VideoEditorOutputPanel(props: Props) {
 
   if (props.tab === "AI 配音") {
     const voice = plan.timeline.audio.voice ?? { language: "zh-CN" as const, voice: "alloy", speed: 1 };
+    const activeLanguage = plan.activeLanguage ?? voice.language;
+    const narrationVariants = plan.narrationVariants ?? { [activeLanguage]: { language: activeLanguage } };
     return (
       <section className="videoops-property-panel" aria-label="AI 配音设置">
         <div className="videoops-property-heading">
           <span>语音合成</span>
           <strong>AI 配音</strong>
-          <small>按解说字幕生成</small>
+          <small>整条成片只生成一条连续配音</small>
         </div>
         <div className="videoops-property-row">
           <label>
             配音语言
-            <select aria-label="配音语言" value={voice.language} onChange={(event) => props.onVoiceSettingsChange({ ...voice, language: event.target.value as typeof voice.language })}>
-              <option value="zh-CN">中文</option>
-              <option value="en-US">English</option>
+            <select
+              aria-label="配音语言"
+              value={activeLanguage}
+              disabled={props.languageSwitchBusy}
+              onChange={(event) => props.onLanguageChange(event.target.value as OutputLanguage)}
+            >
+              <option value="zh-CN" disabled={!narrationVariantAvailable(narrationVariants["zh-CN"])}>中文</option>
+              <option value="en-US" disabled={!narrationVariantAvailable(narrationVariants["en-US"])}>English</option>
             </select>
           </label>
           <label>
             配音音色
             <select aria-label="配音音色" value={voice.voice} onChange={(event) => props.onVoiceSettingsChange({ ...voice, voice: event.target.value })}>
+              <option value="marin">Marin（官方推荐）</option>
+              <option value="cedar">Cedar（官方推荐）</option>
               <option value="alloy">Alloy</option>
               <option value="nova">Nova</option>
               <option value="coral">Coral</option>
@@ -307,42 +374,19 @@ export function VideoEditorOutputPanel(props: Props) {
     );
   }
 
-  if (props.tab === "画面") {
-    return (
-      <section className="videoops-property-panel" aria-label="画面设置">
-        <span>画幅比例</span>
-        <div className="videoops-property-row">
-          {(["16:9", "9:16", "1:1"] as const).map((ratio) => (
-            <button type="button" aria-pressed={props.aspectRatio === ratio} key={ratio} onClick={() => props.onAspectRatioChange(ratio)}>{ratio}</button>
-          ))}
-        </div>
-      </section>
-    );
-  }
-
   return (
-    <section className="videoops-property-panel" aria-label="发布设置">
-      <label>
-        发布标题
-        <input aria-label="发布标题" value={plan.delivery.title} onChange={(event) => props.onDeliveryChange({ ...plan.delivery, title: event.target.value })} />
-      </label>
-      <label>
-        发布描述
-        <textarea aria-label="发布描述" value={plan.delivery.description} onChange={(event) => props.onDeliveryChange({ ...plan.delivery, description: event.target.value })} />
-      </label>
-      <label>
-        标签
-        <input aria-label="发布标签" value={plan.delivery.tags.join(", ")} onChange={(event) => props.onDeliveryChange({ ...plan.delivery, tags: event.target.value.split(/[,，]/).map((value) => value.trim()).filter(Boolean) })} />
-      </label>
-      {plan.timeline.narration.length ? (
-        <div className="videoops-property-row">
-          <button type="button" aria-pressed={props.subtitleMode === "burn_in"} onClick={() => props.onSubtitleModeChange("burn_in")}>烧录字幕</button>
-          <button type="button" aria-pressed={props.subtitleMode === "sidecar"} onClick={() => props.onSubtitleModeChange("sidecar")}>独立字幕</button>
-        </div>
-      ) : null}
-      <button type="button" disabled={props.renderBusy} onClick={props.onRender}>{props.renderBusy ? "渲染中..." : "导出成片"}</button>
-      {props.renderMessage ? <p>{props.renderMessage}</p> : null}
-      {props.artifacts.length ? <div className="videoops-property-downloads" aria-label="渲染产物">{props.artifacts.map((artifact) => <a key={`${artifact.kind}-${artifact.downloadUrl}`} href={artifact.downloadUrl}>{artifact.kind === "video" ? "下载 MP4" : artifact.kind === "subtitle" ? "下载字幕" : artifact.kind === "voiceover" ? "下载配音" : "下载发布清单"}</a>)}</div> : null}
+    <section className="videoops-property-panel" aria-label="画面设置">
+      <span>画幅比例</span>
+      <div className="videoops-property-row">
+        {(["16:9", "9:16", "1:1"] as const).map((ratio) => (
+          <button type="button" aria-pressed={props.aspectRatio === ratio} key={ratio} onClick={() => props.onAspectRatioChange(ratio)}>{ratio}</button>
+        ))}
+      </div>
+      <span>字幕输出</span>
+      <div className="videoops-property-row">
+        <button type="button" aria-pressed={props.subtitleMode === "burn_in"} onClick={() => props.onSubtitleModeChange("burn_in")}>烧录字幕</button>
+        <button type="button" aria-pressed={props.subtitleMode === "sidecar"} onClick={() => props.onSubtitleModeChange("sidecar")}>独立字幕</button>
+      </div>
     </section>
   );
 }

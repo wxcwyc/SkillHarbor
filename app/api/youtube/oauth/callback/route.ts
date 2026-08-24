@@ -25,7 +25,7 @@ export async function GET(request: Request) {
     return new NextResponse(null, {
       status: 303,
       headers: {
-        location: "/clip?youtube=connected",
+        location: "/clip/publications/channels?youtube=connected",
       },
     });
   } catch (error) {

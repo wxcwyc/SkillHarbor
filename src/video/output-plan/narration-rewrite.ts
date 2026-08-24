@@ -4,12 +4,14 @@ import {
   configuredCampaignNarrator,
 } from "../campaign/planner";
 import {
+  CAMPAIGN_NARRATION_PROMPT_VERSION,
   generateCampaignNarration,
   type CampaignNarrationWriter,
 } from "../campaign/narration";
 import { listCampaignCandidates } from "../candidates/store";
 import type { CampaignCandidate } from "../candidates/types";
 import { getVideoPortrait } from "../portrait/store";
+import { generateOutputPlanPublication } from "./publication";
 import { getOutputPlan, updateOutputPlan } from "./store";
 
 function currentCandidates(outputPlanId: string) {
@@ -67,11 +69,16 @@ export async function rewriteOutputPlanNarration(
   outputPlanId: string,
   expectedRevision: number,
   writer: CampaignNarrationWriter | undefined = configuredCampaignNarrator(),
+  voiceOverride?: NonNullable<ReturnType<typeof getOutputPlan>>["timeline"]["audio"]["voice"],
 ) {
   const { outputPlan, portrait, brief, candidates } = currentCandidates(outputPlanId);
   if (outputPlan.revision !== expectedRevision) {
     throw new Error(`Output plan revision conflict: expected ${expectedRevision}, current ${outputPlan.revision}`);
   }
+  if (voiceOverride?.language && voiceOverride.language !== outputPlan.activeLanguage) {
+    throw new Error("Switch the output language before rewriting narration");
+  }
+  const language = outputPlan.activeLanguage;
 
   const result = await generateCampaignNarration({
     candidates,
@@ -79,32 +86,75 @@ export async function rewriteOutputPlanNarration(
     brief,
     angle: outputPlan.angle,
     targetPlatform: outputPlan.targetPlatform,
+    outputLanguage: language,
   }, writer);
+  const narrationGeneration = {
+    status: result.mode === "failed"
+      ? "failed" as const
+      : result.mode === "deterministic"
+        ? "degraded" as const
+        : "succeeded" as const,
+    mode: result.mode === "deterministic" ? "deterministic" as const : "llm" as const,
+    promptVersion: CAMPAIGN_NARRATION_PROMPT_VERSION,
+    attemptCount: result.attemptCount,
+    validationErrors: result.validationErrors,
+  };
+
+  if (result.mode === "failed") {
+    const preserved = updateOutputPlan(outputPlan.id, expectedRevision, { narrationGeneration });
+    if (!preserved) throw new Error("Output plan not found");
+    return {
+      outputPlan: preserved,
+      mode: result.mode,
+      degradedReason: result.degradedReason,
+      validationErrors: result.validationErrors,
+    };
+  }
 
   let cursorMs = 0;
-  const narration = result.narration.map((item, index) => {
+  const languageKey = language.replace("-", "_");
+  const subtitles = result.narration.map((item, index) => {
     const candidate = candidates[index]!;
     const durationMs = candidate.endMs - candidate.startMs;
     const startMs = cursorMs;
     const endMs = startMs + durationMs;
     cursorMs = endMs;
     return {
-      id: `narration_${candidate.id}`,
+      id: `subtitle_${candidate.id}_${languageKey}`,
       clipId: candidate.id,
       startMs,
       endMs,
       text: item.text,
-      evidenceIds: [...candidate.evidenceIds],
-      voiceover: { status: "queued" as const },
+      stylePreset: outputPlan.timeline.subtitleStyle?.preset ?? "clean" as const,
     };
   });
+  const narration = [{
+    id: `narration_full_${outputPlan.id}_${languageKey}`,
+    startMs: 0,
+    endMs: cursorMs,
+    text: result.fullNarration,
+    evidenceIds: [...new Set(candidates.flatMap((candidate) => candidate.evidenceIds))],
+    voiceover: { status: "queued" as const },
+  }];
 
   const updated = updateOutputPlan(outputPlan.id, expectedRevision, {
+    narrationGeneration,
     timeline: {
       ...outputPlan.timeline,
+      audio: voiceOverride
+        ? { ...outputPlan.timeline.audio, voice: { ...voiceOverride, language } }
+        : outputPlan.timeline.audio,
+      subtitles,
       narration,
     },
   });
   if (!updated) throw new Error("Output plan not found");
-  return { outputPlan: updated, mode: result.mode, degradedReason: result.degradedReason };
+  const publication = await generateOutputPlanPublication(updated.id, updated.revision);
+  return {
+    outputPlan: publication.outputPlan,
+    mode: result.mode,
+    degradedReason: result.degradedReason,
+    validationErrors: result.validationErrors,
+    publicationStatus: publication.status,
+  };
 }

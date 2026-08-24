@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 
-const EDITOR_TABS = ["片段", "解说字幕", "AI 配音", "BGM", "画面", "发布"] as const;
+const EDITOR_TABS = ["片段", "解说字幕", "AI 配音", "BGM", "画面"] as const;
 export type InspectorTab = typeof EDITOR_TABS[number];
 export type InspectorPanelTab = Exclude<InspectorTab, "片段">;
 

@@ -69,6 +69,46 @@ beforeEach(() => {
 });
 
 describe("voiceover generation", () => {
+  test("synthesizes one continuous voiceover for a composed output with multiple clips", async () => {
+    const input = campaign();
+    input.outputs[0]!.timeline.push({
+      ...input.outputs[0]!.timeline[0]!,
+      candidateId: "candidate_voiceover_generation_2",
+      portraitTimelineUnitIds: ["unit_voiceover_generation_2"],
+      evidenceIds: ["evidence_voiceover_generation_2"],
+      startMs: 12_000,
+      endMs: 18_000,
+    });
+    input.outputs[0]!.narration = [
+      { candidateId: "candidate_voiceover_generation", text: "先看第一个真实画面，" },
+      { candidateId: "candidate_voiceover_generation_2", text: "再自然讲到第二个画面。" },
+    ];
+    input.outputs[0]!.fullNarration = "先看第一个真实画面，再自然讲到第二个画面。";
+    const plan = createOutputPlansForCampaign(input)[0]!;
+    const scheduled: Array<() => Promise<void> | void> = [];
+    const synthesize = vi.fn().mockResolvedValue({
+      storagePath: videoOpsStorePath(`media/voiceovers/${plan.id}/${plan.timeline.narration[0]!.id}.mp3`),
+      mimeType: "audio/mpeg" as const,
+      sizeBytes: 456,
+      durationMs: 15_000,
+    });
+
+    const queued = queueOutputPlanVoiceovers(
+      { outputPlanId: plan.id, expectedRevision: plan.revision },
+      { schedule: (task) => scheduled.push(task), adapter: { id: "test-tts", synthesize } },
+    );
+
+    expect(plan.timeline.clips).toHaveLength(2);
+    expect(plan.timeline.narration).toHaveLength(1);
+    expect(queued.queuedNarrationIds).toEqual([plan.timeline.narration[0]!.id]);
+    expect(scheduled).toHaveLength(1);
+    await scheduled[0]!();
+    expect(synthesize).toHaveBeenCalledOnce();
+    expect(synthesize).toHaveBeenCalledWith(expect.objectContaining({
+      text: input.outputs[0]!.fullNarration,
+    }));
+  });
+
   test("transitions queued narration to generating and then ready with a plan-owned mp3 path", async () => {
     const plan = createOutputPlansForCampaign(campaign())[0]!;
     const narration = plan.timeline.narration[0]!;
@@ -96,6 +136,9 @@ describe("voiceover generation", () => {
       status: "ready",
       artifactId: expect.any(String),
       storagePath: expectedPath,
+      durationMs: 9_500,
+      playbackRate: expect.any(Number),
+      startOffsetMs: 250,
     });
     expect(synthesize).toHaveBeenCalledWith(expect.objectContaining({
       outputPlanId: plan.id,
@@ -146,9 +189,10 @@ describe("voiceover generation", () => {
       { schedule: (task) => scheduled.push(task) },
     );
 
-    expect(getOutputPlan(plan.id)!.timeline.narration[0]?.voiceover).toEqual({ status: "ready", artifactId: "artifact_ready", storagePath: readyPath });
     expect(defaultQueued.queuedNarrationIds).toEqual([]);
     expect(explicitQueued.queuedNarrationIds).toEqual([narration.id]);
+    expect(explicitQueued.outputPlan.timeline.narration[0]?.voiceover).toEqual({ status: "queued" });
+    expect(getOutputPlan(plan.id)!.timeline.narration[0]?.voiceover).toEqual({ status: "queued" });
   });
 
   test("does not let a stale generation token overwrite newer narration content", async () => {
@@ -210,6 +254,34 @@ describe("voiceover generation", () => {
 
     expect(first.queuedNarrationIds).toHaveLength(1);
     expect(second.queuedNarrationIds).toEqual([]);
+    expect(scheduled).toHaveLength(1);
+  });
+
+  test("requeues an explicitly requested stale generating voiceover", () => {
+    const plan = createOutputPlansForCampaign(campaign())[0]!;
+    const narration = plan.timeline.narration[0]!;
+    const fingerprint = createNarrationVoiceoverFingerprint(narration, plan.timeline.audio.voice);
+    const stale = updateOutputPlanVoiceovers(plan.id, {
+      expectedRevision: plan.revision,
+      updates: [{
+        narrationId: narration.id,
+        expectedFingerprint: fingerprint,
+        voiceover: { status: "generating", generationId: "stale_generation" },
+      }],
+    })!;
+    const scheduled: Array<() => Promise<void> | void> = [];
+
+    const queued = queueOutputPlanVoiceovers(
+      {
+        outputPlanId: stale.id,
+        expectedRevision: stale.revision,
+        narrationIds: [narration.id],
+      },
+      { schedule: (task) => scheduled.push(task) },
+    );
+
+    expect(queued.queuedNarrationIds).toEqual([narration.id]);
+    expect(queued.outputPlan.timeline.narration[0]?.voiceover).toEqual({ status: "queued" });
     expect(scheduled).toHaveLength(1);
   });
 

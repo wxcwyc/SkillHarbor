@@ -60,6 +60,13 @@ export interface PublicationSourceRenderArtifact {
   height: number;
 }
 
+export interface PublicationSourceDirectAsset {
+  id: string;
+  mimeType: string;
+  storagePathFingerprint: string;
+  durationMs?: number;
+}
+
 export interface PublicationSourceContext {
   objective: string;
   strategy: string;
@@ -98,6 +105,18 @@ export interface CreatePublicationCommand {
   outputPlanId: string;
   expectedRevision: number;
   renderArtifactId: string;
+  privacyStatus: PublicationPrivacyStatus;
+  scheduledAt?: string | null;
+}
+
+export interface CreateDirectPublicationCommand {
+  connectionId: string;
+  assetId: string;
+  metadata: {
+    title: string;
+    description: string;
+    tags: string[];
+  };
   privacyStatus: PublicationPrivacyStatus;
   scheduledAt?: string | null;
 }
@@ -178,6 +197,9 @@ interface PublicationServiceDependencies {
   loadSourceContext(
     outputPlan: PublicationSourceOutputPlan,
   ): Awaitable<PublicationSourceContext | null>;
+  loadDirectAsset?(
+    id: string,
+  ): Awaitable<PublicationSourceDirectAsset | null>;
   now?: () => Date;
   generateId?: (prefix: "publication" | "publishing-job") => string;
 }
@@ -474,6 +496,126 @@ export function createPublicationService(
       `${prefix}_${randomUUID()}`);
 
   return {
+    async createDirect(command: CreateDirectPublicationCommand) {
+      assertPrivacy(command.privacyStatus);
+      const timestampDate = now();
+      const timestamp = timestampDate.toISOString();
+      const scheduledAt = normalizeScheduledAt(
+        command.scheduledAt,
+        timestampDate,
+      );
+      assertScheduledPrivacy(scheduledAt, command.privacyStatus);
+
+      const connection = await dependencies.loadConnection(
+        command.connectionId,
+      );
+      if (!connection) {
+        fail("CONNECTION_NOT_FOUND", 404, "YouTube connection not found");
+      }
+      if (connection.status !== "active" || !connection.canPublish) {
+        fail(
+          "CONNECTION_INACTIVE",
+          409,
+          "YouTube connection is not active",
+        );
+      }
+
+      const asset = await dependencies.loadDirectAsset?.(command.assetId);
+      if (!asset) {
+        fail("DIRECT_ASSET_NOT_FOUND", 404, "Uploaded video asset not found");
+      }
+      if (
+        asset.mimeType !== "video/mp4" ||
+        !asset.storagePathFingerprint.trim()
+      ) {
+        fail("DIRECT_ASSET_NOT_MP4", 422, "Uploaded video must be an MP4 file");
+      }
+
+      const title = clean(command.metadata.title);
+      if (!title) {
+        fail("PUBLICATION_TITLE_REQUIRED", 422, "Publication title is required");
+      }
+      if (title.length > 100) {
+        fail("PUBLICATION_TITLE_TOO_LONG", 422, "Publication title is too long");
+      }
+      const description = clean(command.metadata.description);
+      if (description.length > 5_000) {
+        fail(
+          "PUBLICATION_DESCRIPTION_TOO_LONG",
+          422,
+          "Publication description is too long",
+        );
+      }
+      const tags = unique(command.metadata.tags);
+      if (tags.join(",").length > 500) {
+        fail("PUBLICATION_TAGS_TOO_LONG", 422, "Publication tags are too long");
+      }
+      const metadata: PublicationMetadataSnapshot = {
+        title,
+        description,
+        tags,
+        coverText: "",
+        pinnedComment: "",
+      };
+      const strategy: PublicationStrategySnapshot = {
+        objective: "direct_publish",
+        strategy: "direct_upload",
+        targetAudience: "",
+        contentType: "uploaded_video",
+        entityId: null,
+        entityName: null,
+        segmentStructure: [],
+        narration: "",
+        format: "uploaded-video",
+        ...(asset.durationMs !== undefined
+          ? { durationMs: asset.durationMs }
+          : {}),
+      };
+      const outputPlanId = `direct:${asset.id}`;
+      const outputPlanRevision = 1;
+      const key = idempotencyKey({
+        connectionId: connection.id,
+        outputPlanId,
+        outputPlanRevision,
+        renderArtifactId: asset.id,
+        metadata,
+        privacyStatus: command.privacyStatus,
+        scheduledAt,
+      });
+      const publicationId = generateId("publication");
+      const publication: Publication = {
+        id: publicationId,
+        outputPlanId,
+        outputPlanRevision,
+        renderArtifactId: asset.id,
+        renderArtifactFingerprint: asset.storagePathFingerprint,
+        connectionId: connection.id,
+        platform: "youtube",
+        metadataSnapshot: metadata,
+        strategySnapshot: strategy,
+        privacyStatus: command.privacyStatus,
+        scheduledAt,
+        publishedAt: null,
+        providerVideoId: null,
+        providerUrl: null,
+        status: "queued",
+        idempotencyKey: key,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      };
+      const job = newUploadJob(
+        generateId("publishing-job"),
+        publicationId,
+        timestamp,
+        0,
+        scheduledAt ?? timestamp,
+      );
+      return dependencies.persistence.createPublicationWithJob(
+        publication,
+        job,
+      );
+    },
+
     async create(command: CreatePublicationCommand) {
       assertPrivacy(command.privacyStatus);
       const timestampDate = now();

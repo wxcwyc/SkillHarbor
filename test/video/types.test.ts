@@ -19,6 +19,7 @@ import type {
 describe("video domain types", () => {
   test("supports first-wave video sources", () => {
     const sources: VideoSource[] = [...VIDEO_SOURCES];
+    expect(sources).toContain("shipinhao");
 
     expect(sources).toEqual([
       "youtube",
@@ -26,6 +27,7 @@ describe("video domain types", () => {
       "tiktok",
       "douyin",
       "xiaohongshu",
+      "shipinhao",
       "direct",
       "local",
       "unknown",

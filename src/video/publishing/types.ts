@@ -17,6 +17,13 @@ export type YouTubeConnectionErrorCategory =
   | "quota"
   | "provider_error";
 
+export type YouTubeConnectionDefaultPrivacyStatus =
+  | "private"
+  | "unlisted"
+  | "public";
+
+export type YouTubeConnectionDefaultScheduleMode = "immediate" | "future";
+
 export interface YouTubeConnection {
   id: string;
   channelId: string;
@@ -28,6 +35,8 @@ export interface YouTubeConnection {
   lastValidatedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  defaultPrivacyStatus?: YouTubeConnectionDefaultPrivacyStatus;
+  defaultScheduleMode?: YouTubeConnectionDefaultScheduleMode;
 }
 
 export interface YouTubeConnectionSummary {
@@ -40,6 +49,8 @@ export interface YouTubeConnectionSummary {
   lastValidatedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  defaultPrivacyStatus: YouTubeConnectionDefaultPrivacyStatus;
+  defaultScheduleMode: YouTubeConnectionDefaultScheduleMode;
 }
 
 export interface PublicationMetadataSnapshot {

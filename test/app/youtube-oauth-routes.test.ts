@@ -36,8 +36,10 @@ function makeConnection(overrides: Partial<YouTubeConnection> = {}): YouTubeConn
     lastValidatedAt: baseNow,
     createdAt: baseNow,
     updatedAt: baseNow,
+    defaultPrivacyStatus: "private",
+    defaultScheduleMode: "immediate",
     ...overrides,
-  };
+  } as YouTubeConnection;
 }
 
 describe("youtube oauth routes", () => {
@@ -106,6 +108,8 @@ describe("youtube oauth routes", () => {
       channelId: "channel-1",
       channelTitle: "Example Channel",
       status: "active",
+      defaultPrivacyStatus: "private",
+      defaultScheduleMode: "immediate",
     });
     expect(payload.connections[0]).not.toHaveProperty("encryptedRefreshToken");
     expect(payload.connections[0]).not.toHaveProperty("accessToken");
@@ -160,7 +164,9 @@ describe("youtube oauth routes", () => {
 
     expect(callbackRoute.runtime).toBe("nodejs");
     expect(response.status).toBe(303);
-    expect(response.headers.get("location")).toBe("/clip?youtube=connected");
+    expect(response.headers.get("location")).toBe(
+      "/clip/publications/channels?youtube=connected",
+    );
 
     const shared = await import("../../src/video/publishing/shared-database");
     expect(shared.getSharedPublishingDatabase().connections.list()).toHaveLength(1);
@@ -246,6 +252,214 @@ describe("youtube oauth routes", () => {
       id: "connection-1",
       status: "revoked",
       encryptedRefreshToken: null,
+    });
+  });
+
+  test("connection patch updates only the default publishing policy and returns a safe summary", async () => {
+    const shared = await import("../../src/video/publishing/shared-database");
+    shared.getSharedPublishingDatabase().connections.insert(
+      makeConnection({
+        status: "needs_reauth",
+        defaultPrivacyStatus: "private",
+        defaultScheduleMode: "immediate",
+      }),
+    );
+
+    const route = await import(
+      "../../app/api/youtube/connections/[connectionId]/route"
+    );
+    const response = await route.PATCH(
+      new Request("http://localhost/api/youtube/connections/connection-1", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          defaultPrivacyStatus: "public",
+          defaultScheduleMode: "future",
+        }),
+      }),
+      { params: Promise.resolve({ connectionId: "connection-1" }) },
+    );
+    const payload = (await response.json()) as {
+      connection: Record<string, unknown>;
+    };
+
+    expect(route.runtime).toBe("nodejs");
+    expect(response.status).toBe(200);
+    expect(payload.connection).toMatchObject({
+      id: "connection-1",
+      channelId: "channel-1",
+      channelTitle: "Example Channel",
+      status: "needs_reauth",
+      defaultPrivacyStatus: "public",
+      defaultScheduleMode: "future",
+    });
+    expect(payload.connection).not.toHaveProperty("encryptedRefreshToken");
+    expect(
+      shared.getSharedPublishingDatabase().connections.get("connection-1"),
+    ).toMatchObject({
+      id: "connection-1",
+      channelTitle: "Example Channel",
+      status: "needs_reauth",
+      defaultPrivacyStatus: "public",
+      defaultScheduleMode: "future",
+    });
+  });
+
+  test("connection patch rejects invalid policy enums and leaves the stored policy unchanged", async () => {
+    const shared = await import("../../src/video/publishing/shared-database");
+    shared.getSharedPublishingDatabase().connections.insert(makeConnection());
+
+    const route = await import(
+      "../../app/api/youtube/connections/[connectionId]/route"
+    );
+    const response = await route.PATCH(
+      new Request("http://localhost/api/youtube/connections/connection-1", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          defaultPrivacyStatus: "friends-only",
+          defaultScheduleMode: "later",
+        }),
+      }),
+      { params: Promise.resolve({ connectionId: "connection-1" }) },
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      code: "YOUTUBE_CONNECTION_POLICY_INVALID",
+      error: "YouTube connection policy is invalid",
+    });
+    expect(
+      shared.getSharedPublishingDatabase().connections.get("connection-1"),
+    ).toMatchObject({
+      id: "connection-1",
+      defaultPrivacyStatus: "private",
+      defaultScheduleMode: "immediate",
+    });
+  });
+
+  test("connection patch returns a stable not-found error when the connection does not exist", async () => {
+    const route = await import(
+      "../../app/api/youtube/connections/[connectionId]/route"
+    );
+    const response = await route.PATCH(
+      new Request("http://localhost/api/youtube/connections/missing", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          defaultPrivacyStatus: "unlisted",
+          defaultScheduleMode: "immediate",
+        }),
+      }),
+      { params: Promise.resolve({ connectionId: "missing" }) },
+    );
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({
+      code: "YOUTUBE_CONNECTION_NOT_FOUND",
+      error: "YouTube connection not found",
+      category: "provider_error",
+    });
+  });
+
+  test("connection refresh validates the channel and returns a safe updated summary", async () => {
+    const shared = await import("../../src/video/publishing/shared-database");
+    shared.getSharedPublishingDatabase().connections.insert(
+      makeConnection({
+        accessTokenExpiresAt: "2026-07-30T02:00:00.000Z",
+        lastValidatedAt: "2026-07-30T02:00:00.000Z",
+        defaultPrivacyStatus: "unlisted",
+        defaultScheduleMode: "future",
+      }),
+    );
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input, init) => {
+        expect(String(input)).toBe("https://oauth2.googleapis.com/token");
+        expect(init?.method).toBe("POST");
+        return jsonResponse({
+          access_token: "temporary-access-token",
+          expires_in: 1200,
+          token_type: "Bearer",
+        });
+      }),
+    );
+
+    const route = await import(
+      "../../app/api/youtube/connections/[connectionId]/refresh/route"
+    );
+    const response = await route.POST(
+      new Request("http://localhost/api/youtube/connections/connection-1/refresh", {
+        method: "POST",
+      }),
+      { params: Promise.resolve({ connectionId: "connection-1" }) },
+    );
+    const payload = (await response.json()) as {
+      connection: Record<string, unknown>;
+    };
+
+    expect(route.runtime).toBe("nodejs");
+    expect(response.status).toBe(200);
+    expect(payload.connection).toMatchObject({
+      id: "connection-1",
+      channelId: "channel-1",
+      status: "active",
+      defaultPrivacyStatus: "unlisted",
+      defaultScheduleMode: "future",
+      hasRefreshToken: true,
+    });
+    expect(payload.connection).not.toHaveProperty("encryptedRefreshToken");
+    expect(payload.connection).not.toHaveProperty("accessToken");
+    expect(
+      shared.getSharedPublishingDatabase().connections.get("connection-1"),
+    ).toMatchObject({
+      id: "connection-1",
+      status: "active",
+      defaultPrivacyStatus: "unlisted",
+      defaultScheduleMode: "future",
+    });
+  });
+
+  test("connection refresh returns provider failures without leaking credentials", async () => {
+    const shared = await import("../../src/video/publishing/shared-database");
+    shared.getSharedPublishingDatabase().connections.insert(makeConnection());
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(
+          {
+            error: "invalid_grant",
+            error_description: "refresh-token-1 youtube-client-secret oauth-code-1",
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+
+    const route = await import(
+      "../../app/api/youtube/connections/[connectionId]/refresh/route"
+    );
+    const response = await route.POST(
+      new Request("http://localhost/api/youtube/connections/connection-1/refresh", {
+        method: "POST",
+      }),
+      { params: Promise.resolve({ connectionId: "connection-1" }) },
+    );
+
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toEqual({
+      code: "YOUTUBE_REAUTH_REQUIRED",
+      error: "YouTube connection requires reauthorization",
+      category: "revoked",
+    });
+    expect(
+      shared.getSharedPublishingDatabase().connections.get("connection-1"),
+    ).toMatchObject({
+      id: "connection-1",
+      status: "needs_reauth",
+      accessTokenExpiresAt: null,
     });
   });
 });

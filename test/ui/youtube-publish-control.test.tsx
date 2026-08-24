@@ -177,6 +177,8 @@ function panelConnection() {
     lastValidatedAt: "2026-07-30T09:00:00.000Z",
     createdAt: "2026-07-30T09:00:00.000Z",
     updatedAt: "2026-07-30T09:30:00.000Z",
+    defaultPrivacyStatus: "private",
+    defaultScheduleMode: "immediate",
   };
 }
 
@@ -268,11 +270,58 @@ afterEach(() => {
 });
 
 describe("YoutubePublishControl", () => {
+  test("orders publication metadata before channel selection and the final publish action", async () => {
+    renderPanel();
+
+    const titleInput = screen.getByLabelText("发布标题");
+    const channelSelector = await screen.findByRole("region", { name: "选择 YouTube 发布频道" });
+    const publishControl = screen.getByRole("region", { name: "YouTube 发布" });
+
+    expect(titleInput.compareDocumentPosition(channelSelector) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(channelSelector.compareDocumentPosition(publishControl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   test("does not render Task7 publish-control global classes after the portability refactor", async () => {
     const { container } = renderControl();
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "发布到 YouTube" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "立即发布到 YouTube" })).toBeEnabled());
     expect(container.querySelector('[class*="videoops-youtube-publish-"]')).toBeNull();
+  });
+
+  test("applies channel defaults and resets per-video overrides when the channel changes", async () => {
+    const { rerender } = renderControl({
+      defaultPrivacyStatus: "unlisted",
+      defaultScheduleMode: "immediate",
+    });
+
+    await waitFor(() => expect(screen.getByRole("radio", { name: "不公开" })).toBeChecked());
+    fireEvent.click(screen.getByRole("radio", { name: "公开" }));
+    expect(screen.getByRole("radio", { name: "公开" })).toBeChecked();
+
+    rerender(
+      <YoutubePublishControl
+        outputPlanId="output-1"
+        outputPlanRevision={3}
+        publicationPackageReady
+        selectedConnectionId="connection-2"
+        defaultPrivacyStatus="public"
+        defaultScheduleMode="future"
+        finalVideoArtifact={{
+          id: "artifact-video-1",
+          sizeBytes: 10 * 1024 * 1024,
+          durationMs: 22_000,
+          width: 1080,
+          height: 1920,
+          downloadUrl: "/api/video/artifacts/artifact-video-1",
+          outputPlanRevision: 3,
+        }}
+        fetchFn={vi.fn(async () => new Response(JSON.stringify({ publications: [] }), { status: 200 }))}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByRole("radio", { name: "定时发布" })).toBeChecked());
+    expect(screen.getByRole("radio", { name: "私密" })).toBeChecked();
+    expect(screen.getByLabelText("计划发布时间")).toHaveValue("");
   });
 
   test("keeps publishing disabled until channel, final artifact, and publication package are ready", async () => {
@@ -282,7 +331,7 @@ describe("YoutubePublishControl", () => {
       finalVideoArtifact: null,
     });
 
-    expect(screen.getByRole("button", { name: "发布到 YouTube" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "立即发布到 YouTube" })).toBeDisabled();
     expect(fetchFn).not.toHaveBeenCalled();
 
     rerender(
@@ -295,7 +344,7 @@ describe("YoutubePublishControl", () => {
         fetchFn={fetchFn}
       />,
     );
-    expect(screen.getByRole("button", { name: "发布到 YouTube" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "立即发布到 YouTube" })).toBeDisabled();
 
     rerender(
       <YoutubePublishControl
@@ -319,9 +368,10 @@ describe("YoutubePublishControl", () => {
     await waitFor(() => {
       expect(fetchFn).toHaveBeenCalledWith("/api/video/publications", expect.objectContaining({ cache: "no-store" }));
     });
-    expect(screen.getByRole("button", { name: "发布到 YouTube" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "立即发布到 YouTube" })).toBeEnabled();
     fireEvent.click(screen.getByRole("radio", { name: "不公开" }));
     fireEvent.click(screen.getByRole("radio", { name: "定时发布" }));
+    expect(screen.getByRole("button", { name: "安排定时发布" })).toBeDisabled();
     expect(screen.getByLabelText("计划发布时间")).toBeInTheDocument();
   });
 
@@ -345,7 +395,7 @@ describe("YoutubePublishControl", () => {
 
     renderControl({ fetchFn });
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "发布到 YouTube" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "立即发布到 YouTube" })).toBeEnabled());
     fireEvent.click(screen.getByRole("radio", { name: "不公开" }));
     expect(screen.getByRole("radio", { name: "不公开" })).toBeChecked();
 
@@ -358,7 +408,7 @@ describe("YoutubePublishControl", () => {
     fireEvent.change(screen.getByLabelText("计划发布时间"), {
       target: { value: "2026-07-31T18:00" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "发布到 YouTube" }));
+    fireEvent.click(screen.getByRole("button", { name: "安排定时发布" }));
     await flushAsyncWork();
 
     const scheduledCreate = fetchFn.mock.calls.find(([request, init]) =>
@@ -398,7 +448,7 @@ describe("YoutubePublishControl", () => {
     const view = renderPanel();
 
     expect(await screen.findByText("Alpha Channel")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "发布到 YouTube" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "立即发布到 YouTube" })).toBeDisabled();
 
     view.rerender(
       <VideoPublicationPanel
@@ -419,7 +469,7 @@ describe("YoutubePublishControl", () => {
         onRegeneratePublication={vi.fn()}
       />,
     );
-    expect(screen.getByRole("button", { name: "发布到 YouTube" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "立即发布到 YouTube" })).toBeDisabled();
 
     view.rerender(
       <VideoPublicationPanel
@@ -450,13 +500,13 @@ describe("YoutubePublishControl", () => {
       />,
     );
 
-    const publishButton = await screen.findByRole("button", { name: "发布到 YouTube" });
+    const publishButton = await screen.findByRole("button", { name: "立即发布到 YouTube" });
     expect(publishButton).toBeEnabled();
 
     fireEvent.click(publishButton);
     fireEvent.click(publishButton);
 
-    await waitFor(() => expect(screen.getAllByText("排队等待上传").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText("等待发布服务接单").length).toBeGreaterThan(0));
     expect(fetchMock.mock.calls.filter(([request, init]) =>
       request.toString() === "/api/video/publications" && init?.method === "POST",
     )).toHaveLength(1);
@@ -502,7 +552,7 @@ describe("YoutubePublishControl", () => {
     });
 
     expect(await screen.findByText("Alpha Channel")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: "发布到 YouTube" })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "立即发布到 YouTube" })).toBeDisabled());
     expect(fetchMock.mock.calls.filter(([request]) =>
       request.toString() === "/api/video/publications",
     )).toHaveLength(0);
@@ -576,11 +626,18 @@ describe("YoutubePublishControl", () => {
       clearScheduledPoll: scheduler.clearScheduledPoll as typeof window.clearTimeout,
     });
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "发布到 YouTube" })).toBeEnabled());
-    const publishButton = screen.getByRole("button", { name: "发布到 YouTube" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "立即发布到 YouTube" })).toBeEnabled());
+    const publishButton = screen.getByRole("button", { name: "立即发布到 YouTube" });
     fireEvent.click(publishButton);
     fireEvent.click(publishButton);
-    await waitFor(() => expect(screen.getAllByText("排队等待上传").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText("等待发布服务接单").length).toBeGreaterThan(0));
+    const lifecycle = screen.getByRole("list", { name: "YouTube 发布进度" });
+    expect(lifecycle).toHaveTextContent("准备完成");
+    expect(lifecycle).toHaveTextContent("等待发布服务");
+    expect(lifecycle).toHaveTextContent("上传视频");
+    expect(lifecycle).toHaveTextContent("YouTube 处理");
+    expect(lifecycle).toHaveTextContent("发布完成");
+    expect(screen.getByText("任务已提交，尚未开始上传。")).toBeInTheDocument();
 
     expect(fetchFn.mock.calls.filter(([request, init]) => init?.method === "POST" && request.toString() === "/api/video/publications").length).toBe(1);
     expect(scheduler.pendingCount()).toBe(1);
@@ -591,6 +648,8 @@ describe("YoutubePublishControl", () => {
 
     await scheduler.runNext(4_000);
     expect(screen.getAllByText("YouTube 正在处理视频").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("youtube-processing-activity")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar", { name: "YouTube 上传进度" })).not.toBeInTheDocument();
 
     await scheduler.runNext(8_000);
     expect(screen.getByRole("link", { name: "在 YouTube 查看" })).toHaveAttribute(
@@ -625,9 +684,9 @@ describe("YoutubePublishControl", () => {
       clearScheduledPoll: scheduler.clearScheduledPoll as typeof window.clearTimeout,
     });
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "发布到 YouTube" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "发布到 YouTube" }));
-    await waitFor(() => expect(screen.getAllByText("排队等待上传").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getByRole("button", { name: "立即发布到 YouTube" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "立即发布到 YouTube" }));
+    await waitFor(() => expect(screen.getAllByText("等待发布服务接单").length).toBeGreaterThan(0));
     expect(scheduler.pendingCount()).toBe(1);
 
     await scheduler.runNext(2_000);
@@ -637,6 +696,35 @@ describe("YoutubePublishControl", () => {
     expect(fetchFn.mock.calls.filter(([request]) =>
       request.toString() === "/api/video/publications/publication-1",
     )).toHaveLength(1);
+  });
+
+  test("shows retry-wait details instead of claiming the worker has not accepted the task", async () => {
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url === "/api/video/publications") {
+        return new Response(JSON.stringify({
+          publications: [publicationState(
+            { status: "queued", updatedAt: "2026-08-03T07:40:06.971Z" },
+            {
+              status: "retry_wait",
+              stage: "uploading",
+              attempt: 5,
+              nextAttemptAt: "2026-08-03T07:52:44.315Z",
+              lastErrorCode: "YOUTUBE_UPLOAD_PROVIDER_ERROR",
+              retryable: true,
+              updatedAt: "2026-08-03T07:40:06.971Z",
+            },
+          )],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: `unexpected ${url}` }), { status: 500 });
+    });
+
+    renderControl({ fetchFn });
+
+    expect(await screen.findByText("上传暂时中断，等待自动重试")).toBeInTheDocument();
+    expect(screen.getByText(/YOUTUBE_UPLOAD_PROVIDER_ERROR/)).toBeInTheDocument();
+    expect(screen.queryByText("等待发布服务接单")).not.toBeInTheDocument();
   });
 
   test("ignores a stale submit response after the selected channel and artifact change", async () => {
@@ -668,8 +756,8 @@ describe("YoutubePublishControl", () => {
       clearScheduledPoll: scheduler.clearScheduledPoll as typeof window.clearTimeout,
     });
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "发布到 YouTube" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "发布到 YouTube" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "立即发布到 YouTube" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "立即发布到 YouTube" }));
 
     view.rerender(
       <YoutubePublishControl
@@ -692,7 +780,7 @@ describe("YoutubePublishControl", () => {
       />,
     );
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "发布到 YouTube" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "立即发布到 YouTube" })).toBeEnabled());
 
     if (!resolveCreate) {
       throw new Error("create response resolver missing");
@@ -704,7 +792,7 @@ describe("YoutubePublishControl", () => {
     }), { status: 201 }));
     await flushAsyncWork();
 
-    expect(screen.queryByText("排队等待上传")).not.toBeInTheDocument();
+    expect(screen.queryByText("等待发布服务接单")).not.toBeInTheDocument();
     expect(screen.getAllByText("准备发布").length).toBeGreaterThan(0);
     expect(scheduler.pendingCount()).toBe(0);
     expect(fetchFn.mock.calls.filter(([request]) =>
@@ -788,7 +876,7 @@ describe("YoutubePublishControl", () => {
 
     renderControl({ fetchFn });
 
-    const submitButton = await screen.findByRole("button", { name: "发布到 YouTube" });
+    const submitButton = await screen.findByRole("button", { name: "立即发布到 YouTube" });
     await waitFor(() => expect(submitButton).toBeDisabled());
     fireEvent.click(submitButton);
     await flushAsyncWork();
@@ -836,9 +924,9 @@ describe("YoutubePublishControl", () => {
       clearScheduledPoll: scheduler.clearScheduledPoll as typeof window.clearTimeout,
     });
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "发布到 YouTube" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "发布到 YouTube" }));
-    await waitFor(() => expect(screen.getAllByText("排队等待上传").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getByRole("button", { name: "立即发布到 YouTube" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "立即发布到 YouTube" }));
+    await waitFor(() => expect(screen.getAllByText("等待发布服务接单").length).toBeGreaterThan(0));
     await scheduler.runNext(2_000);
     expect(screen.getByText("频道授权失效，需要重新连接后再继续发布")).toBeInTheDocument();
 

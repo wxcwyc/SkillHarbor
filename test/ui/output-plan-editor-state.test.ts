@@ -89,4 +89,26 @@ describe("output plan editor state", () => {
     expect(next.narration[0]?.text).toBe("关键操作完成反转");
     expect(deleteNarration(next, id).narration).toEqual([]);
   });
+
+  test("keeps one continuous narration across the composed duration and realigns subtitle cues after editing", () => {
+    const value = timeline();
+    value.narration = [{
+      id: "narration_full",
+      startMs: 0,
+      endMs: 15_000,
+      text: "第一句完整口播。第二句继续介绍。",
+      evidenceIds: ["evidence_1", "evidence_2"],
+    }];
+    value.subtitles = [
+      { id: "subtitle_1", clipId: "clip_1", startMs: 0, endMs: 7_000, text: "第一句完整口播。", stylePreset: "clean" },
+      { id: "subtitle_2", clipId: "clip_2", startMs: 7_000, endMs: 15_000, text: "第二句继续介绍。", stylePreset: "clean" },
+    ];
+
+    const edited = updateNarration(value, "narration_full", { text: "朋友式开场自然一些，中间继续把这个游戏值得看的地方讲清楚，最后再邀请关注。" });
+    expect(edited.subtitles.map((item) => item.text).join("")).toBe(edited.narration[0]!.text);
+    expect(edited.narration[0]?.voiceover).toEqual({ status: "queued" });
+
+    const trimmed = trimClip(edited, "clip_2", { endMs: 14_000 });
+    expect(trimmed.narration[0]).toMatchObject({ startMs: 0, endMs: 13_000 });
+  });
 });

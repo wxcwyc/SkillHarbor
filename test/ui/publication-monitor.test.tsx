@@ -60,6 +60,30 @@ const secondPublication = {
   },
 };
 
+const uploadingPublication = {
+  ...secondPublication,
+  publishedAt: null,
+  providerVideoId: null,
+  providerUrl: null,
+  status: "uploading" as const,
+  updatedAt: "2026-08-03T07:00:00.000Z",
+};
+
+const uploadingJob = {
+  id: "job-upload-2",
+  publicationId: "publication-2",
+  kind: "youtube_upload",
+  status: "running" as const,
+  stage: "uploading",
+  progress: 0.46,
+  attempt: 0,
+  nextAttemptAt: null,
+  lastErrorCode: null,
+  retryable: false,
+  createdAt: "2026-08-03T06:59:00.000Z",
+  updatedAt: "2026-08-03T07:00:00.000Z",
+};
+
 const snapshots = [
   {
     id: "snapshot-24h",
@@ -118,6 +142,36 @@ function deferredResponse() {
     resolve = done;
   });
   return { promise, resolve };
+}
+
+function createManualScheduler() {
+  let nextId = 1;
+  const pending = new Map<number, { delay: number; callback: () => void }>();
+  return {
+    schedulePoll(callback: TimerHandler, delay?: number) {
+      const id = nextId++;
+      pending.set(id, { delay: delay ?? 0, callback: callback as () => void });
+      return id;
+    },
+    clearScheduledPoll(id: number | undefined) {
+      if (id !== undefined) pending.delete(id);
+    },
+    async runNext(expectedDelay: number) {
+      const next = pending.entries().next().value as [number, { delay: number; callback: () => void }] | undefined;
+      if (!next) throw new Error("no pending scheduled poll");
+      const [id, job] = next;
+      expect(job.delay).toBe(expectedDelay);
+      pending.delete(id);
+      await act(async () => {
+        job.callback();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    },
+    pendingCount() {
+      return pending.size;
+    },
+  };
 }
 
 describe("PublicationMonitor", () => {
@@ -260,6 +314,52 @@ describe("PublicationMonitor", () => {
         body: JSON.stringify({ window: "7d" }),
       }),
     );
+  });
+
+  it("refreshes the selected data window until a queued sync produces a snapshot", async () => {
+    const scheduler = createManualScheduler();
+    let performanceRequestCount = 0;
+    const fetchFn = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/video/publications") {
+        return json({ publications: [{ publication, jobs: [] }] });
+      }
+      if (url === "/api/youtube/connections") return json({ connections: [] });
+      if (url === "/api/video/publications/publication-1/performance") {
+        performanceRequestCount += 1;
+        return json({
+          publicationId: "publication-1",
+          snapshots: performanceRequestCount === 1 ? [] : [snapshots[0]],
+        });
+      }
+      if (url === "/api/video/publications/publication-1/evaluations") {
+        return json({ publicationId: "publication-1", evaluations: [] });
+      }
+      if (url === "/api/video/publications/publication-1/sync" && init?.method === "POST") {
+        return json({ job: { status: "queued" } }, 202);
+      }
+      return json({ error: "not found" }, 404);
+    });
+
+    render(
+      <PublicationMonitor
+        fetchFn={fetchFn as typeof fetch}
+        schedulePoll={scheduler.schedulePoll as typeof window.setTimeout}
+        clearScheduledPoll={scheduler.clearScheduledPoll as typeof window.clearTimeout}
+      />,
+    );
+
+    await screen.findAllByText("颂钟长鸣：中世纪世界如何展开");
+    fireEvent.click(screen.getByRole("button", { name: "同步 24 小时数据" }));
+    expect(await screen.findByText("同步任务已进入队列")).toBeInTheDocument();
+    expect(scheduler.pendingCount()).toBe(1);
+
+    await scheduler.runNext(3_000);
+
+    expect(await screen.findByText("1,200")).toBeInTheDocument();
+    expect(screen.getByText("快照已记录")).toBeInTheDocument();
+    expect(screen.queryByText("同步任务已进入队列")).not.toBeInTheDocument();
+    expect(scheduler.pendingCount()).toBe(0);
   });
 
   it("keeps publication records available when channel metadata cannot load", async () => {
@@ -408,5 +508,62 @@ describe("PublicationMonitor", () => {
     fireEvent.click(screen.getByRole("tab", { name: "7 天" }));
     expect(screen.queryByText("同步任务已进入队列")).not.toBeInTheDocument();
     expect(screen.getByText("当前窗口暂无快照")).toBeInTheDocument();
+  });
+
+  it("shows real publishing progress and refreshes active records until terminal", async () => {
+    const scheduler = createManualScheduler();
+    let listRequestCount = 0;
+    const fetchFn = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/video/publications") {
+        listRequestCount += 1;
+        if (listRequestCount === 2) {
+          return json({ error: "temporary unavailable" }, 503);
+        }
+        return json({
+          publications: listRequestCount === 1
+            ? [{ publication: uploadingPublication, jobs: [uploadingJob] }]
+            : [{
+                publication: {
+                  ...uploadingPublication,
+                  status: "published",
+                  publishedAt: "2026-08-03T07:01:00.000Z",
+                  providerVideoId: "youtube-2",
+                  providerUrl: "https://youtube.com/watch?v=youtube-2",
+                  updatedAt: "2026-08-03T07:01:00.000Z",
+                },
+                jobs: [{ ...uploadingJob, status: "completed", stage: "published", progress: 1 }],
+              }],
+        });
+      }
+      if (url === "/api/youtube/connections") return json({ connections: [] });
+      if (url.endsWith("/performance")) return json({ snapshots: [] });
+      if (url.endsWith("/evaluations")) return json({ evaluations: [] });
+      return json({ error: "not found" }, 404);
+    });
+
+    render(
+      <PublicationMonitor
+        fetchFn={fetchFn as typeof fetch}
+        schedulePoll={scheduler.schedulePoll as typeof window.setTimeout}
+        clearScheduledPoll={scheduler.clearScheduledPoll as typeof window.clearTimeout}
+      />,
+    );
+
+    expect(await screen.findByRole("progressbar", { name: "第二条发布视频上传进度" })).toHaveValue(46);
+    expect(screen.getByRole("list", { name: "当前视频发布进度" })).toHaveTextContent("上传视频");
+    expect(screen.getByRole("region", { name: "当前发布任务" })).toHaveTextContent("46%");
+    expect(screen.getByRole("region", { name: "当前发布任务" })).toHaveTextContent("上传视频");
+    expect(scheduler.pendingCount()).toBe(1);
+
+    await scheduler.runNext(3_000);
+    expect(await screen.findByRole("alert")).toHaveTextContent("系统会继续重试");
+    expect(scheduler.pendingCount()).toBe(1);
+
+    await scheduler.runNext(3_000);
+
+    await waitFor(() => expect(screen.getAllByText("已发布").length).toBeGreaterThan(0));
+    expect(screen.queryByRole("progressbar", { name: "第二条发布视频上传进度" })).not.toBeInTheDocument();
+    expect(scheduler.pendingCount()).toBe(0);
   });
 });

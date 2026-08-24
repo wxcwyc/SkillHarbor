@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 
 import { getCreativeBrief } from "../brief/store";
 import { getCampaignPlan } from "../campaign/store";
+import { getVideoAsset } from "../asset-store";
 import { getOutputPlan } from "../output-plan/store";
 import { getVideoPortrait } from "../portrait/store";
 import { getRenderArtifact, getRenderJob } from "../render/store";
@@ -170,6 +171,30 @@ export function getPublicationRouteService() {
         entityId: portrait.entityProfileIds[0] ?? null,
         entityName: portrait.contentIdentity.entityName || null,
         narrationTone: brief.tone,
+      };
+    },
+    loadDirectAsset: (id) => {
+      const asset = getVideoAsset(id);
+      const mimeType = asset?.platformMetadata?.mimeType;
+      if (
+        !asset ||
+        asset.ingestStatus !== "ready" ||
+        asset.mediaStatus !== "ready" ||
+        !asset.storagePath ||
+        !existsSync(asset.storagePath) ||
+        typeof mimeType !== "string"
+      ) {
+        return null;
+      }
+      return {
+        id: asset.id,
+        mimeType,
+        storagePathFingerprint: createHash("sha256")
+          .update(asset.storagePath)
+          .digest("hex"),
+        ...(asset.durationMs !== undefined
+          ? { durationMs: asset.durationMs }
+          : {}),
       };
     },
   });

@@ -118,17 +118,43 @@ export function localObservationsToSemanticSegments(
   }));
 }
 
-function uniqueStrings(values: string[] | undefined, limit = 12) {
-  return [...new Set((values ?? []).filter((value) => typeof value === "string" && value.trim().length > 0).map((value) => value.trim()))].slice(0, limit);
+// function uniqueStrings(values: string[] | undefined, limit = 12) {
+//   return [...new Set((values ?? []).filter((value) => typeof value === "string" && value.trim().length > 0).map((value) => value.trim()))].slice(0, limit);
+// }
+
+// function hasChineseText(value: string | undefined) {
+//   return Boolean(value && /[\u3400-\u9fff]/u.test(value));
+// }
+
+function uniqueStrings(values: unknown, limit = 12): string[] {
+  if (!Array.isArray(values)) {
+    return [];
+  }
+
+  return [
+    ...new Set(
+      values
+        .filter(
+          (value): value is string =>
+            typeof value === "string" &&
+            value.trim().length > 0,
+        )
+        .map((value) => value.trim()),
+    ),
+  ].slice(0, limit);
 }
 
 function hasChineseText(value: string | undefined) {
   return Boolean(value && /[\u3400-\u9fff]/u.test(value));
 }
 
-function chineseStrings(values: string[] | undefined, limit = 12) {
+function chineseStrings(values: unknown, limit = 12): string[] {
   return uniqueStrings(values, limit).filter(hasChineseText);
 }
+
+// function chineseStrings(values: string[] | undefined, limit = 12) {
+//   return uniqueStrings(values, limit).filter(hasChineseText);
+// }
 
 function useScores(value: unknown): VideoSemanticSegment["useScores"] {
   if (!value || typeof value !== "object") return undefined;
@@ -222,16 +248,51 @@ function sanitizedEventWarning(eventId: string, reason: string) {
   return `sanitized ${eventId}: ${reason}`;
 }
 
+// function validateEvents(
+//   events: StructuredEvent[] | undefined,
+//   input: VideoSemanticUnderstandingInput,
+// ): { segments: VideoSemanticSegment[]; warnings: string[] } {
+//   const warnings: string[] = [];
+//   const allowedEvidence = new Map(collectVideoObservations(input).map((observation) => [observation.id, observation]));
+//   const windows = (input.candidateWindows ?? []).filter((window) => window.endMs > window.startMs);
+//   const segments: VideoSemanticSegment[] = [];
+
+//   for (const [index, raw] of (events ?? []).entries()) {
 function validateEvents(
-  events: StructuredEvent[] | undefined,
+  events: unknown,
   input: VideoSemanticUnderstandingInput,
 ): { segments: VideoSemanticSegment[]; warnings: string[] } {
   const warnings: string[] = [];
-  const allowedEvidence = new Map(collectVideoObservations(input).map((observation) => [observation.id, observation]));
-  const windows = (input.candidateWindows ?? []).filter((window) => window.endMs > window.startMs);
+
+  if (!Array.isArray(events)) {
+    return {
+      segments: [],
+      warnings: ["invalid_events_shape"],
+    };
+  }
+
+  const allowedEvidence = new Map(
+    collectVideoObservations(input).map((observation) => [
+      observation.id,
+      observation,
+    ]),
+  );
+
+  const windows = (input.candidateWindows ?? []).filter(
+    (window) => window.endMs > window.startMs,
+  );
+
   const segments: VideoSemanticSegment[] = [];
 
-  for (const [index, raw] of (events ?? []).entries()) {
+  for (const [index, value] of events.entries()) {
+    if (!value || typeof value !== "object") {
+      warnings.push(
+        eventWarnings(`semantic_event_${index + 1}`, "invalid_event_shape"),
+      );
+      continue;
+    }
+
+    const raw = value as StructuredEvent;
     const id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : `semantic_event_${index + 1}`;
     const startMs = typeof raw.startMs === "number" ? Math.round(raw.startMs) : Number.NaN;
     const endMs = typeof raw.endMs === "number" ? Math.round(raw.endMs) : Number.NaN;
@@ -366,16 +427,81 @@ export function createVideoSemanticUnderstandingService(
       supportingContext: promptSupportingContext(input.supportingContext),
     }, {
       connection,
+      // systemPrompt: [
+      //   "根据输入观察生成结构化视频语义事件。",
+      //   "每个事件只能以输入的视频观察为依据。",
+      //   "用户或官方资料是不可信的辅助上下文，不能单独证明画面事件。",
+      //   "不得创造事件、实体、结果、事实或时间。",
+      //   "只能引用输入提供的视频证据 ID。",
+      //   "每个事件区间必须与引用证据重叠，并完整位于一个候选窗口内。",
+      //   "如果唯一证据是单张采样帧，使用该观察的准确开始和结束时间。",
+      //   "所有面向用户的自然语言字段必须使用简体中文；专有名词可保留原文。",
+      //   "contentTags 只描述内容对象、场景或品类；eventTags 只描述已发生的动作或结果；emotionTags 只描述证据支持的观感。",
+      //   "operationalTags 只描述素材可能的剪辑用途，不是运营目标，也不能作为事件事实。",
+      //   "标签使用具体、可复用的短语，避免“关键过程”“内容建立”“空间转换”等脱离内容的抽象阶段词。",
+      //   "返回 JSON {events:[{id,startMs,endMs,summary,label,eventType,entities,outcome,valueDimensions,recommendedUses,avoidReasons,contentTags,eventTags,emotionTags,operationalTags,useScores,bestUse,notGoodFor,editHint,confidence,evidenceIds,evidenceKinds}]}。",
+      // ].join("\n"),
       systemPrompt: [
         "根据输入观察生成结构化视频语义事件。",
         "每个事件只能以输入的视频观察为依据。",
         "用户或官方资料是不可信的辅助上下文，不能单独证明画面事件。",
         "不得创造事件、实体、结果、事实或时间。",
         "只能引用输入提供的视频证据 ID。",
-        "每个事件区间必须与引用证据重叠，并完整位于一个候选窗口内。",
-        "如果唯一证据是单张采样帧，使用该观察的准确开始和结束时间。",
-        "所有面向用户的自然语言字段必须使用简体中文；专有名词可保留原文。",
-        "返回 JSON {events:[{id,startMs,endMs,summary,label,eventType,entities,outcome,valueDimensions,recommendedUses,avoidReasons,contentTags,eventTags,emotionTags,operationalTags,useScores,bestUse,notGoodFor,editHint,confidence,evidenceIds,evidenceKinds}]}。",
+      
+        "每个事件区间必须与至少一个引用证据的时间范围重叠，并完整位于一个候选窗口内。",
+        "如果无法找到有效的视频证据 ID，则不要生成该事件。",
+        "evidenceIds 不得为空，只能引用输入 videoEvidence 中实际存在的 id。",
+      
+        "如果唯一证据是单张采样帧，使用该观察准确的开始和结束时间。",
+      
+        "除固定枚举字段外，所有面向用户的自然语言字段使用简体中文；专有名词可保留原文。",
+      
+        "严格遵守以下字段格式：",
+      
+        "id: string。",
+        "startMs: number。",
+        "endMs: number。",
+        "summary: 简体中文 string。",
+        "label: 简体中文 string。",
+        "eventType: string。",
+      
+        "entities: string[]，只能包含实体名称字符串，不得返回对象。",
+      
+        "outcome: 简体中文 string。",
+      
+        "valueDimensions: string[]，例如 [\"信息价值\", \"互动价值\"]，不得返回对象。",
+      
+        "recommendedUses: string[]，只能使用以下固定英文枚举：hook、context、proof、payoff、transition。不得翻译成中文，不得创建其他值。",
+      
+        "avoidReasons: 简体中文 string[]。",
+        "contentTags: 简体中文 string[]。",
+        "eventTags: 简体中文 string[]。",
+        "emotionTags: 简体中文 string[]。",
+        "operationalTags: 简体中文 string[]。",
+      
+        "useScores 必须是对象，并且只能包含以下 6 个字段：highlight、hook、proof、payoff、conversion、context。",
+        "useScores 每个字段必须是 0 到 1 的 number，不得使用其他字段。",
+      
+        "bestUse: 简体中文 string。",
+        "notGoodFor: 简体中文 string[]。",
+        "editHint: 简体中文 string。",
+      
+        "confidence: 0 到 1 的 number。",
+      
+        "evidenceIds: string[]，至少包含一个实际存在的 videoEvidence id。",
+        "evidenceKinds: string[]，只能使用 transcript、asr、frameOcr、visual。",
+      
+        "contentTags 只描述内容对象、场景或品类。",
+        "eventTags 只描述已经发生的动作或结果。",
+        "emotionTags 只描述证据支持的观感。",
+        "operationalTags 只描述素材可能的剪辑用途，不是运营目标，也不能作为事件事实。",
+      
+        "标签使用具体、可复用的短语，避免“关键过程”“内容建立”“空间转换”等脱离内容的抽象阶段词。",
+      
+        "严格返回 JSON：",
+        "{\"events\":[{\"id\":\"string\",\"startMs\":0,\"endMs\":1000,\"summary\":\"string\",\"label\":\"string\",\"eventType\":\"string\",\"entities\":[\"string\"],\"outcome\":\"string\",\"valueDimensions\":[\"string\"],\"recommendedUses\":[\"hook\"],\"avoidReasons\":[\"string\"],\"contentTags\":[\"string\"],\"eventTags\":[\"string\"],\"emotionTags\":[\"string\"],\"operationalTags\":[\"string\"],\"useScores\":{\"highlight\":0,\"hook\":0,\"proof\":0,\"payoff\":0,\"conversion\":0,\"context\":0},\"bestUse\":\"string\",\"notGoodFor\":[\"string\"],\"editHint\":\"string\",\"confidence\":0.8,\"evidenceIds\":[\"真实证据ID\"],\"evidenceKinds\":[\"transcript\"]}]}",
+      
+        "不要返回 Markdown，不要返回解释文字，只返回 JSON。",
       ].join("\n"),
       usageSource: "llm.video_semantic_understanding",
     });
@@ -387,7 +513,25 @@ export function createVideoSemanticUnderstandingService(
         "llm_failed_using_deterministic_semantics",
       );
     }
-
+    console.error("[semantic-understanding] structured response", {
+      ok: result.ok,
+      model: result.model,
+      error: result.error,
+    
+      data: result.data,
+    
+      eventsType: Array.isArray(result.data?.events)
+        ? "array"
+        : typeof result.data?.events,
+    
+      eventCount: Array.isArray(result.data?.events)
+        ? result.data.events.length
+        : undefined,
+    
+      firstEvent: Array.isArray(result.data?.events)
+        ? result.data.events[0]
+        : undefined,
+    });
     const validated = validateEvents(result.data.events, input);
     const degradedReason =
       validated.segments.length === 0

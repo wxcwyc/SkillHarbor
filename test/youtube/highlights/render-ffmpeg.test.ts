@@ -58,13 +58,22 @@ describe("buildFfmpegRenderPlan", () => {
     const outputPlan = {
       id: "output_1", campaignId: "campaign_1", campaignVersion: 1, jobId: "job_1", revision: 4, schemaVersion: 1, status: "active",
       sourceAssetIds: ["asset_a", "asset_b"], angle: "对比", hypothesis: "测试", targetPlatform: "douyin", hook: "钩子", storyline: [], caption: "文案", cta: "关注", riskNotes: [], diversityNotes: [],
+      activeLanguage: "zh-CN", narrationVariants: {},
       timeline: { schemaVersion: 1, clips: [
         { id: "clip_a", candidateId: "candidate_a", sourceAssetId: "asset_a", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_a"], evidenceIds: ["evidence_a"], startMs: 0, endMs: 4_000, role: "hook", title: "A", reason: "", riskFlags: [], enabled: true },
         { id: "clip_b", candidateId: "candidate_b", sourceAssetId: "asset_b", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_b"], evidenceIds: ["evidence_b"], startMs: 8_000, endMs: 12_000, role: "proof", title: "B", reason: "", riskFlags: [], enabled: true },
       ], subtitles: [{ id: "subtitle_1", startMs: 500, endMs: 2_000, text: "关键时刻", stylePreset: "emphasis" }], narration: [
-        { id: "narration_1", startMs: 500, endMs: 2_500, text: "关键操作", evidenceIds: ["evidence_a"], voiceover: { status: "ready", artifactId: "voice_1", storagePath: "/voice.mp3" } },
+        { id: "narration_1", startMs: 500, endMs: 2_500, text: "关键操作", evidenceIds: ["evidence_a"], voiceover: { status: "ready", artifactId: "voice_1", storagePath: "/voice.mp3", durationMs: 1_000, playbackRate: 0.91, startOffsetMs: 250 } },
       ], audio: { originalVolume: 0.8, voiceoverVolume: 0.9, bgm: { url: "/music.mp3", volume: 0.25, startMs: 1_000, endMs: 6_000, fadeInMs: 500, fadeOutMs: 800 } },
-      subtitleStyle: { preset: "emphasis", fontColor: "#FFE066", backgroundColor: "#101010", position: "bottom" } },
+      subtitleStyle: {
+        preset: "emphasis",
+        fontColor: "#FFE066",
+        backgroundColor: "#101010",
+        position: "bottom",
+        fontSize: 42,
+        effect: "shadow",
+        marginV: 96,
+      } },
       delivery: { title: "文案", description: "文案", tags: [], aspectRatio: "9:16", subtitleMode: "burn_in", publicationChecklist: [] },
       createdAt: "2026-07-16T00:00:00.000Z", updatedAt: "2026-07-16T00:00:00.000Z",
     } satisfies OutputPlan;
@@ -73,19 +82,47 @@ describe("buildFfmpegRenderPlan", () => {
     if (!renderPlan.available) return;
     expect(renderPlan.commands[0].args.join(" ")).toContain("scale=1080:1920");
     expect(renderPlan.commands[0].args.join(" ")).toContain("crop=1080:1920");
+    expect(renderPlan.commands[0].args.join(" ")).not.toContain("afade=");
     expect(renderPlan.commands[1].args).toContain("/b.mp4");
     const postProcessArgs = renderPlan.commands.at(-1)?.args.join(" ") ?? "";
     expect(postProcessArgs).toContain("-i /voice.mp3");
     expect(postProcessArgs).toContain("volume=0.9");
-    expect(postProcessArgs).toContain("adelay=500|500");
+    expect(postProcessArgs).toContain("atempo=0.91");
+    expect(postProcessArgs).toContain("adelay=750|750");
     expect(postProcessArgs).toContain("amix=inputs=3");
     expect(postProcessArgs).toContain("atrim=start=0:end=5");
     expect(postProcessArgs).toContain("adelay=1000|1000");
     expect(renderPlan.commands.at(-1)?.args.join(" ")).toContain("subtitles=");
-    expect(renderPlan.commands.at(-1)?.args.join(" ")).toContain("force_style=");
-    expect(renderPlan.commands.at(-1)?.args.join(" ")).toContain("PrimaryColour=&H0066E0FF");
+    expect(renderPlan.commands.at(-1)?.args.join(" ")).toContain("subtitles.ass");
+    const assFile = renderPlan.generatedFiles?.find((file) => file.path === "/render/subtitles.ass");
+    expect(assFile?.content).toContain("PlayResX: 1080");
+    expect(assFile?.content).toContain("PlayResY: 1920");
+    expect(assFile?.content).toContain("Style: Default,Arial,58,&H0066E0FF");
+    expect(assFile?.content).toContain(",1,1,3,2,");
+    expect(assFile?.content).toContain(",220,1");
     expect(renderPlan.generatedFiles?.[0]).toMatchObject({ path: "/render/subtitles.srt" });
-    expect(renderPlan.generatedFiles?.[0]?.content).toContain("关键操作");
-    expect(renderPlan.generatedFiles?.[0]?.content).not.toContain("关键时刻");
+    expect(renderPlan.generatedFiles?.[0]?.content).toContain("关键时刻");
+
+    const horizontalPlan = buildOutputPlanFfmpegRenderPlan({
+      outputPlan,
+      aspectRatio: "16:9",
+      subtitleMode: "burn_in",
+      sourcePathByAssetId: { asset_a: "/a.mp4", asset_b: "/b.mp4" },
+      workDir: "/render-horizontal",
+      outputPath: "/render-horizontal/output.mp4",
+    });
+    expect(horizontalPlan.available).toBe(true);
+    if (!horizontalPlan.available) return;
+    const horizontalAssFile = horizontalPlan.generatedFiles?.find(
+      (file) => file.path === "/render-horizontal/subtitles.ass",
+    );
+    expect(horizontalAssFile?.content).toContain("Style: Default,Arial,42,&H0066E0FF");
+    expect(horizontalAssFile?.content).toContain(",96,1");
+    const horizontalAss = horizontalPlan.generatedFiles?.find(
+      (file) => file.path === "/render-horizontal/subtitles.ass",
+    );
+    expect(horizontalAss?.content).toContain("PlayResX: 1920");
+    expect(horizontalAss?.content).toContain("PlayResY: 1080");
+    expect(horizontalAss?.content).toContain("Style: Default,Arial,42,&H0066E0FF");
   });
 });

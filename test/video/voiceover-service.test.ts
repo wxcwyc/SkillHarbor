@@ -1,6 +1,12 @@
 import { describe, expect, test, vi } from "vitest";
 
-import { createNarrationVoiceoverFingerprint, synthesizeNarrationVoiceover } from "../../src/video/voiceover/service";
+import {
+  createNarrationVoiceoverFingerprint,
+  fitVoiceoverToNarrationWindow,
+  probeAudioDurationMs,
+  SUPPORTED_TTS_VOICES,
+  synthesizeNarrationVoiceover,
+} from "../../src/video/voiceover/service";
 import type { NarrationItem, OutputPlan } from "../../src/video/output-plan/types";
 
 function narration(): NarrationItem {
@@ -18,6 +24,10 @@ const plan = {
 } as OutputPlan;
 
 describe("voiceover service", () => {
+  test("includes OpenAI's recommended high-quality voices", () => {
+    expect(SUPPORTED_TTS_VOICES).toEqual(expect.arrayContaining(["marin", "cedar"]));
+  });
+
   test("creates a stable narration fingerprint from content and voice settings", () => {
     const item = narration();
     const voice = plan.timeline.audio.voice!;
@@ -40,7 +50,7 @@ describe("voiceover service", () => {
   });
 
   test("uses an injected provider and returns output-plan-owned audio artifacts", async () => {
-    const synthesize = vi.fn().mockResolvedValue({ storagePath: "/tmp/voiceover/narration_1.mp3", mimeType: "audio/mpeg", sizeBytes: 456, durationMs: 1_900 });
+    const synthesize = vi.fn().mockResolvedValue({ storagePath: "/tmp/voiceover/narration_1.mp3", mimeType: "audio/mpeg", sizeBytes: 456, durationMs: 1_000 });
     const result = await synthesizeNarrationVoiceover({ outputPlan: plan, narration: [narration()], workDir: "/tmp/voiceover" }, { synthesize });
 
     expect(synthesize).toHaveBeenCalledWith(expect.objectContaining({
@@ -51,7 +61,44 @@ describe("voiceover service", () => {
       voice: "nova",
       speed: 1.2,
     }));
-    expect(result.items[0]).toMatchObject({ voiceover: { status: "ready", artifactId: expect.any(String), storagePath: "/tmp/voiceover/narration_1.mp3" } });
+    expect(result.items[0]).toMatchObject({
+      voiceover: {
+        status: "ready",
+        artifactId: expect.any(String),
+        storagePath: "/tmp/voiceover/narration_1.mp3",
+        durationMs: 1_000,
+        playbackRate: expect.any(Number),
+        startOffsetMs: 250,
+      },
+    });
     expect(result.artifacts[0]).toMatchObject({ outputPlanId: "output_1", jobId: "job_1", mimeType: "audio/mpeg", sizeBytes: 456 });
+  });
+
+  test("fits measured audio into a narration window with head and tail room", () => {
+    expect(fitVoiceoverToNarrationWindow(17_800, 0, 19_378)).toMatchObject({
+      status: "ready",
+      durationMs: 17_800,
+      startOffsetMs: 250,
+      playbackRate: 0.963,
+    });
+  });
+
+  test("rejects audio that cannot fit with a natural playback-rate correction", () => {
+    expect(fitVoiceoverToNarrationWindow(10_000, 0, 19_378)).toEqual({
+      status: "failed",
+      reason: "tts_duration_mismatch_short",
+    });
+  });
+
+  test("reads generated audio duration from ffprobe output", async () => {
+    const run = vi.fn().mockResolvedValue({ stdout: "17.842000\n" });
+
+    await expect(probeAudioDurationMs("/tmp/voiceover.mp3", run)).resolves.toBe(17_842);
+    expect(run).toHaveBeenCalledWith("ffprobe", [
+      "-v", "error",
+      "-show_entries", "format=duration",
+      "-of", "default=noprint_wrappers=1:nokey=1",
+      "/tmp/voiceover.mp3",
+    ]);
   });
 });

@@ -4,6 +4,40 @@ function clone(timeline: OutputTimelineV1) {
   return structuredClone(timeline);
 }
 
+function redistributeNarrationToSubtitles(text: string, subtitles: OutputSubtitle[]) {
+  if (!text.trim() || subtitles.length === 0) return subtitles;
+  const characters = [...text.trim()];
+  const durations = subtitles.map((item) => Math.max(1, item.endMs - item.startMs));
+  const totalDuration = durations.reduce((sum, duration) => sum + duration, 0);
+  const boundaries = [0];
+  let elapsed = 0;
+  const canKeepEveryCueNonEmpty = characters.length >= subtitles.length;
+  for (let index = 0; index < subtitles.length - 1; index += 1) {
+    elapsed += durations[index]!;
+    const minimum = boundaries.at(-1)! + (canKeepEveryCueNonEmpty ? 1 : 0);
+    const maximum = characters.length - (canKeepEveryCueNonEmpty ? subtitles.length - index - 1 : 0);
+    let boundary = Math.max(minimum, Math.min(maximum, Math.round((elapsed / totalDuration) * characters.length)));
+    for (let distance = 0; distance <= 12; distance += 1) {
+      const after = boundary + distance;
+      const before = boundary - distance;
+      if (after <= maximum && /[。！？；，]/.test(characters[after - 1] ?? "")) {
+        boundary = after;
+        break;
+      }
+      if (before >= minimum && /[。！？；，]/.test(characters[before - 1] ?? "")) {
+        boundary = before;
+        break;
+      }
+    }
+    boundaries.push(boundary);
+  }
+  boundaries.push(characters.length);
+  return subtitles.map((subtitle, index) => ({
+    ...subtitle,
+    text: characters.slice(boundaries[index], boundaries[index + 1]).join(""),
+  }));
+}
+
 function retimeBoundTracks(timeline: OutputTimelineV1) {
   let cursorMs = 0;
   const bounds = new Map<string, { startMs: number; endMs: number }>();
@@ -19,7 +53,10 @@ function retimeBoundTracks(timeline: OutputTimelineV1) {
   });
   timeline.narration = timeline.narration.map((item) => {
     const range = item.clipId ? bounds.get(item.clipId) : null;
-    return range ? { ...item, ...range } : item;
+    if (range) return { ...item, ...range };
+    return timeline.narration.length === 1
+      ? { ...item, startMs: 0, endMs: cursorMs }
+      : item;
   });
   return timeline;
 }
@@ -116,7 +153,10 @@ export function updateNarration(timeline: OutputTimelineV1, id: string, update: 
   const next = clone(timeline);
   const narration = next.narration.find((item) => item.id === id);
   if (!narration) return next;
-  Object.assign(narration, update, { voiceover: { status: "pending" } });
+  Object.assign(narration, update, { voiceover: { status: "queued" } });
+  if (typeof update.text === "string" && next.narration.length === 1) {
+    next.subtitles = redistributeNarrationToSubtitles(update.text, next.subtitles);
+  }
   return next;
 }
 

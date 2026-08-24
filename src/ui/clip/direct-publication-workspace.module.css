@@ -1,0 +1,359 @@
+.commandBar,
+.batchBar,
+.taskFooter,
+.commandActions,
+.rowActions {
+  display: flex;
+  align-items: center;
+}
+
+.commandBar {
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 68px;
+  margin-top: 18px;
+  padding: 12px 16px;
+  border: 1px solid #d8dfdc;
+  background: #ffffff;
+}
+
+.commandBar > div:first-child {
+  display: grid;
+  gap: 5px;
+}
+
+.commandBar span,
+.emptyState span {
+  color: #66716d;
+  font-size: 0.8rem;
+}
+
+.commandActions,
+.rowActions {
+  gap: 8px;
+}
+
+.fileInput {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.uploadButton,
+.primaryButton,
+.secondaryButton {
+  min-height: 36px;
+  padding: 8px 13px;
+  border: 1px solid #147d64;
+  border-radius: 6px;
+  font-size: 0.84rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.uploadButton,
+.secondaryButton {
+  color: #147d64;
+  background: #ffffff;
+}
+
+.primaryButton {
+  color: #ffffff;
+  background: #147d64;
+}
+
+.primaryButton:disabled,
+.secondaryButton:disabled,
+.uploadButton:has(+ input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.batchBar {
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #d8dfdc;
+  background: #eaf1ee;
+}
+
+.batchBar label,
+.metadataFields label,
+.deliveryFields label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.batchBar label > span,
+.metadataFields label > span,
+.deliveryFields label > span {
+  color: #66716d;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.batchBar select,
+.batchBar input,
+.metadataFields input,
+.metadataFields textarea,
+.deliveryFields select,
+.deliveryFields input,
+.rowActions select {
+  min-width: 0;
+  border: 1px solid #cbd5d1;
+  border-radius: 5px;
+  color: #17201d;
+  background: #ffffff;
+  font: inherit;
+}
+
+.batchBar select,
+.batchBar input,
+.deliveryFields select,
+.deliveryFields input,
+.rowActions select {
+  min-height: 34px;
+  padding: 6px 9px;
+  font-size: 0.8rem;
+}
+
+.batchBar .secondaryButton {
+  align-self: end;
+}
+
+.taskMatrix {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.taskRow {
+  display: grid;
+  grid-template-columns: 170px minmax(300px, 1.4fr) minmax(340px, 1fr);
+  gap: 16px;
+  padding: 14px;
+  border: 1px solid #d8dfdc;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.taskIdentity {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  min-width: 0;
+  padding-top: 20px;
+}
+
+.taskIdentity > div {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.taskIdentity strong {
+  color: #147d64;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.taskIdentity span {
+  overflow: hidden;
+  color: #66716d;
+  font-size: 0.76rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.metadataFields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 0.7fr);
+  gap: 9px;
+  min-width: 0;
+}
+
+.metadataFields label:nth-child(2) {
+  grid-row: span 2;
+}
+
+.metadataFields input,
+.metadataFields textarea {
+  width: 100%;
+  padding: 7px 9px;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.metadataFields textarea {
+  min-height: 76px;
+  resize: vertical;
+}
+
+.deliveryFields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  min-width: 0;
+}
+
+.scheduleField {
+  grid-column: 1 / -1;
+}
+
+.taskFooter {
+  grid-column: 1 / -1;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 38px;
+  padding-top: 10px;
+  border-top: 1px solid #e4e9e7;
+}
+
+.status_uploading,
+.status_submitting,
+.status_ready,
+.status_queued,
+.status_error {
+  max-width: min(520px, 100%);
+  padding: 4px 7px;
+  border-radius: 4px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.status_uploading,
+.status_submitting {
+  color: #92521e;
+  background: #fff0e4;
+}
+
+.status_ready {
+  color: #53605b;
+  background: #edf1ef;
+}
+
+.status_queued {
+  color: #0f6b55;
+  background: #e6f3ef;
+}
+
+.status_error {
+  color: #a13c3c;
+  background: #fbe9e9;
+}
+
+.rowActions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.rowActions a,
+.textButton,
+.textButtonDanger {
+  border: 0;
+  color: #147d64;
+  font-size: 0.78rem;
+  font-weight: 800;
+  background: transparent;
+  cursor: pointer;
+}
+
+.textButtonDanger {
+  color: #a13c3c;
+}
+
+.errorBanner {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-left: 3px solid #b44b4b;
+  color: #8f3232;
+  background: #fbe9e9;
+}
+
+.emptyState {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 36px 18px;
+  border: 1px dashed #bfc9c5;
+  background: #f8faf9;
+}
+
+.emptyState a {
+  color: #147d64;
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+
+.taskRow :is(input, textarea, select, button, a):focus-visible,
+.batchBar :is(input, select, button):focus-visible,
+.commandBar :is(label, button):focus-visible {
+  outline: 2px solid #147d64;
+  outline-offset: 2px;
+}
+
+@media (max-width: 1100px) {
+  .taskRow {
+    grid-template-columns: 140px minmax(0, 1fr);
+  }
+
+  .deliveryFields {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .commandBar,
+  .taskFooter {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .commandActions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .uploadButton,
+  .primaryButton {
+    text-align: center;
+  }
+
+  .taskRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .taskIdentity {
+    padding-top: 0;
+  }
+
+  .metadataFields,
+  .deliveryFields {
+    grid-column: auto;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .metadataFields label:nth-child(2),
+  .scheduleField {
+    grid-column: auto;
+    grid-row: auto;
+  }
+
+  .taskFooter {
+    grid-column: auto;
+  }
+
+  .rowActions {
+    justify-content: flex-start;
+  }
+}

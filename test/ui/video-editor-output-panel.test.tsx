@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { VideoEditorOutputPanel } from "../../src/ui/clip/video-editor-output-panel";
+import { VideoPublicationPanel } from "../../src/ui/clip/video-publication-panel";
 import type { OutputPlan } from "../../src/video/output-plan/types";
 
 afterEach(() => {
@@ -33,6 +34,8 @@ function plan(): OutputPlan {
     cta: "关注",
     riskNotes: [],
     diversityNotes: [],
+    activeLanguage: "zh-CN",
+    narrationVariants: {},
     timeline: {
       schemaVersion: 1,
       clips: [],
@@ -64,7 +67,7 @@ function plan(): OutputPlan {
   };
 }
 
-function props(tab: "AI 配音" | "解说字幕" | "BGM") {
+function props(tab: "AI 配音" | "解说字幕" | "BGM" | "画面") {
   return {
     tab,
     plan: plan(),
@@ -88,6 +91,8 @@ function props(tab: "AI 配音" | "解说字幕" | "BGM") {
     onUpdateNarration: vi.fn(),
     onDeleteNarration: vi.fn(),
     onVoiceoverVolumeChange: vi.fn(),
+    onLanguageChange: vi.fn(),
+    languageSwitchBusy: false,
     onVoiceSettingsChange: vi.fn(),
     onRetryNarrationVoiceover: vi.fn(),
     onRetryAllVoiceovers: vi.fn(),
@@ -102,44 +107,175 @@ function props(tab: "AI 配音" | "解说字幕" | "BGM") {
     onAspectRatioChange: vi.fn(),
     onSubtitleModeChange: vi.fn(),
     onDeliveryChange: vi.fn(),
+    onRegeneratePublication: vi.fn(),
+    publicationGenerationBusy: false,
     onRender: vi.fn(),
   };
 }
 
 describe("VideoEditorOutputPanel", () => {
-  test("edits AI voice language, voice and speed at output-plan level", () => {
+  test("edits and regenerates the complete publication package", () => {
     const value = props("AI 配音");
+    value.plan.delivery = {
+      ...value.plan.delivery,
+      title: "主标题",
+      alternativeTitles: ["备选一", "备选二"],
+      coverText: "封面价值",
+      description: "发布描述",
+      tags: ["游戏", "推荐"],
+      pinnedComment: "你更想看什么？",
+      missingInformation: ["账号定位"],
+      generation: {
+        status: "succeeded",
+        promptVersion: "publication-v1",
+        validationErrors: [],
+      },
+    };
+
+    render(<VideoPublicationPanel
+      {...value}
+      artifacts={[{ kind: "delivery", downloadUrl: "/api/video/artifacts/stale-delivery" }]}
+    />);
+    fireEvent.click(screen.getByRole("button", { name: "重新生成发布文案" }));
+    fireEvent.change(screen.getByLabelText("备选标题 1"), { target: { value: "新备选" } });
+
+    expect(value.onRegeneratePublication).toHaveBeenCalledTimes(1);
+    expect(value.onDeliveryChange).toHaveBeenCalledWith(expect.objectContaining({
+      alternativeTitles: ["新备选", "备选二"],
+    }));
+    expect(screen.getByText("账号定位")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "下载发布清单" })).toHaveAttribute(
+      "href",
+      `/api/video/output-plans/${value.plan.id}/publication`,
+    );
+    expect(screen.getByRole("link", { name: "下载发布清单" })).not.toHaveAttribute(
+      "href",
+      "/api/video/artifacts/stale-delivery",
+    );
+  });
+
+  test("switches between persisted narration languages and edits AI voice and speed", () => {
+    const value = props("AI 配音");
+    Object.assign(value.plan, {
+      activeLanguage: "zh-CN",
+      narrationVariants: {
+        "zh-CN": { language: "zh-CN" },
+        "en-US": { language: "en-US" },
+      },
+    });
     render(<VideoEditorOutputPanel {...value} />);
 
     fireEvent.change(screen.getByLabelText("配音语言"), { target: { value: "en-US" } });
     fireEvent.change(screen.getByLabelText("配音音色"), { target: { value: "nova" } });
     fireEvent.change(screen.getByLabelText("配音速度"), { target: { value: "1.25" } });
 
-    expect(value.onVoiceSettingsChange).toHaveBeenCalledWith(expect.objectContaining({ language: "en-US" }));
+    expect(value.onLanguageChange).toHaveBeenCalledWith("en-US");
     expect(value.onVoiceSettingsChange).toHaveBeenCalledWith(expect.objectContaining({ voice: "nova" }));
     expect(value.onVoiceSettingsChange).toHaveBeenCalledWith(expect.objectContaining({ speed: 1.25 }));
+    expect(screen.getByRole("option", { name: "Marin（官方推荐）" })).toHaveValue("marin");
+    expect(screen.getByRole("option", { name: "Cedar（官方推荐）" })).toHaveValue("cedar");
   });
 
-  test("edits subtitle color and position used by render", () => {
+  test("disables a narration language whose generation failed", () => {
+    const value = props("AI 配音");
+    Object.assign(value.plan, {
+      activeLanguage: "zh-CN",
+      narrationVariants: {
+        "zh-CN": {
+          language: "zh-CN",
+          subtitles: [],
+          narration: [{
+            id: "narration_zh",
+            startMs: 0,
+            endMs: 3_000,
+            text: "中文解说",
+            evidenceIds: [],
+            voiceover: { status: "queued" },
+          }],
+          voice: { language: "zh-CN", voice: "alloy", speed: 1 },
+          narrationGeneration: {
+            status: "succeeded",
+            mode: "llm",
+            promptVersion: "narration-v3",
+            attemptCount: 1,
+            validationErrors: [],
+          },
+        },
+        "en-US": {
+          language: "en-US",
+          subtitles: [],
+          narration: [],
+          voice: { language: "en-US", voice: "alloy", speed: 1 },
+          narrationGeneration: {
+            status: "failed",
+            mode: "llm",
+            promptVersion: "narration-v3",
+            attemptCount: 3,
+            validationErrors: [{ code: "VOICEOVER_LENGTH_INVALID", message: "英文文案过长" }],
+          },
+        },
+      },
+    });
+
+    render(<VideoEditorOutputPanel {...value} />);
+
+    expect(screen.getByRole("option", { name: "中文" })).toBeEnabled();
+    expect(screen.getByRole("option", { name: "English" })).toBeDisabled();
+  });
+
+  test("edits subtitle size, effect, color, position, and margin used by render", () => {
     const value = props("解说字幕");
     render(<VideoEditorOutputPanel {...value} />);
 
+    fireEvent.change(screen.getByLabelText("字幕字号"), { target: { value: "42" } });
+    fireEvent.change(screen.getByLabelText("字幕效果"), { target: { value: "shadow" } });
     fireEvent.change(screen.getByLabelText("字幕颜色"), { target: { value: "#FFE066" } });
     fireEvent.change(screen.getByLabelText("字幕位置"), { target: { value: "center" } });
+    fireEvent.change(screen.getByLabelText("字幕边缘距离"), { target: { value: "96" } });
 
+    expect(value.onSubtitleAppearanceChange).toHaveBeenCalledWith(expect.objectContaining({ fontSize: 42 }));
+    expect(value.onSubtitleAppearanceChange).toHaveBeenCalledWith(expect.objectContaining({ effect: "shadow" }));
     expect(value.onSubtitleAppearanceChange).toHaveBeenCalledWith(expect.objectContaining({ fontColor: "#FFE066" }));
     expect(value.onSubtitleAppearanceChange).toHaveBeenCalledWith(expect.objectContaining({ position: "center" }));
+    expect(value.onSubtitleAppearanceChange).toHaveBeenCalledWith(expect.objectContaining({ marginV: 96 }));
   });
 
   test("shows one narration-caption editor instead of separate subtitle and narration blocks", () => {
     const value = props("解说字幕");
+    value.plan.timeline.narration = [{
+      id: "narration_full",
+      startMs: 0,
+      endMs: 5_000,
+      text: "这是一篇完整口播。",
+      evidenceIds: ["evidence_1"],
+      voiceover: { status: "queued" },
+    }];
     render(<VideoEditorOutputPanel {...value} />);
 
     expect(screen.getByRole("region", { name: "解说字幕编辑" })).toBeInTheDocument();
-    expect(screen.getByLabelText("解说字幕文本")).toBeInTheDocument();
+    expect(screen.getByLabelText("编辑解说字幕 这是一篇完整口播。")).toBeInTheDocument();
     expect(screen.queryByLabelText("字幕文本")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("解说文本")).not.toBeInTheDocument();
+    expect(screen.queryByText("添加到当前片段")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "重写整条解说" })).toBeInTheDocument();
+    expect(screen.getByText("一篇完整口播，对应一条连续配音")).toBeInTheDocument();
+  });
+
+  test("shows an explicit recoverable error when narration generation failed", () => {
+    const value = props("解说字幕");
+    value.plan.narrationGeneration = {
+      status: "failed",
+      mode: "llm",
+      promptVersion: "narration-v3",
+      attemptCount: 3,
+      validationErrors: [{ code: "CTA_MISSING", message: "结尾没有落实确认的行动引导" }],
+    };
+
+    render(<VideoEditorOutputPanel {...value} />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("解说生成失败");
+    expect(screen.getByRole("alert")).toHaveTextContent("分镜和片段方案已保留");
+    expect(screen.getByRole("button", { name: "重新生成解说" })).toBeInTheDocument();
   });
 
   test("rewrites the whole narration from the confirmed strategy without changing clips", () => {

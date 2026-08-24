@@ -44,8 +44,10 @@ function makeConnection(overrides: Partial<YouTubeConnection> = {}): YouTubeConn
     lastValidatedAt: baseNow,
     createdAt: baseNow,
     updatedAt: baseNow,
+    defaultPrivacyStatus: "private",
+    defaultScheduleMode: "immediate",
     ...overrides,
-  };
+  } as YouTubeConnection;
 }
 
 describe("youtube oauth service", () => {
@@ -280,7 +282,18 @@ describe("youtube oauth service", () => {
     expect(decryptSecret(first.encryptedRefreshToken!)).toBe("refresh-token-1");
     expect(first.accessTokenExpiresAt).toBe("2026-07-30T04:00:00.000Z");
     expect(first.lastValidatedAt).toBe(baseNow);
+    expect(first).toMatchObject({
+      defaultPrivacyStatus: "private",
+      defaultScheduleMode: "immediate",
+    });
     expect(database.connections.list()).toHaveLength(1);
+
+    database.connections.upsertByChannel({
+      ...first,
+      defaultPrivacyStatus: "public",
+      defaultScheduleMode: "future",
+      updatedAt: "2026-07-30T03:30:00.000Z",
+    } as YouTubeConnection);
 
     const laterService = createYouTubeOAuthService({
       db: database,
@@ -304,6 +317,10 @@ describe("youtube oauth service", () => {
     expect(second.updatedAt).toBe(later);
     expect(second.channelTitle).toBe("Renamed Channel");
     expect(decryptSecret(second.encryptedRefreshToken!)).toBe("refresh-token-2");
+    expect(second).toMatchObject({
+      defaultPrivacyStatus: "public",
+      defaultScheduleMode: "future",
+    });
     expect(database.connections.list()).toHaveLength(1);
 
     const sqlite = new DatabaseSync(databasePath);
@@ -314,6 +331,14 @@ describe("youtube oauth service", () => {
       .get("channel-1") as { encrypted_refresh_token: string };
     sqlite.close();
     expect(row.encrypted_refresh_token).not.toContain("refresh-token-2");
+    expect(laterService.listConnections()).toEqual([
+      expect.objectContaining({
+        id: first.id,
+        channelId: "channel-1",
+        defaultPrivacyStatus: "public",
+        defaultScheduleMode: "future",
+      }),
+    ]);
   });
 
   it("accepts a token exchange response that omits scope by using the requested required scopes", async () => {
@@ -563,6 +588,8 @@ describe("youtube oauth service", () => {
         id: "connection-1",
         status: "active",
         lastValidatedAt: baseNow,
+        defaultPrivacyStatus: "private",
+        defaultScheduleMode: "immediate",
       }),
     ]);
   });
@@ -618,6 +645,8 @@ describe("youtube oauth service", () => {
       expect.objectContaining({
         id: "connection-reauth",
         status: "needs_reauth",
+        defaultPrivacyStatus: "private",
+        defaultScheduleMode: "immediate",
       }),
     ]);
   });

@@ -125,6 +125,8 @@ describe("VideoOpsJobWorkspace", () => {
     expect(screen.getByRole("button", { name: "内容切片" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "运营策略" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "成片编辑" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "发布" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "成片预览" })).not.toBeInTheDocument();
   });
 
   test("keeps final editing locked when a campaign has no editable output", () => {

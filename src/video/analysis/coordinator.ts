@@ -619,6 +619,19 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
         }
 
         bundle = finalizeUnderstanding(bundle, asset, initialContext);
+        const semanticWindows =
+        (bundle.transcriptSegments?.length ?? 0) > 0
+          ? buildAnalysisCandidateWindows({
+              durationMs: bundle.metadata.durationMs ?? 0,
+              budget: policy.visualWindowBudget,
+              gapRanges: [],
+              signalRanges: bundle.signals.map((signal) => ({
+                startMs: signal.startMs,
+                endMs: signal.endMs,
+                reason: signal.kind,
+              })),
+            })
+          : windows;
         const researchWarnings: string[] = [];
         let researchStatus: "skipped" | "completed" | "no_source" | "failed" = "skipped";
         let analysisContext = initialContext;
@@ -750,12 +763,57 @@ export function createAnalysisCoordinator(dependencies: CoordinatorDependencies 
             contentType: bundle.classification.contentType,
             transcriptSegments: bundle.transcriptSegments ?? [],
             signals: bundle.signals,
-            candidateWindows: windows,
+            //candidateWindows: windows,
+            candidateWindows: semanticWindows,
             fallbackSegments: deterministicSemanticSegments,
             supportingContext: supportingContext(analysisContext),
           });
         })();
         const usedDeterministicFallback = isDeterministicSemanticFallback(semantic.degradedReason);
+        console.error("[video-analysis] semantic validation", {
+          requireLlm: input.requireLlm,
+        
+          semanticProvider: semantic.provider,
+          semanticProviderVersion: semantic.providerVersion,
+        
+          semanticSegmentCount: semantic.semanticSegments.length,
+        
+          degradedReason: semantic.degradedReason,
+          warnings: semantic.warnings,
+          needsReview: semantic.needsReview,
+        
+          usedDeterministicFallback,
+        
+          eventPipelineEnabled: Boolean(eventPipeline),
+          eventPipelineProvider: eventPipeline?.provider,
+          eventPipelineProviderVersion: eventPipeline?.providerVersion,
+        
+          globalUnderstandingStatus:
+            eventPipeline?.globalUnderstanding?.status,
+        
+          partitionCount:
+            eventPipeline?.partitions.length,
+        
+          failedPartitions:
+            eventPipeline?.partitions.filter(
+              (partition) => partition.status === "failed"
+            ).length,
+        
+          localEventObservationCount:
+            eventPipeline?.localEventObservations.length,
+        
+          transcriptSegmentCount:
+            bundle.transcriptSegments?.length ?? 0,
+        
+          signalCount:
+            bundle.signals.length,
+
+          visualCandidateWindowCount:
+          windows.length,
+        
+          candidateWindowCount:
+          semanticWindows.length,
+        });
         if (input.requireLlm && (
           !semantic.provider ||
           semantic.semanticSegments.length === 0 ||

@@ -9,8 +9,8 @@
     "start": "next start",
     "scheduler": "node ./scripts/leaderboard-scheduler-runner.js",
     "scheduler:once": "node ./scripts/leaderboard-scheduler-runner.js --once",
-    "videoops:worker": "tsx scripts/videoops-worker.ts",
-    "videoops:worker:once": "tsx scripts/videoops-worker.ts --once",
+    "videoops:worker": "node --env-file-if-exists=.env.local --import tsx scripts/videoops-worker.ts",
+    "videoops:worker:once": "node --env-file-if-exists=.env.local --import tsx scripts/videoops-worker.ts --once",
     "test": "vitest run",
     "test:llm-auth": "vitest run test/llm/auth"
   },

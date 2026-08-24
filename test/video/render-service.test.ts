@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { createOutputPlansForCampaign, __resetOutputPlanStoreForTests, updateOutputPlan, updateOutputPlanVoiceovers } from "../../src/video/output-plan/store";
 import { __clearRenderStoreMemoryForTests, __resetRenderStoreForTests, createRenderArtifact, createRenderJob, getRenderArtifact, getRenderJob, updateRenderJob } from "../../src/video/render/store";
-import { cancelRenderJob, requestOutputPlanRender, retryRenderJob } from "../../src/video/render/service";
+import { cancelRenderJob, RENDER_PIPELINE_VERSION, requestOutputPlanRender, retryRenderJob } from "../../src/video/render/service";
 import { createNarrationVoiceoverFingerprint } from "../../src/video/voiceover/service";
 import { videoOpsStorePath } from "../../src/video/persistence";
 import type { CampaignPlan } from "../../src/video/campaign/types";
@@ -16,6 +16,8 @@ function arrangeOutputPlan() {
     creativeBriefId: "brief_render", creativeBriefVersion: 1, candidateIds: ["candidate_render"], generation: { mode: "deterministic" }, degradedReasons: [],
     outputs: [{ id: "output_render", angle: "操作", hypothesis: "提高完成率", targetPlatform: "douyin", durationTargetMs: 5_000,
       timeline: [{ candidateId: "candidate_render", sourceAssetId: "asset_render", videoPortraitId: "portrait_render", portraitTimelineUnitIds: ["unit_render"], evidenceIds: ["evidence_render"], startMs: 1_000, endMs: 6_000, role: "hook", title: "关键操作", reason: "证据充分", riskFlags: [] }],
+      narration: [{ candidateId: "candidate_render", text: "关键操作改变局面。" }],
+      fullNarration: "关键操作改变局面。",
       hook: "先看结果", storyline: ["hook"], caption: "文案", cta: "关注", riskNotes: [], diversityNotes: [] }],
     createdAt: "2026-07-16T00:00:00.000Z", updatedAt: "2026-07-16T00:00:00.000Z",
   } as CampaignPlan;
@@ -54,7 +56,7 @@ describe("render service", () => {
     const withNarration = updateOutputPlan(plan.id, plan.revision, {
       timeline: {
         ...plan.timeline,
-        narration: [{ id: "narration_1", startMs: 0, endMs: 2_000, text: "关键操作改变局面", evidenceIds: ["evidence_render"], voiceover: { status: "queued" } }],
+        narration: [{ id: "narration_1", startMs: 0, endMs: 5_000, text: "关键操作改变局面", evidenceIds: ["evidence_render"], voiceover: { status: "queued" } }],
       },
       delivery: {
         ...plan.delivery,
@@ -69,7 +71,7 @@ describe("render service", () => {
     const result = requestOutputPlanRender({ outputPlanId: withNarration.id, expectedRevision: withNarration.revision, aspectRatio: "9:16", subtitleMode: "burn_in" }, {
       schedule: (task) => tasks.push(task),
       resolveSourcePath: () => "/data/input.mp4",
-      voiceoverAdapter: { synthesize: vi.fn().mockResolvedValue({ storagePath: "/data/narration.mp3", mimeType: "audio/mpeg", sizeBytes: 128, durationMs: 1_900 }) },
+      voiceoverAdapter: { synthesize: vi.fn().mockResolvedValue({ storagePath: "/data/narration.mp3", mimeType: "audio/mpeg", sizeBytes: 128, durationMs: 4_000 }) },
       executeRender,
       inspectArtifact: async () => ({ sizeBytes: 1234, durationMs: 5_000, width: 1080, height: 1920 }),
     });
@@ -102,6 +104,33 @@ describe("render service", () => {
 
     await tasks[0]!();
     expect(getRenderJob(first.job.id)).toMatchObject({ status: "failed", stage: "ffmpeg", error: "ffmpeg failed", retryable: true });
+  });
+
+  test("does not reuse a render queued by an older renderer version", () => {
+    const plan = arrangeOutputPlan();
+    const legacyFingerprint = [plan.id, plan.revision, "16:9", "burn_in", "unavailable"].join(":");
+    const legacy = createRenderJob({
+      outputPlanId: plan.id,
+      outputPlanRevision: plan.revision,
+      jobId: plan.jobId,
+      fingerprint: legacyFingerprint,
+      aspectRatio: "16:9",
+      subtitleMode: "burn_in",
+      status: "queued",
+      stage: "queued",
+      progress: 0,
+      retryable: false,
+    });
+
+    const replacement = requestOutputPlanRender({
+      outputPlanId: plan.id,
+      expectedRevision: plan.revision,
+      aspectRatio: "16:9",
+      subtitleMode: "burn_in",
+    }, { schedule: () => undefined });
+
+    expect(replacement.reused).toBe(false);
+    expect(replacement.job.id).not.toBe(legacy.id);
   });
 
   test("rejects stale page revisions before queueing", () => {
@@ -289,7 +318,7 @@ describe("render service", () => {
 
   test("does not reuse a completed render whose artifact file is missing", () => {
     const plan = arrangeOutputPlan();
-    const fingerprint = [plan.id, plan.revision, "16:9", "burn_in", "unavailable"].join(":");
+    const fingerprint = [RENDER_PIPELINE_VERSION, plan.id, plan.revision, "16:9", "burn_in", "unavailable"].join(":");
     const completed = createRenderJob({ outputPlanId: plan.id, outputPlanRevision: plan.revision, jobId: plan.jobId, fingerprint, aspectRatio: "16:9", subtitleMode: "burn_in", status: "completed", stage: "completed", progress: 1, retryable: false });
     const artifact = createRenderArtifact({ kind: "video", renderId: completed.id, outputPlanId: plan.id, outputPlanRevision: plan.revision, storagePath: "/missing/render.mp4", mimeType: "video/mp4", sizeBytes: 42, durationMs: 5_000, width: 1920, height: 1080 });
     updateRenderJob(completed.id, { artifactId: artifact.id, artifactIds: [artifact.id] });
@@ -303,7 +332,7 @@ describe("render service", () => {
 
   test("does not reuse a sidecar render when its subtitle artifact is missing", async () => {
     const plan = arrangeOutputPlan();
-    const fingerprint = [plan.id, plan.revision, "16:9", "sidecar", "unavailable"].join(":");
+    const fingerprint = [RENDER_PIPELINE_VERSION, plan.id, plan.revision, "16:9", "sidecar", "unavailable"].join(":");
     const completed = createRenderJob({ outputPlanId: plan.id, outputPlanRevision: plan.revision, jobId: plan.jobId, fingerprint, aspectRatio: "16:9", subtitleMode: "sidecar", status: "completed", stage: "completed", progress: 1, retryable: false });
     const workDir = join(process.cwd(), ".data", "videoops", "test-artifacts", completed.id);
     const videoPath = join(workDir, "output.mp4");

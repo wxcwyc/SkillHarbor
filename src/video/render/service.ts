@@ -41,6 +41,7 @@ type RenderServiceDeps = {
 
 const execFile = promisify(nodeExecFile);
 const activeRenders = new Map<string, AbortController>();
+export const RENDER_PIPELINE_VERSION = "subtitle-safe-area-v3";
 
 function isPrivateAddress(address: string) {
   if (isIP(address) === 4) {
@@ -73,13 +74,25 @@ async function defaultInspectArtifact(path: string): Promise<ArtifactInfo> {
 async function defaultExecuteRender(input: RenderExecutionInput) {
   const plan = buildOutputPlanFfmpegRenderPlan(input);
   if (!plan.available) throw new Error(plan.reason);
-  const result = await executeFfmpegRenderPlan(plan, {}, input.signal);
+  const result = await executeFfmpegRenderPlan(plan, {}, input.signal, (progress) => {
+    updateRenderJob(input.renderId, {
+      stage: "ffmpeg",
+      progress: 0.25 + progress * 0.6,
+    });
+  });
   if (result.status !== "rendered") throw new Error(result.reason);
   return { outputPath: result.outputPath };
 }
 
 function fingerprint(request: RenderRequest, voiceoverKey: string) {
-  return [request.outputPlanId, request.expectedRevision, request.aspectRatio, request.subtitleMode, voiceoverKey].join(":");
+  return [
+    RENDER_PIPELINE_VERSION,
+    request.outputPlanId,
+    request.expectedRevision,
+    request.aspectRatio,
+    request.subtitleMode,
+    voiceoverKey,
+  ].join(":");
 }
 
 function renderVoiceoverKey(outputPlan: OutputPlan, adapter?: VoiceoverAdapter) {
@@ -150,7 +163,7 @@ async function executeJob(renderId: string, deps: RenderServiceDeps) {
     updateRenderJob(renderId, { stage: "inspect", progress: 0.9 });
     const info = await (deps.inspectArtifact ?? defaultInspectArtifact)(rendered.outputPath);
     const subtitlePath = join(workDir, "subtitles.srt");
-    const activeSubtitleCount = narrationCaptions(outputPlan).filter((item) => !item.clipId || enabledClipIds.has(item.clipId)).length;
+    const activeSubtitleCount = narrationCaptions(renderOutputPlan).filter((item) => !item.clipId || enabledClipIds.has(item.clipId)).length;
     const subtitleInfo = job.subtitleMode === "sidecar" && activeSubtitleCount
       ? await stat(subtitlePath)
       : null;

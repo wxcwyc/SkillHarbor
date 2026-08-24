@@ -15,9 +15,14 @@ import { VideoClipBin } from "./video-clip-bin";
 import { VideoEditorInspector } from "./video-editor-inspector";
 import { VideoEditorOutputPanel } from "./video-editor-output-panel";
 import { VideoEditorToolbar } from "./video-editor-toolbar";
+import { VideoPublicationPanel } from "./video-publication-panel";
+import { activatePreparedVideo, prepareStandbyVideo } from "./composition-video-buffer";
+import { decideCompositionVoiceoverSync } from "./composition-voiceover-sync";
+import { enqueueOutputSave } from "./output-plan-save-queue";
+import { voiceoverPollDelay } from "./voiceover-polling";
 import type { VideoOpsStage } from "./video-ops-process-panel";
 import type { VideoAnalysisBundle } from "../../video/types";
-import type { OutputPlan, OutputPlanVersion, OutputTimelineV1 } from "../../video/output-plan/types";
+import type { OutputLanguage, OutputPlan, OutputPlanVersion, OutputTimelineV1 } from "../../video/output-plan/types";
 import {
   buildCompositionSegments,
   compositionPositionToSource,
@@ -26,6 +31,7 @@ import {
 } from "../../video/output-plan/composition";
 import { narrationCaptions } from "../../video/output-plan/captions";
 import { platformLabel } from "../../video/brief/presentation";
+import type { RenderJob } from "../../video/render/types";
 import {
   addSubtitle,
   addNarration,
@@ -37,6 +43,7 @@ import {
   toggleClipEnabled,
   trimClip,
   updateAudio,
+  updateNarration,
   updateSubtitle,
 } from "./output-plan-editor-state";
 
@@ -77,6 +84,27 @@ const CLIP_PALETTE = [
 
 type Tab = "clips" | "keywords" | "bgm" | "export";
 type SaveState = "idle" | "saving" | "saved" | "error";
+type RenderProgressValue = Pick<RenderJob, "stage" | "progress">;
+
+function renderProgressLabel(stage: RenderJob["stage"]) {
+  switch (stage) {
+    case "queued":
+      return "等待渲染任务";
+    case "preparing":
+      return "正在准备素材与配音";
+    case "ffmpeg":
+      return "正在合成视频、字幕与音频";
+    case "inspect":
+      return "正在检查最终成片";
+    case "completed":
+      return "最终成片已生成";
+    case "failed":
+      return "最终成片生成失败";
+    case "cancelled":
+      return "最终成片生成已取消";
+  }
+}
+
 type EditorSourceMode = "youtube" | "local" | "video-asset";
 type AssetPlaybackKind = "iframe" | "direct" | "local";
 type AssetPreviewState = {
@@ -113,6 +141,15 @@ type StoredPlanPayload = {
   needsReviewReason?: "no_timed_candidates";
   clips?: Array<{ id?: string; title?: string; startMs: number; endMs: number }>;
   createdAt?: string;
+};
+type RenderArtifactValue = {
+  kind: "video" | "subtitle" | "voiceover" | "delivery";
+  downloadUrl: string;
+  sizeBytes: number;
+  durationMs: number;
+  width: number;
+  height: number;
+  outputPlanRevision: number;
 };
 type CampaignOutputPayload = {
   id: string;
@@ -208,15 +245,19 @@ export function VideoEditor({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const standbyVideoRef = useRef<HTMLVideoElement | null>(null);
+  const activeVideoSlotRef = useRef<0 | 1>(0);
   const playerRef = useRef<YTPlayer | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const clipStopRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const outputSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const voiceoverPollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const voiceoverPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voiceoverPollBusyRef = useRef(false);
   const voiceoverPollRunRef = useRef(0);
   const outputLoadRunRef = useRef(0);
+  const languageSwitchRunRef = useRef(0);
   const outputSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const outputSaveBusyRef = useRef(false);
   const outputPlanRef = useRef<OutputPlan | null>(null);
   const outputSaveSequenceRef = useRef(0);
   const outputLocalEditTokenRef = useRef(0);
@@ -225,8 +266,15 @@ export function VideoEditor({
   const analysisProgressStopRef = useRef<(() => void) | null>(null);
   const analysisRunRef = useRef(0);
   const sourceSliceSaveSequenceRef = useRef<Record<string, number>>({});
-  const compositionPlaybackRef = useRef<{ segments: OutputCompositionSegment[]; index: number } | null>(null);
+  const compositionPlaybackRef = useRef<{
+    segments: OutputCompositionSegment[];
+    index: number;
+    awaitingSourceMs?: number;
+  } | null>(null);
+  const compositionCurrentMsRef = useRef(0);
   const compositionVoiceoverRefs = useRef(new Map<string, HTMLAudioElement>());
+  const compositionSwitchingVideoRef = useRef(false);
+  const renderArtifactsByPlanRef = useRef<Record<string, RenderArtifactValue[]>>({});
 
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
@@ -264,6 +312,8 @@ export function VideoEditor({
   const [outputVersions, setOutputVersions] = useState<OutputPlanVersion[]>([]);
   const [outputSaveState, setOutputSaveState] = useState<SaveState>("idle");
   const [narrationRewriteBusy, setNarrationRewriteBusy] = useState(false);
+  const [languageSwitchBusy, setLanguageSwitchBusy] = useState(false);
+  const [publicationGenerationBusy, setPublicationGenerationBusy] = useState(false);
   const [subtitleText, setSubtitleText] = useState("");
   const [narrationText, setNarrationText] = useState("");
   const [subtitleStyle, setSubtitleStyle] = useState<"clean" | "emphasis" | "minimal">("clean");
@@ -289,13 +339,15 @@ export function VideoEditor({
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [renderState, setRenderState] = useState<SaveState>("idle");
   const [renderMessage, setRenderMessage] = useState<string | null>(null);
-  type RenderArtifactValue = { kind: "video" | "subtitle" | "voiceover" | "delivery"; downloadUrl: string; sizeBytes: number; durationMs: number; width: number; height: number; outputPlanRevision: number };
+  const [renderProgress, setRenderProgress] = useState<RenderProgressValue | null>(null);
   const [renderArtifacts, setRenderArtifacts] = useState<RenderArtifactValue[]>([]);
+  const [renderArtifactsByPlan, setRenderArtifactsByPlan] = useState<Record<string, RenderArtifactValue[]>>({});
   const [aspectRatio, setAspectRatio] = useState<"16:9" | "9:16" | "1:1">("16:9");
   const [subtitleMode, setSubtitleMode] = useState<"burn_in" | "sidecar">("burn_in");
   const [exportTarget, setExportTarget] = useState<"local" | "youtube" | "tiktok">("local");
   const [compositionCurrentMs, setCompositionCurrentMs] = useState(0);
   const [compositionPlaying, setCompositionPlaying] = useState(false);
+  const [activeVideoSlot, setActiveVideoSlot] = useState<0 | 1>(0);
   const [pendingOutputPreviewId, setPendingOutputPreviewId] = useState<string | null>(null);
   const compositionSegments = useMemo(
     () => buildCompositionSegments(activeOutputPlan?.timeline.clips ?? []),
@@ -687,7 +739,7 @@ export function VideoEditor({
     voiceoverPollRunRef.current += 1;
     voiceoverPollBusyRef.current = false;
     if (voiceoverPollTimerRef.current) {
-      clearInterval(voiceoverPollTimerRef.current);
+      clearTimeout(voiceoverPollTimerRef.current);
       voiceoverPollTimerRef.current = null;
     }
   }, []);
@@ -718,6 +770,21 @@ export function VideoEditor({
     setBgmFadeOutMs(bgm?.fadeOutMs ?? 800);
     setAspectRatio(plan.delivery.aspectRatio);
     setSubtitleMode(plan.delivery.subtitleMode);
+  }, []);
+
+  const rememberRenderArtifacts = useCallback((outputPlanId: string, artifacts: RenderArtifactValue[]) => {
+    const next = { ...renderArtifactsByPlanRef.current, [outputPlanId]: artifacts };
+    renderArtifactsByPlanRef.current = next;
+    setRenderArtifactsByPlan(next);
+    if (outputPlanRef.current?.id === outputPlanId) setRenderArtifacts(artifacts);
+  }, []);
+
+  const forgetRenderArtifacts = useCallback((outputPlanId: string) => {
+    const next = { ...renderArtifactsByPlanRef.current };
+    delete next[outputPlanId];
+    renderArtifactsByPlanRef.current = next;
+    setRenderArtifactsByPlan(next);
+    if (outputPlanRef.current?.id === outputPlanId) setRenderArtifacts([]);
   }, []);
 
   const rebaseLocalOutputPlan = useCallback((serverPlan: OutputPlan, localPlan: OutputPlan) => {
@@ -761,6 +828,7 @@ export function VideoEditor({
   }, [syncOutputPlanState]);
 
   const persistOutputPlan = useCallback(async (snapshot: OutputPlan, sequence: number, editToken: number) => {
+    outputSaveBusyRef.current = true;
     setOutputSaveState("saving");
     try {
       const response = await fetch(`/api/video/output-plans/${encodeURIComponent(snapshot.id)}`, {
@@ -805,6 +873,9 @@ export function VideoEditor({
     } catch (error) {
       setOutputSaveState("error");
       setGenerateError(error instanceof Error ? error.message : "输出方案保存失败");
+      throw error;
+    } finally {
+      outputSaveBusyRef.current = false;
     }
   }, [rebaseLocalOutputPlan, requestVoiceoverGeneration, syncOutputPlanState]);
 
@@ -814,10 +885,12 @@ export function VideoEditor({
     if (outputSaveTimerRef.current) clearTimeout(outputSaveTimerRef.current);
     outputSaveTimerRef.current = setTimeout(() => {
       outputSaveTimerRef.current = null;
-      outputSaveQueueRef.current = outputSaveQueueRef.current.then(async () => {
+      const queuedSave = enqueueOutputSave(outputSaveQueueRef.current, async () => {
         const latest = outputPlanRef.current;
         if (latest?.id === plan.id) await persistOutputPlan(latest, sequence, editToken);
       });
+      outputSaveQueueRef.current = queuedSave;
+      void queuedSave.catch(() => undefined);
     }, 600);
   }, [persistOutputPlan]);
 
@@ -837,18 +910,37 @@ export function VideoEditor({
       redoRef.current = [];
     }
     const next = { ...current, timeline: structuredClone(timeline) };
+    forgetRenderArtifacts(current.id);
+    setRenderMessage(null);
+    setRenderState("idle");
     syncOutputPlanState(next);
     queueOutputSave(next);
-  }, [queueOutputSave, syncOutputPlanState]);
+  }, [forgetRenderArtifacts, queueOutputSave, syncOutputPlanState]);
 
   const applyOutputDelivery = useCallback((delivery: OutputPlan["delivery"]) => {
     const current = outputPlanRef.current;
     if (!current) return;
+    if (
+      current.delivery.aspectRatio !== delivery.aspectRatio ||
+      current.delivery.subtitleMode !== delivery.subtitleMode
+    ) {
+      forgetRenderArtifacts(current.id);
+      setRenderMessage(null);
+      setRenderState("idle");
+    }
     outputLocalEditTokenRef.current += 1;
     const next = { ...current, delivery: structuredClone(delivery) };
     syncOutputPlanState(next);
     queueOutputSave(next);
-  }, [queueOutputSave, syncOutputPlanState]);
+  }, [forgetRenderArtifacts, queueOutputSave, syncOutputPlanState]);
+
+  const invalidateFinalRender = useCallback(() => {
+    const outputPlanId = outputPlanRef.current?.id;
+    if (outputPlanId) forgetRenderArtifacts(outputPlanId);
+    setRenderMessage(null);
+    setRenderProgress(null);
+    setRenderState("idle");
+  }, [forgetRenderArtifacts]);
 
   const resetOutputWorkspace = useCallback(() => {
     outputLoadRunRef.current += 1;
@@ -870,6 +962,7 @@ export function VideoEditor({
     setOutputSaveState("idle");
     setRenderState("idle");
     setRenderMessage(null);
+    setRenderProgress(null);
     setRenderArtifacts([]);
     setBgmTrack(null);
     setBgmUrl("");
@@ -904,12 +997,14 @@ export function VideoEditor({
     setOutputSaveState("idle");
     setRenderState("idle");
     setRenderMessage(null);
-    setRenderArtifacts([]);
+    setRenderArtifacts(renderArtifactsByPlanRef.current[plan.id] ?? []);
     if (!preserveVersions) setOutputVersions([]);
   }, [stopVoiceoverPolling, syncOutputPlanState]);
 
   const resetCampaignOutputState = useCallback(() => {
     resetOutputWorkspace();
+    renderArtifactsByPlanRef.current = {};
+    setRenderArtifactsByPlan({});
     setExtraOutputPlans([]);
     setDeletedOutputIds([]);
   }, [resetOutputWorkspace]);
@@ -1007,13 +1102,18 @@ export function VideoEditor({
     setActiveCampaign(body.campaign);
     setCampaigns((current) => [body.campaign!, ...current.filter((campaign) => campaign.id !== body.campaign!.id)]);
     if (body.campaign.outputs[0]) await loadOutputPlan(body.campaign.outputs[0]);
-    if (body.campaign.status === "needs_review") {
+    if (body.campaign.needsReviewReason === "no_timed_candidates") {
       setGenerateError("当前画像没有足够的可定位候选，请补充字幕、可信资料或重新分析后再生成。");
       return;
     }
     if (!body.campaign.outputs[0]) {
       setGenerateError("未生成可编辑输出，请调整运营策略或补充可用片段后重试。");
       return;
+    }
+    if (body.campaign.needsReviewReason === "narration_generation_failed") {
+      setGenerateError("部分成片的解说生成失败，已保留分镜和片段方案，可在成片编辑中重新生成解说。");
+    } else if (body.campaign.needsReviewReason === "strategy_validation_failed") {
+      setGenerateError("生成的成片数量未达到运营策略要求，已保留可编辑方案。");
     }
     onWorkflowStageRequest?.("edit");
   }, [activeBrief, activeJobId, activePortrait, loadOutputPlan, onWorkflowStageRequest, resetCampaignOutputState]);
@@ -1050,23 +1150,46 @@ export function VideoEditor({
     return () => { cancelled = true; };
   }, [activeJobId, isGenericAsset, loadOutputPlan, resetCampaignOutputState]);
 
+  const voiceoverPollPlanId = activeOutputPlan?.id;
+  const shouldPollVoiceovers = Boolean(
+    activeOutputPlan?.timeline.narration.some(
+      (item) => item.voiceover?.status === "queued" || item.voiceover?.status === "generating",
+    ),
+  );
+
   useEffect(() => {
-    const planId = activeOutputPlan?.id;
-    const shouldPollVoiceovers = Boolean(
-      activeOutputPlan?.timeline.narration.some((item) => item.voiceover?.status === "queued" || item.voiceover?.status === "generating"),
-    );
+    const planId = voiceoverPollPlanId;
     if (!planId || !shouldPollVoiceovers) {
       stopVoiceoverPolling();
       return;
     }
 
     const runId = ++voiceoverPollRunRef.current;
+    let pollAttempt = 0;
+    const scheduleNextPoll = () => {
+      if (runId !== voiceoverPollRunRef.current) return;
+      const delay = voiceoverPollDelay(pollAttempt);
+      pollAttempt += 1;
+      if (delay === null) {
+        setGenerateError("AI 配音生成超时，已停止自动刷新，请点击重试");
+        stopVoiceoverPolling();
+        return;
+      }
+      voiceoverPollTimerRef.current = setTimeout(() => {
+        voiceoverPollTimerRef.current = null;
+        void pollVoiceovers();
+      }, delay);
+    };
     const pollVoiceovers = async () => {
       if (voiceoverPollBusyRef.current) return;
       if (outputPlanRef.current?.id !== planId) return;
-      if (outputSaveTimerRef.current || outputSaveState === "saving") return;
+      if (outputSaveTimerRef.current || outputSaveBusyRef.current) {
+        scheduleNextPoll();
+        return;
+      }
       voiceoverPollBusyRef.current = true;
       const editToken = outputLocalEditTokenRef.current;
+      let stillPending = true;
       try {
         const response = await fetch(`/api/video/output-plans/${encodeURIComponent(planId)}`, { cache: "no-store" });
         if (!response.ok) return;
@@ -1075,27 +1198,67 @@ export function VideoEditor({
         if (runId !== voiceoverPollRunRef.current) return;
         if (outputPlanRef.current?.id !== planId) return;
         if (outputLocalEditTokenRef.current !== editToken) return;
+        const queuedNarrationIds = body.outputPlan.timeline.narration
+          .filter((item) => item.voiceover?.status === "queued")
+          .map((item) => item.id);
+        stillPending = body.outputPlan.timeline.narration.some(
+          (item) => item.voiceover?.status === "queued" || item.voiceover?.status === "generating",
+        );
         syncOutputPlanState(body.outputPlan);
+        if (queuedNarrationIds.length) {
+          const recoveredPlan = await requestVoiceoverGeneration(
+            body.outputPlan.id,
+            body.outputPlan.revision,
+            queuedNarrationIds,
+          );
+          stillPending = recoveredPlan.timeline.narration.some(
+            (item) => item.voiceover?.status === "queued" || item.voiceover?.status === "generating",
+          );
+        }
       } catch {
         // The editor keeps the last known local plan when live polling is unavailable.
       } finally {
         if (runId === voiceoverPollRunRef.current) {
           voiceoverPollBusyRef.current = false;
+          if (stillPending) scheduleNextPoll();
         }
       }
     };
 
-    void pollVoiceovers();
-    voiceoverPollTimerRef.current = setInterval(() => {
-      void pollVoiceovers();
-    }, 1_000);
+    const pendingNarrationIds = activeOutputPlan?.timeline.narration
+      .filter((item) => item.voiceover?.status === "queued" || item.voiceover?.status === "generating")
+      .map((item) => item.id) ?? [];
+    if (outputSaveTimerRef.current || outputSaveBusyRef.current) {
+      scheduleNextPoll();
+    } else {
+      void requestVoiceoverGeneration(
+        planId,
+        outputPlanRef.current?.revision ?? activeOutputPlan?.revision ?? 0,
+        pendingNarrationIds,
+      )
+        .catch((error) => {
+          if (runId === voiceoverPollRunRef.current) {
+            setGenerateError(error instanceof Error ? error.message : "AI 配音恢复失败");
+          }
+        })
+        .finally(() => {
+          if (runId === voiceoverPollRunRef.current) scheduleNextPoll();
+        });
+    }
 
     return () => {
       if (runId === voiceoverPollRunRef.current) {
         stopVoiceoverPolling();
       }
     };
-  }, [activeOutputPlan, outputSaveState, stopVoiceoverPolling, syncOutputPlanState]);
+  }, [
+    activeOutputPlan?.revision,
+    requestVoiceoverGeneration,
+    shouldPollVoiceovers,
+    stopVoiceoverPolling,
+    syncOutputPlanState,
+    voiceoverPollPlanId,
+  ]);
 
   const handleGenerateHighlights = useCallback(async (opts?: {
     force?: boolean;
@@ -1152,8 +1315,9 @@ export function VideoEditor({
   const handleSeek = useCallback((ms: number) => {
     setCurrentMs(ms);
     playerRef.current?.seekTo(ms / 1000, true);
-    if (videoRef.current) {
-      videoRef.current.currentTime = ms / 1000;
+    const video = activeVideoSlotRef.current === 0 ? videoRef.current : standbyVideoRef.current;
+    if (video) {
+      video.currentTime = ms / 1000;
     }
   }, []);
 
@@ -1164,10 +1328,12 @@ export function VideoEditor({
       if (play) playerRef.current.playVideo();
       return;
     }
-    if (videoRef.current) {
-      videoRef.current.currentTime = ms / 1000;
+    const video = activeVideoSlotRef.current === 0 ? videoRef.current : standbyVideoRef.current;
+    if (video) {
+      video.currentTime = ms / 1000;
       if (play) {
-        const playback = videoRef.current.play();
+        video.muted = false;
+        const playback = video.play();
         void playback?.catch(() => {});
       }
     }
@@ -1185,30 +1351,46 @@ export function VideoEditor({
     }
 
     const volume = Math.max(0, Math.min(1, plan.timeline.audio.voiceoverVolume));
-    const speed = plan.timeline.audio.voice?.speed ?? 1;
     plan.timeline.narration.forEach((item) => {
       const audio = compositionVoiceoverRefs.current.get(item.id);
       if (!audio) return;
-      const active = item.voiceover?.status === "ready" && outputMs >= item.startMs && outputMs < item.endMs;
-      if (!active) {
+      if (item.voiceover?.status !== "ready") {
         audio.pause();
         return;
       }
 
-      const expectedTime = Math.max(0, (outputMs - item.startMs) / 1_000);
       audio.volume = volume;
-      audio.playbackRate = speed;
-      if (Math.abs(audio.currentTime - expectedTime) > 0.3) {
+      // The configured speed is already applied when the TTS file is generated.
+      const playbackRate = item.voiceover.playbackRate ?? 1;
+      audio.playbackRate = playbackRate;
+      const decision = decideCompositionVoiceoverSync({
+        outputMs,
+        startMs: item.startMs + (item.voiceover.startOffsetMs ?? 0),
+        endMs: item.endMs,
+        currentTimeSec: audio.currentTime,
+        durationSec: Number.isFinite(audio.duration) && audio.duration > 0
+          ? audio.duration
+          : item.voiceover.durationMs
+            ? item.voiceover.durationMs / 1_000
+            : 0,
+        ended: audio.ended,
+        paused: audio.paused,
+        play,
+        playbackRate,
+      });
+      if (decision.shouldPause) {
+        audio.pause();
+        return;
+      }
+      if (decision.seekTimeSec !== undefined) {
         try {
-          audio.currentTime = expectedTime;
+          audio.currentTime = decision.seekTimeSec;
         } catch {
           // Metadata may still be loading; the next preview tick will synchronize it.
         }
       }
-      if (play && audio.paused) {
+      if (decision.shouldPlay) {
         void audio.play().catch(() => {});
-      } else if (!play) {
-        audio.pause();
       }
     });
   }, [pauseCompositionVoiceovers]);
@@ -1218,6 +1400,7 @@ export function VideoEditor({
     setCompositionPlaying(false);
     playerRef.current?.pauseVideo();
     videoRef.current?.pause();
+    standbyVideoRef.current?.pause();
     pauseCompositionVoiceovers();
     if (clipStopRef.current) {
       clearInterval(clipStopRef.current);
@@ -1234,12 +1417,26 @@ export function VideoEditor({
     const mapped = compositionPositionToSource(compositionSegments, fromOutputMs);
     if (!mapped) return;
     if (clipStopRef.current) clearInterval(clipStopRef.current);
-    compositionPlaybackRef.current = { segments: compositionSegments, index: mapped.segmentIndex };
+    compositionPlaybackRef.current = {
+      segments: compositionSegments,
+      index: mapped.segmentIndex,
+      awaitingSourceMs: mapped.sourceMs,
+    };
+    compositionCurrentMsRef.current = mapped.outputMs;
     setCompositionCurrentMs(mapped.outputMs);
     setSelectedClipId(mapped.clipId);
     setCompositionPlaying(true);
     const originalVolume = Math.max(0, Math.min(1, outputPlanRef.current?.timeline.audio.originalVolume ?? 1));
-    if (videoRef.current) videoRef.current.volume = originalVolume;
+    const activeVideo = activeVideoSlotRef.current === 0 ? videoRef.current : standbyVideoRef.current;
+    const standbyVideo = activeVideoSlotRef.current === 0 ? standbyVideoRef.current : videoRef.current;
+    if (activeVideo) {
+      activeVideo.volume = originalVolume;
+      activeVideo.muted = false;
+    }
+    const firstNext = compositionSegments[mapped.segmentIndex + 1];
+    if (standbyVideo && firstNext) {
+      prepareStandbyVideo(standbyVideo, firstNext.sourceStartMs, originalVolume);
+    }
     playerRef.current?.setVolume?.(originalVolume * 100);
     syncCompositionVoiceover(mapped.outputMs, true);
     seekSource(mapped.sourceMs, true);
@@ -1248,13 +1445,26 @@ export function VideoEditor({
       if (!playback) return;
       const segment = playback.segments[playback.index];
       if (!segment) return;
+      const currentVideo = activeVideoSlotRef.current === 0 ? videoRef.current : standbyVideoRef.current;
       const sourceMs = Math.round(
         playerRef.current
           ? (playerRef.current.getCurrentTime() ?? 0) * 1000
-          : (videoRef.current?.currentTime ?? 0) * 1000,
+          : (currentVideo?.currentTime ?? 0) * 1000,
       );
       setCurrentMs(sourceMs);
-      const outputMs = sourcePositionToComposition(playback.segments, segment.clipId, sourceMs) ?? segment.outputStartMs;
+      if (playback.awaitingSourceMs !== undefined) {
+        const sourceReady = Math.abs(sourceMs - playback.awaitingSourceMs) <= 750
+          && !(currentVideo?.seeking);
+        if (!sourceReady) {
+          syncCompositionVoiceover(compositionCurrentMsRef.current, true);
+          return;
+        }
+        playback.awaitingSourceMs = undefined;
+      }
+      const mappedOutputMs = sourcePositionToComposition(playback.segments, segment.clipId, sourceMs)
+        ?? segment.outputStartMs;
+      const outputMs = Math.max(compositionCurrentMsRef.current, mappedOutputMs);
+      compositionCurrentMsRef.current = outputMs;
       setCompositionCurrentMs(outputMs);
       syncCompositionVoiceover(outputMs, true);
       if (sourceMs < segment.sourceEndMs) return;
@@ -1262,15 +1472,42 @@ export function VideoEditor({
       if (!next) {
         playerRef.current?.pauseVideo();
         videoRef.current?.pause();
+        standbyVideoRef.current?.pause();
+        compositionCurrentMsRef.current = segment.outputEndMs;
         setCompositionCurrentMs(segment.outputEndMs);
         stopCompositionPreview();
         return;
       }
+      if (!playerRef.current && currentVideo) {
+        const nextVideo = activeVideoSlotRef.current === 0 ? standbyVideoRef.current : videoRef.current;
+        compositionSwitchingVideoRef.current = true;
+        if (!nextVideo || !activatePreparedVideo(currentVideo, nextVideo, next.sourceStartMs, originalVolume)) {
+          currentVideo.pause();
+          syncCompositionVoiceover(compositionCurrentMsRef.current, false);
+          window.setTimeout(() => {
+            compositionSwitchingVideoRef.current = false;
+          }, 0);
+          return;
+        }
+        const nextSlot: 0 | 1 = activeVideoSlotRef.current === 0 ? 1 : 0;
+        activeVideoSlotRef.current = nextSlot;
+        setActiveVideoSlot(nextSlot);
+        const following = playback.segments[playback.index + 2];
+        if (following) {
+          prepareStandbyVideo(currentVideo, following.sourceStartMs, originalVolume);
+        }
+        window.setTimeout(() => {
+          compositionSwitchingVideoRef.current = false;
+        }, 0);
+      } else {
+        seekSource(next.sourceStartMs, true);
+      }
       playback.index += 1;
+      playback.awaitingSourceMs = undefined;
       setSelectedClipId(next.clipId);
+      compositionCurrentMsRef.current = next.outputStartMs;
       setCompositionCurrentMs(next.outputStartMs);
       syncCompositionVoiceover(next.outputStartMs, true);
-      seekSource(next.sourceStartMs, true);
     }, 120);
   }, [compositionSegments, seekSource, stopCompositionPreview, syncCompositionVoiceover]);
 
@@ -1278,6 +1515,7 @@ export function VideoEditor({
     const mapped = compositionPositionToSource(compositionSegments, outputMs);
     if (!mapped) return;
     stopCompositionPreview();
+    compositionCurrentMsRef.current = mapped.outputMs;
     setCompositionCurrentMs(mapped.outputMs);
     setSelectedClipId(mapped.clipId);
     syncCompositionVoiceover(mapped.outputMs, false);
@@ -1305,15 +1543,16 @@ export function VideoEditor({
       }, 160);
       return;
     }
-    if (videoRef.current) {
-      videoRef.current.currentTime = clip.startMs / 1000;
-      const playback = videoRef.current.play();
+    const video = activeVideoSlotRef.current === 0 ? videoRef.current : standbyVideoRef.current;
+    if (video) {
+      video.currentTime = clip.startMs / 1000;
+      const playback = video.play();
       void playback?.catch(() => {});
       clipStopRef.current = setInterval(() => {
-        const current = Math.round((videoRef.current?.currentTime ?? 0) * 1000);
+        const current = Math.round((video.currentTime ?? 0) * 1000);
         setCurrentMs(current);
         if (current >= clip.endMs) {
-          videoRef.current?.pause();
+          video.pause();
           if (clipStopRef.current) clearInterval(clipStopRef.current);
         }
       }, 160);
@@ -1539,7 +1778,10 @@ export function VideoEditor({
         if (pending) {
           const sequence = ++outputSaveSequenceRef.current;
           const editToken = outputLocalEditTokenRef.current;
-          outputSaveQueueRef.current = outputSaveQueueRef.current.then(() => persistOutputPlan(pending, sequence, editToken));
+          outputSaveQueueRef.current = enqueueOutputSave(
+            outputSaveQueueRef.current,
+            () => persistOutputPlan(pending, sequence, editToken),
+          );
         }
       }
       await outputSaveQueueRef.current;
@@ -1565,6 +1807,123 @@ export function VideoEditor({
       setNarrationRewriteBusy(false);
     }
   }, [persistOutputPlan, requestVoiceoverGeneration, syncOutputPlanState]);
+
+  const regeneratePublication = useCallback(async () => {
+    setPublicationGenerationBusy(true);
+    setGenerateError(null);
+    try {
+      if (outputSaveTimerRef.current) {
+        clearTimeout(outputSaveTimerRef.current);
+        outputSaveTimerRef.current = null;
+        const pending = outputPlanRef.current;
+        if (pending) {
+          const sequence = ++outputSaveSequenceRef.current;
+          const editToken = outputLocalEditTokenRef.current;
+          outputSaveQueueRef.current = enqueueOutputSave(
+            outputSaveQueueRef.current,
+            () => persistOutputPlan(pending, sequence, editToken),
+          );
+        }
+      }
+      await outputSaveQueueRef.current;
+      const current = outputPlanRef.current;
+      if (!current) return;
+      const requestedPlanId = current.id;
+      const response = await fetch(
+        `/api/video/output-plans/${encodeURIComponent(requestedPlanId)}/publication`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ expectedRevision: current.revision }),
+        },
+      );
+      const body = await response.json() as { outputPlan?: OutputPlan; error?: string };
+      if (!response.ok || !body.outputPlan) throw new Error(body.error ?? "发布内容生成失败");
+      if (outputPlanRef.current?.id !== requestedPlanId) return;
+      syncOutputPlanState(body.outputPlan);
+    } catch (error) {
+      setGenerateError(error instanceof Error ? error.message : "发布内容生成失败");
+    } finally {
+      setPublicationGenerationBusy(false);
+    }
+  }, [persistOutputPlan, syncOutputPlanState]);
+
+  const switchOutputLanguage = useCallback(async (language: OutputLanguage) => {
+    const current = outputPlanRef.current;
+    if (!current || current.activeLanguage === language) return;
+    const runId = ++languageSwitchRunRef.current;
+    stopVoiceoverPolling();
+    setLanguageSwitchBusy(true);
+    setGenerateError(null);
+    try {
+      if (outputSaveTimerRef.current) {
+        clearTimeout(outputSaveTimerRef.current);
+        outputSaveTimerRef.current = null;
+        const pending = outputPlanRef.current;
+        if (pending) {
+          const sequence = ++outputSaveSequenceRef.current;
+          const editToken = outputLocalEditTokenRef.current;
+          outputSaveQueueRef.current = enqueueOutputSave(
+            outputSaveQueueRef.current,
+            () => persistOutputPlan(pending, sequence, editToken),
+          );
+        }
+      }
+      await outputSaveQueueRef.current;
+      const latest = outputPlanRef.current;
+      if (!latest || latest.activeLanguage === language) return;
+      const requestedPlanId = latest.id;
+      const response = await fetch(`/api/video/output-plans/${encodeURIComponent(requestedPlanId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expectedRevision: latest.revision,
+          activeLanguage: language,
+        }),
+      });
+      const body = await response.json() as { outputPlan?: OutputPlan; error?: string };
+      if (!response.ok || !body.outputPlan) throw new Error(body.error ?? "成片语言切换失败");
+      if (
+        runId !== languageSwitchRunRef.current
+        || outputPlanRef.current?.id !== requestedPlanId
+      ) return;
+      syncOutputPlanState(body.outputPlan);
+      invalidateFinalRender();
+      let synchronizedPlan = body.outputPlan;
+      let publicationError: Error | null = null;
+      const publicationResponse = await fetch(
+        `/api/video/output-plans/${encodeURIComponent(requestedPlanId)}/publication`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ expectedRevision: synchronizedPlan.revision }),
+        },
+      );
+      const publicationBody = await publicationResponse.json() as { outputPlan?: OutputPlan; error?: string };
+      if (!publicationResponse.ok || !publicationBody.outputPlan) {
+        publicationError = new Error(publicationBody.error ?? "成片语言已切换，但发布内容同步失败");
+      } else if (
+        runId === languageSwitchRunRef.current
+        && outputPlanRef.current?.id === requestedPlanId
+      ) {
+        synchronizedPlan = publicationBody.outputPlan;
+        syncOutputPlanState(synchronizedPlan);
+      }
+      const queuedNarrationIds = synchronizedPlan.timeline.narration
+        .filter((item) => item.voiceover?.status === "queued")
+        .map((item) => item.id);
+      if (queuedNarrationIds.length) {
+        await requestVoiceoverGeneration(synchronizedPlan.id, synchronizedPlan.revision, queuedNarrationIds);
+      }
+      if (publicationError) throw publicationError;
+    } catch (error) {
+      if (runId === languageSwitchRunRef.current) {
+        setGenerateError(error instanceof Error ? error.message : "成片语言切换失败");
+      }
+    } finally {
+      if (runId === languageSwitchRunRef.current) setLanguageSwitchBusy(false);
+    }
+  }, [invalidateFinalRender, persistOutputPlan, requestVoiceoverGeneration, stopVoiceoverPolling, syncOutputPlanState]);
 
   const handleConfirmationChange = useCallback((confirmation: unknown) => {
     setEntityConfirmed(Boolean(confirmation));
@@ -1615,6 +1974,7 @@ export function VideoEditor({
     onWorkflowStateChange,
     slicesReady,
     videoId,
+    activeOutputPlan?.revision,
   ]);
 
   function buildCompositionPayload() {
@@ -1680,29 +2040,51 @@ export function VideoEditor({
     if (!enabled.length) return;
     setRenderState("saving");
     setRenderMessage(null);
-    setRenderArtifacts([]);
+    setRenderProgress({ stage: "queued", progress: 0 });
+    if (!isGenericAsset) setRenderArtifacts([]);
     try {
-      if (isGenericAsset && activeOutputPlan) {
+      if (isGenericAsset) {
+        if (outputSaveTimerRef.current) {
+          clearTimeout(outputSaveTimerRef.current);
+          outputSaveTimerRef.current = null;
+          const pending = outputPlanRef.current;
+          if (pending) {
+            const sequence = ++outputSaveSequenceRef.current;
+            const editToken = outputLocalEditTokenRef.current;
+            outputSaveQueueRef.current = enqueueOutputSave(
+              outputSaveQueueRef.current,
+              () => persistOutputPlan(pending, sequence, editToken),
+            );
+          }
+        }
+        await outputSaveQueueRef.current;
+        const current = outputPlanRef.current;
+        if (!current) throw new Error("当前没有可渲染的成片方案");
         const response = await fetch("/api/video/renders", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ outputPlanId: activeOutputPlan.id, expectedRevision: activeOutputPlan.revision, aspectRatio, subtitleMode })
+          body: JSON.stringify({ outputPlanId: current.id, expectedRevision: current.revision, aspectRatio, subtitleMode })
         });
-        const queued = await response.json() as { job?: { id: string; status: string }; error?: string };
+        const queued = await response.json() as { job?: Pick<RenderJob, "id" | "status">; error?: string };
         if (!response.ok || !queued.job) throw new Error(queued.error ?? "渲染任务创建失败");
         for (let attempt = 0; attempt < 300; attempt += 1) {
           const statusResponse = await fetch(`/api/video/renders/${encodeURIComponent(queued.job.id)}`);
           const status = await statusResponse.json() as {
-            job?: { status: string; progress: number; error?: string; voiceoverStatus?: "ready" | "degraded" | "failed"; voiceoverReason?: string };
+            job?: Pick<RenderJob, "status" | "stage" | "progress" | "error" | "voiceoverStatus" | "voiceoverReason">;
             artifact?: RenderArtifactValue | null;
             artifacts?: RenderArtifactValue[];
           };
           if (!statusResponse.ok || !status.job) throw new Error("渲染状态读取失败");
+          setRenderProgress({ stage: status.job.stage, progress: status.job.progress });
           if (status.job.status === "completed" && status.artifact) {
-            setRenderArtifacts(status.artifacts?.length ? status.artifacts : [status.artifact]);
+            rememberRenderArtifacts(
+              current.id,
+              status.artifacts?.length ? status.artifacts : [status.artifact],
+            );
             setRenderState("saved");
             const voiceoverNote = status.job.voiceoverStatus === "degraded" ? " · TTS 不可用，已保留原声" : status.job.voiceoverStatus === "failed" ? " · 部分配音失败" : "";
             setRenderMessage(`MP4 已生成 · ${status.artifact.width}×${status.artifact.height}${voiceoverNote}`);
+            onWorkflowStageRequest?.("publish");
             return;
           }
           if (status.job.status === "failed" || status.job.status === "cancelled") throw new Error(status.job.error ?? "渲染未完成");
@@ -1719,14 +2101,91 @@ export function VideoEditor({
       const body = await res.json() as { outputPath?: string; error?: string };
       if (!res.ok) throw new Error(body.error ?? "渲染失败");
       setRenderState("saved");
+      setRenderProgress({ stage: "completed", progress: 1 });
       setRenderMessage(body.outputPath ? `已输出：${body.outputPath}` : "MP4 渲染完成");
       setTimeout(() => setRenderState("idle"), 3000);
     } catch (error) {
       setRenderState("error");
+      setRenderProgress((current) => ({ stage: "failed", progress: current?.progress ?? 0 }));
       setRenderMessage(error instanceof Error ? error.message : "渲染失败");
       setTimeout(() => setRenderState("idle"), 3000);
     }
-  }, [activeOutputPlan, videoId, clips, bgmTrack, aspectRatio, exportTarget, isGenericAsset, subtitleMode]);
+  }, [videoId, clips, bgmTrack, aspectRatio, exportTarget, isGenericAsset, onWorkflowStageRequest, persistOutputPlan, rememberRenderArtifacts, subtitleMode]);
+
+  useEffect(() => {
+    if (!isGenericAsset || !activeOutputPlan) return;
+    let cancelled = false;
+    const planId = activeOutputPlan.id;
+    const revision = activeOutputPlan.revision;
+    void fetch(`/api/video/renders?outputPlanId=${encodeURIComponent(planId)}`, { cache: "no-store" })
+      .then(async (response) => response.ok ? response.json() : Promise.reject(new Error("Render history unavailable")))
+      .then(async (body: { renders?: Array<{ id: string; status: string; outputPlanRevision: number }> }) => {
+        const completed = body.renders?.find((item) => (
+          item.status === "completed" && item.outputPlanRevision === revision
+        ));
+        if (!completed) return null;
+        const response = await fetch(`/api/video/renders/${encodeURIComponent(completed.id)}`, { cache: "no-store" });
+        if (!response.ok) return null;
+        return response.json() as Promise<{
+          artifact?: RenderArtifactValue | null;
+          artifacts?: RenderArtifactValue[];
+        }>;
+      })
+      .then((body) => {
+        if (cancelled || !body?.artifact) return;
+        const restored = body.artifacts?.length ? body.artifacts : [body.artifact];
+        if (!restored.some((artifact) => artifact.kind === "video" && artifact.outputPlanRevision === revision)) return;
+        rememberRenderArtifacts(planId, restored);
+        setRenderState("saved");
+        setRenderProgress({ stage: "completed", progress: 1 });
+        setRenderMessage(`最终成片已恢复 · ${body.artifact.width}×${body.artifact.height}`);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [activeOutputPlan?.id, activeOutputPlan?.revision, isGenericAsset, rememberRenderArtifacts]);
+
+  useEffect(() => {
+    if (!isGenericAsset || workflowStage !== "publish" || !activeJobId) return;
+    let cancelled = false;
+    void fetch(`/api/video/renders?jobId=${encodeURIComponent(activeJobId)}`, { cache: "no-store" })
+      .then(async (response) => response.ok ? response.json() : Promise.reject(new Error("Render history unavailable")))
+      .then(async (body: {
+        renders?: Array<{
+          id: string;
+          outputPlanId: string;
+          status: string;
+          updatedAt: string;
+        }>;
+      }) => {
+        const latestByPlan = new Map<string, { id: string; updatedAt: string }>();
+        for (const render of [...(body.renders ?? [])].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) {
+          if (render.status === "completed" && !latestByPlan.has(render.outputPlanId)) {
+            latestByPlan.set(render.outputPlanId, render);
+          }
+        }
+        return Promise.all([...latestByPlan.entries()].map(async ([outputPlanId, render]) => {
+          const response = await fetch(`/api/video/renders/${encodeURIComponent(render.id)}`, { cache: "no-store" });
+          if (!response.ok) return null;
+          const detail = await response.json() as {
+            artifact?: RenderArtifactValue | null;
+            artifacts?: RenderArtifactValue[];
+          };
+          if (!detail.artifact) return null;
+          return {
+            outputPlanId,
+            artifacts: detail.artifacts?.length ? detail.artifacts : [detail.artifact],
+          };
+        }));
+      })
+      .then((renders) => {
+        if (cancelled) return;
+        for (const render of renders) {
+          if (render) rememberRenderArtifacts(render.outputPlanId, render.artifacts);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [activeJobId, isGenericAsset, rememberRenderArtifacts, workflowStage]);
 
   // Load history once on mount
   useEffect(() => {
@@ -1806,6 +2265,12 @@ export function VideoEditor({
       };
     }),
   ];
+  const finalRenderPreviewItems = outputPreviewItems.flatMap((item) => {
+    const video = renderArtifactsByPlan[item.id]?.find((artifact) => artifact.kind === "video");
+    return video
+      ? [{ ...item, videoUrl: video.downloadUrl, durationMs: video.durationMs }]
+      : [];
+  });
   const selectOutputPreview = useCallback((outputId: string) => {
     const campaignOutput = activeCampaign?.outputs.find((output) => output.id === outputId);
     const copiedOutput = extraOutputPlans.find((output) => output.id === outputId);
@@ -1822,6 +2287,22 @@ export function VideoEditor({
     }
     applyLoadedOutputPlan(copiedOutput!);
   }, [activeCampaign, activeOutputPlan?.id, applyLoadedOutputPlan, extraOutputPlans, loadOutputPlan, startCompositionPreview]);
+
+  const selectFinalRenderPreview = useCallback((outputId: string) => {
+    const artifacts = renderArtifactsByPlanRef.current[outputId];
+    if (!artifacts?.some((artifact) => artifact.kind === "video")) return;
+    if (activeOutputPlan?.id === outputId) {
+      setRenderArtifacts(artifacts);
+      return;
+    }
+    const campaignOutput = activeCampaign?.outputs.find((output) => output.id === outputId);
+    const copiedOutput = extraOutputPlans.find((output) => output.id === outputId);
+    if (campaignOutput) {
+      void loadOutputPlan(campaignOutput);
+    } else if (copiedOutput) {
+      applyLoadedOutputPlan(copiedOutput);
+    }
+  }, [activeCampaign, activeOutputPlan?.id, applyLoadedOutputPlan, extraOutputPlans, loadOutputPlan]);
 
   useEffect(() => {
     if (!pendingOutputPreviewId || activeOutputPlan?.id !== pendingOutputPreviewId || !compositionSegments.length) return;
@@ -1859,24 +2340,78 @@ export function VideoEditor({
   const regenerateLabel = isGenericAsset ? "重新分析" : "重新生成高光";
   const showsStage = (target: VideoOpsStage) => !usesStagedWorkflow || workflowStage === target;
   const showEditingTools = !usesStagedWorkflow || workflowStage === "edit";
+  const showFinalRender = usesStagedWorkflow && workflowStage === "publish";
   const showTimeline = showEditingTools || isSourceSliceTimeline;
+  const finalVideoArtifact = renderArtifacts.find((artifact) => artifact.kind === "video");
+  const subtitlePreviewCues = useMemo(
+    () => activeOutputPlan ? narrationCaptions({ timeline: activeOutputPlan.timeline }) : [],
+    [activeOutputPlan],
+  );
+  const activeSubtitlePreview = subtitlePreviewCues.find(
+    (caption) => compositionCurrentMs >= caption.startMs && compositionCurrentMs < caption.endMs,
+  );
+  const activeSubtitleAppearance = activeOutputPlan?.timeline.subtitleStyle ?? {
+    preset: "clean" as const,
+    fontColor: "#FFFFFF",
+    backgroundColor: "#000000",
+    position: "bottom" as const,
+    fontSize: 46,
+    effect: "outline" as const,
+    marginV: 72,
+  };
+  const subtitlePreviewEffect = activeSubtitleAppearance.effect ?? "outline";
+  const subtitlePreviewStyle: React.CSSProperties = {
+    color: activeSubtitleAppearance.fontColor,
+    fontSize: `${Math.max(16, Math.round((activeSubtitleAppearance.fontSize ?? 46) * 0.65))}px`,
+    backgroundColor: subtitlePreviewEffect === "background"
+      ? activeSubtitleAppearance.backgroundColor
+      : "transparent",
+    textShadow: subtitlePreviewEffect === "outline"
+      ? `-1px -1px 0 ${activeSubtitleAppearance.backgroundColor}, 1px -1px 0 ${activeSubtitleAppearance.backgroundColor}, -1px 1px 0 ${activeSubtitleAppearance.backgroundColor}, 1px 1px 0 ${activeSubtitleAppearance.backgroundColor}`
+      : subtitlePreviewEffect === "shadow"
+        ? `0 3px 6px ${activeSubtitleAppearance.backgroundColor}`
+        : "none",
+    ["--subtitle-preview-margin" as string]: `${Math.max(12, Math.round((activeSubtitleAppearance.marginV ?? 72) * 0.45))}px`,
+  };
 
   return (
     <div className={`videoops-editor-root${usesStagedWorkflow ? " is-embedded" : ""}${showEditingTools ? " is-editing" : ""}${isSourceSliceTimeline ? " is-slicing" : ""}`} style={s.root}>
       <VideoEditorToolbar
         title={videoId}
         metadata={`${contentType} / ${objective} / ${targetPlatform} / ${toolbarEnabledCount} 个启用片段 / ${toolbarEnabledSec}s`}
-        primaryAction={!isGenericAsset && (!usesStagedWorkflow || workflowStage === "edit") ? <button
-          style={{
-            ...s.generateBtn,
-            opacity: generating ? 0.55 : 1,
-            cursor: generating ? "not-allowed" : "pointer"
-          }}
-          onClick={() => handleGenerateHighlights()}
-          disabled={generating}
-        >
-          {generating ? "生成中…" : generateLabel}
-        </button> : null}
+        primaryAction={isGenericAsset && usesStagedWorkflow && workflowStage === "edit" ? (
+          <button
+            style={s.generateBtn}
+            onClick={() => onWorkflowStageRequest?.("publish")}
+            disabled={!enabledClips.length || outputSaveState === "saving"}
+          >
+            进入发布
+          </button>
+        ) : isGenericAsset && usesStagedWorkflow && workflowStage === "publish" ? (
+          <button
+            style={s.generateBtn}
+            onClick={() => void handleRender()}
+            disabled={!enabledClips.length || renderState === "saving" || outputSaveState === "saving"}
+          >
+            {renderState === "saving"
+              ? "正在生成最终成片..."
+              : finalVideoArtifact
+                ? "重新生成最终成片"
+                : "生成最终成片"}
+          </button>
+        ) : !isGenericAsset && (!usesStagedWorkflow || workflowStage === "edit") ? (
+          <button
+            style={{
+              ...s.generateBtn,
+              opacity: generating ? 0.55 : 1,
+              cursor: generating ? "not-allowed" : "pointer"
+            }}
+            onClick={() => handleGenerateHighlights()}
+            disabled={generating}
+          >
+            {generating ? "生成中…" : generateLabel}
+          </button>
+        ) : null}
         actions={<>
         {!isGenericAsset ? (
           <button
@@ -2040,12 +2575,27 @@ export function VideoEditor({
           )}
         </VideoClipBin> : null}
 
-        <main className="videoops-editor-viewer" style={s.playerWrap} aria-label="源视频播放器">
+        <main className="videoops-editor-viewer" style={s.playerWrap} aria-label={showFinalRender ? "最终成片播放器" : "源视频播放器"}>
           {generateError && (
             <div style={s.generateError}>{generateError}</div>
           )}
-          <div className="videoops-preview-frame" style={s.previewFrame}>
-            {isYoutubeSource ? (
+          <div className={`videoops-preview-frame${showFinalRender ? " is-final-render" : ""}`} style={s.previewFrame}>
+            {showFinalRender ? (
+              finalVideoArtifact ? (
+                <video
+                  aria-label="最终成片预览"
+                  controls
+                  preload="metadata"
+                  src={finalVideoArtifact.downloadUrl}
+                  className="videoops-final-render-video"
+                />
+              ) : (
+                <div className="videoops-final-render-empty">
+                  <strong>最终成片尚未生成</strong>
+                  <p>生成最终成片后，可在这里检查画面、字幕、配音和 BGM。</p>
+                </div>
+              )
+            ) : isYoutubeSource ? (
               <div ref={containerRef} style={s.playerContainer} />
             ) : assetPreview ? (
               assetPreview.playbackKind === "iframe" ? (
@@ -2062,9 +2612,13 @@ export function VideoEditor({
                   label="视频预览"
                   title={videoId}
                   videoRef={videoRef}
+                  standbyVideoRef={standbyVideoRef}
+                  activeVideoSlot={activeVideoSlot}
                   onTimeUpdate={setCurrentMs}
                   onPause={() => {
-                    if (compositionPlaybackRef.current) stopCompositionPreview();
+                    if (compositionPlaybackRef.current && !compositionSwitchingVideoRef.current) {
+                      stopCompositionPreview();
+                    }
                   }}
                 />
               )
@@ -2079,8 +2633,25 @@ export function VideoEditor({
                 </p>
               </div>
             )}
+            {showEditingTools && activeSubtitlePreview ? (
+              <div
+                aria-label="字幕实时预览"
+                className={`videoops-subtitle-preview is-${activeSubtitleAppearance.position}`}
+                style={subtitlePreviewStyle}
+              >
+                {activeSubtitlePreview.text}
+              </div>
+            ) : null}
           </div>
-          {activeOutputPlan?.timeline.narration
+          {showFinalRender && finalRenderPreviewItems.length ? (
+            <OutputPreviewStrip
+              mode="renders"
+              items={finalRenderPreviewItems}
+              activeId={activeOutputPlan?.id}
+              onSelect={selectFinalRenderPreview}
+            />
+          ) : null}
+          {!showFinalRender ? activeOutputPlan?.timeline.narration
             .filter((item) => item.voiceover?.status === "ready")
             .map((item) => (
               <audio
@@ -2093,7 +2664,7 @@ export function VideoEditor({
                   else compositionVoiceoverRefs.current.delete(item.id);
                 }}
               />
-            ))}
+            )) : null}
           {isGenericAsset && showEditingTools && outputPreviewItems.length ? (
             <OutputPreviewStrip
               items={outputPreviewItems}
@@ -2107,7 +2678,11 @@ export function VideoEditor({
         <VideoEditorInspector
           editing={showEditingTools}
           campaignMode={isGenericAsset}
-          renderPanel={(tab) => <VideoEditorOutputPanel
+          renderPanel={(tab) => <fieldset
+            disabled={languageSwitchBusy}
+            aria-busy={languageSwitchBusy}
+            style={{ border: 0, margin: 0, minWidth: 0, padding: 0 }}
+          ><VideoEditorOutputPanel
             tab={tab}
             plan={activeOutputPlan}
             subtitleText={subtitleText}
@@ -2117,9 +2692,6 @@ export function VideoEditor({
             bgmVolume={bgmVolume}
             aspectRatio={aspectRatio}
             subtitleMode={subtitleMode}
-            renderBusy={renderState === "saving"}
-            renderMessage={renderMessage}
-            artifacts={renderArtifacts}
             onSubtitleTextChange={setSubtitleText}
             onSubtitleStyleChange={(value) => {
               setSubtitleStyle(value);
@@ -2142,16 +2714,13 @@ export function VideoEditor({
             onDeleteSubtitle={(id) => applyOutputTimeline(deleteSubtitle(outputPlanRef.current!.timeline, id))}
             onNarrationTextChange={setNarrationText}
             onAddNarration={addOutputNarration}
-            onUpdateNarration={(id, text) => applyOutputTimeline({
-              ...outputPlanRef.current!.timeline,
-              narration: outputPlanRef.current!.timeline.narration.map((item) => (
-                item.id === id
-                  ? { ...item, text, voiceover: { status: "queued" as const } }
-                  : item
-              )),
-            })}
+            onUpdateNarration={(id, text) => applyOutputTimeline(
+              updateNarration(outputPlanRef.current!.timeline, id, { text }),
+            )}
             onDeleteNarration={(id) => applyOutputTimeline(deleteNarration(outputPlanRef.current!.timeline, id))}
             onVoiceoverVolumeChange={(value) => applyOutputTimeline(updateAudio(outputPlanRef.current!.timeline, { voiceoverVolume: value }))}
+            onLanguageChange={(value) => void switchOutputLanguage(value)}
+            languageSwitchBusy={languageSwitchBusy}
             onVoiceSettingsChange={(value) => {
               const current = outputPlanRef.current!;
               applyOutputTimeline({
@@ -2179,10 +2748,52 @@ export function VideoEditor({
             }}
             onAspectRatioChange={(value) => { setAspectRatio(value); if (outputPlanRef.current) applyOutputDelivery({ ...outputPlanRef.current.delivery, aspectRatio: value }); }}
             onSubtitleModeChange={(value) => { setSubtitleMode(value); if (outputPlanRef.current) applyOutputDelivery({ ...outputPlanRef.current.delivery, subtitleMode: value }); }}
-            onDeliveryChange={applyOutputDelivery}
-            onRender={() => void handleRender()}
-          />}
+          /></fieldset>}
         >
+          {isGenericAsset && showsStage("publish") && activeOutputPlan ? (
+            <>
+              <section className="videoops-property-panel videoops-final-review-panel" aria-label="最终成片">
+                <div className="videoops-property-heading">
+                  <span>最终成片</span>
+                  <strong>{finalVideoArtifact ? "已生成，可预览" : "等待生成"}</strong>
+                  <small>发布前检查画面、字幕、配音和 BGM。</small>
+                </div>
+                {renderState === "saving" && renderProgress ? (
+                  <div className="videoops-final-render-progress">
+                    <div>
+                      <span>{renderProgressLabel(renderProgress.stage)}</span>
+                      <strong>{Math.round(Math.max(0, Math.min(1, renderProgress.progress)) * 100)}%</strong>
+                    </div>
+                    <progress
+                      aria-label="最终成片生成进度"
+                      max={100}
+                      value={Math.round(Math.max(0, Math.min(1, renderProgress.progress)) * 100)}
+                    />
+                  </div>
+                ) : null}
+                {finalVideoArtifact ? (
+                  <div className="videoops-final-render-facts">
+                    <div><span>画面</span><strong>{finalVideoArtifact.width}×{finalVideoArtifact.height}</strong></div>
+                    <div><span>时长</span><strong>{Math.round(finalVideoArtifact.durationMs / 100) / 10}s</strong></div>
+                    <div><span>大小</span><strong>{Math.max(0.1, finalVideoArtifact.sizeBytes / 1024 / 1024).toFixed(1)} MB</strong></div>
+                  </div>
+                ) : null}
+                {renderMessage ? <p>{renderMessage}</p> : null}
+                <div className="videoops-property-actions">
+                  <button type="button" onClick={() => onWorkflowStageRequest?.("edit")}>
+                    返回成片编辑
+                  </button>
+                </div>
+              </section>
+              <VideoPublicationPanel
+                plan={activeOutputPlan}
+                artifacts={renderArtifacts}
+                publicationGenerationBusy={publicationGenerationBusy}
+                onDeliveryChange={applyOutputDelivery}
+                onRegeneratePublication={() => void regeneratePublication()}
+              />
+            </>
+          ) : null}
           {isGenericAsset && showEditingTools ? (
             <section className="videoops-property-panel" aria-label="片段设置">
               {activePlanClip ? (

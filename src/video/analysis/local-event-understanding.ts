@@ -10,7 +10,7 @@ import type {
 import { resolveVideoOpsLlmConnection } from "../llm-connection";
 import { eventFrameReferences, type EventFrameGroup } from "./event-frame-groups";
 
-const PROMPT_VERSION = "local-event-v4";
+const PROMPT_VERSION = "local-event-v5";
 const cache = new Map<string, VideoLocalEventObservation>();
 const ALLOWED_USES = new Set(["hook", "context", "proof", "payoff", "transition"]);
 
@@ -278,7 +278,10 @@ export function createLocalEventUnderstandingService(dependencies: {
           "action 只能描述核心动作，不得包含动作前的铺垫、动作后的结果，也不得重复 result。",
           "result 只能描述动作后可验证的状态变化；若没有明确结果，应简洁说明未见明确结果。",
           "subject、action、result 不得包含“事件前”“动作中”“结果”等分析阶段模板词。",
-          "根据可验证内容给出内容、事件、情绪、运营标签，以及高光、开场、证明、收束、转化、上下文六维 0 到 1 评分。",
+          "contentTags 只描述内容对象、场景或品类；eventTags 只描述已发生的动作或结果；emotionTags 只描述证据支持的观感。",
+          "operationalTags 只描述素材可能的剪辑用途，不是运营目标，也不能作为事件事实。",
+          "标签使用具体、可复用的短语，避免“关键过程”“内容建立”“空间转换”等脱离内容的抽象阶段词。",
+          "根据可验证内容给出高光、开场、证明、收束、转化、上下文六维 0 到 1 评分。",
           "返回 JSON {startMs,endMs,subject,action,result,evidenceIds,confidence,uncertainty,eventType,valueDimensions,recommendedUses,avoidReasons,contentTags,eventTags,emotionTags,operationalTags,useScores,bestUse,notGoodFor,editHint}。",
         ].join("\n"),
         usageSource: "llm.video_local_event_understanding",

@@ -1,8 +1,6 @@
-import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { statSync } from "node:fs";
 
-import { getRenderArtifact } from "../src/video/render/store";
 import { openPublishingDatabase } from "../src/video/publishing/database";
 import { createPublishingJobQueue } from "../src/video/publishing/job-queue";
 import { createPerformanceService } from "../src/video/publishing/performance-service";
@@ -10,6 +8,7 @@ import { createYouTubeOAuthService } from "../src/video/publishing/youtube-oauth
 import { collectYouTubeAnalytics } from "../src/video/publishing/youtube-analytics";
 import { createPublishingWorker } from "../src/video/publishing/worker";
 import { uploadToYouTube } from "../src/video/publishing/youtube-upload";
+import { resolvePublicationMedia } from "../src/video/publishing/publication-media";
 
 const PROCESSING_STATUS_URL = "https://www.googleapis.com/youtube/v3/videos";
 const UPLOAD_CHUNK_SIZE_BYTES = 2 * 256 * 1024;
@@ -19,6 +18,29 @@ type WorkerError = Error & {
   category: string;
   retryable: boolean;
 };
+
+function readYouTubeOAuthConfig(): {
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+} {
+  const clientId = process.env.YOUTUBE_CLIENT_ID?.trim();
+  const clientSecret = process.env.YOUTUBE_CLIENT_SECRET?.trim();
+  const redirectUri = process.env.YOUTUBE_REDIRECT_URI?.trim();
+  const missing = [
+    !clientId ? "YOUTUBE_CLIENT_ID" : null,
+    !clientSecret ? "YOUTUBE_CLIENT_SECRET" : null,
+    !redirectUri ? "YOUTUBE_REDIRECT_URI" : null,
+  ].filter((name): name is string => name !== null);
+
+  if (!clientId || !clientSecret || !redirectUri) {
+    throw new Error(
+      `YouTube publishing worker is missing environment variables: ${missing.join(", ")}`,
+    );
+  }
+
+  return { clientId, clientSecret, redirectUri };
+}
 
 function makeWorkerError(
   code: string,
@@ -30,6 +52,30 @@ function makeWorkerError(
   error.category = options.category;
   error.retryable = options.retryable;
   return error;
+}
+
+function logWorkerError(operation: string, error: unknown): void {
+  const details =
+    error && typeof error === "object"
+      ? {
+          name: error instanceof Error ? error.name : "UnknownError",
+          message: error instanceof Error ? error.message : String(error),
+          code:
+            "code" in error && typeof error.code === "string"
+              ? error.code
+              : undefined,
+          routeCode:
+            "routeCode" in error && typeof error.routeCode === "string"
+              ? error.routeCode
+              : undefined,
+          category:
+            "category" in error && typeof error.category === "string"
+              ? error.category
+              : undefined,
+          stack: error instanceof Error ? error.stack : undefined,
+        }
+      : { message: String(error) };
+  console.error(`[videoops-worker] ${operation} failed`, details);
 }
 
 function workerId(): string {
@@ -137,6 +183,10 @@ async function readFileChunk(
 
 async function main(): Promise<void> {
   const once = process.argv.includes("--once");
+  const oauthConfig = readYouTubeOAuthConfig();
+  console.info(
+    `[videoops-worker] starting ${workerId()} (${once ? "once" : "continuous"})`,
+  );
   const db = openPublishingDatabase();
   const queue = createPublishingJobQueue({
     workerId: workerId(),
@@ -145,9 +195,9 @@ async function main(): Promise<void> {
   const oauth = createYouTubeOAuthService({
     db,
     fetch,
-    clientId: process.env.YOUTUBE_CLIENT_ID,
-    clientSecret: process.env.YOUTUBE_CLIENT_SECRET,
-    redirectUri: process.env.YOUTUBE_REDIRECT_URI,
+    clientId: oauthConfig.clientId,
+    clientSecret: oauthConfig.clientSecret,
+    redirectUri: oauthConfig.redirectUri,
   });
 
   const worker = createPublishingWorker({
@@ -155,32 +205,13 @@ async function main(): Promise<void> {
     leaseRenewIntervalMs: 10_000,
     processingCheckDelayMs: 60_000,
     upload: async ({ job, publication, connection, checkpoint, signal }) => {
-      const artifact = getRenderArtifact(publication.renderArtifactId);
-      if (!artifact || artifact.kind !== "video" || artifact.mimeType !== "video/mp4") {
-        throw makeWorkerError(
-          "PUBLISHING_ARTIFACT_MISSING",
-          "Publishing render artifact is unavailable",
-          { category: "provider_error", retryable: false },
-        );
-      }
-      if (publication.renderArtifactFingerprint) {
-        const actualFingerprint = createHash("sha256")
-          .update(artifact.storagePath)
-          .digest("hex");
-        if (actualFingerprint !== publication.renderArtifactFingerprint) {
-          throw makeWorkerError(
-            "PUBLISHING_ARTIFACT_FINGERPRINT_MISMATCH",
-            "Publishing render artifact fingerprint changed",
-            { category: "provider_error", retryable: false },
-          );
-        }
-      }
-      statSync(artifact.storagePath);
+      const media = resolvePublicationMedia(publication);
+      statSync(media.filePath);
 
       const result = await uploadToYouTube(
         {
-          filePath: artifact.storagePath,
-          mimeType: artifact.mimeType,
+          filePath: media.filePath,
+          mimeType: media.mimeType,
           chunkSizeBytes: UPLOAD_CHUNK_SIZE_BYTES,
           providerVideoId: publication.providerVideoId,
           resumableSessionUrl: job.resumableSessionUrl,
@@ -241,7 +272,13 @@ async function main(): Promise<void> {
         );
       }
 
-      const { accessToken } = await oauth.getAccessToken(connection.id);
+      let accessToken: string;
+      try {
+        ({ accessToken } = await oauth.getAccessToken(connection.id));
+      } catch (error) {
+        logWorkerError("YouTube processing token refresh", error);
+        throw error;
+      }
       const url = new URL(PROCESSING_STATUS_URL);
       url.searchParams.set("part", "snippet,status,processingDetails");
       url.searchParams.set("id", providerVideoId);

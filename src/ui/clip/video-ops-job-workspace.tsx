@@ -32,6 +32,7 @@ const STAGE_META: Record<VideoOpsStage, { title: string; description: string }> 
   slices: { title: "内容切片", description: "选择并微调源片段范围" },
   campaign: { title: "运营策略", description: "确定受众、平台与输出方向" },
   edit: { title: "成片编辑", description: "预览方案并完成字幕、配音与音乐" },
+  publish: { title: "发布", description: "生成并预览最终成片，确认标题、描述、标签与发布包" },
 };
 
 export function VideoOpsJobWorkspace({
@@ -64,6 +65,7 @@ export function VideoOpsJobWorkspace({
     if (target === "portrait") return analysisReady && Boolean(selectedWorkflow?.entityConfirmed);
     if (target === "slices") return Boolean(selectedWorkflow?.portraitConfirmed);
     if (target === "campaign") return Boolean(selectedWorkflow?.slicesReady);
+    if (target === "edit") return Boolean(selectedWorkflow?.campaignReady);
     return Boolean(selectedWorkflow?.campaignReady);
   }
 

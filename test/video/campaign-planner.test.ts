@@ -21,7 +21,8 @@ import { __resetCampaignPlanStoreForTests, getCampaignPlan, listCampaignPlans } 
 import { __resetCampaignCandidateStoreForTests } from "../../src/video/candidates/store";
 import { __resetEvidenceStoreForTests, createEvidenceRecord } from "../../src/video/evidence/store";
 import { __resetVideoOpsJobStoreForTests, createVideoOpsJob } from "../../src/video/job-store";
-import { __resetVideoPortraitStoreForTests, confirmVideoPortrait, createVideoPortrait } from "../../src/video/portrait/store";
+import { __resetOutputPlanStoreForTests, listOutputPlans } from "../../src/video/output-plan/store";
+import { __resetVideoPortraitStoreForTests, confirmVideoPortrait, createVideoPortrait, getVideoPortrait } from "../../src/video/portrait/store";
 import type { CreateVideoPortraitInput } from "../../src/video/portrait/types";
 
 function portraitInput(jobId: string): CreateVideoPortraitInput {
@@ -65,15 +66,17 @@ beforeEach(() => {
   __resetCreativeBriefStoreForTests();
   __resetCampaignCandidateStoreForTests();
   __resetCampaignPlanStoreForTests();
+  __resetOutputPlanStoreForTests();
   __resetEvidenceStoreForTests();
 });
 
-function arrange(outputCount: 1 | 2 | 3 = 2) {
+function arrange(outputCount: 1 | 2 | 3 = 2, outputLanguage: "zh-CN" | "en-US" = "zh-CN") {
   const job = createVideoOpsJob({ sourceAssetIds: ["video_asset_1"] });
   const portrait = createVideoPortrait(portraitInput(job.id));
   confirmVideoPortrait(portrait.id);
   const brief = createCreativeBrief({
     jobId: job.id, videoPortraitId: portrait.id, objective: "growth", targetPlatforms: ["douyin", "tiktok"],
+    outputLanguage,
     outputCount, focusPoints: ["emotion", "skill"], durationRangeMs: { min: 8_000, max: 30_000 }, maxCrossOutputOverlap: 0.65,
     audience: "想提升残局判断的竞技玩家", tone: "有悬念、紧凑、可信", cta: "关注后继续学习残局思路",
   });
@@ -104,6 +107,38 @@ function arrangeWithoutResultEvidence() {
 }
 
 describe("campaign planner", () => {
+  test("generates publication packaging from the completed output narration", async () => {
+    const { job, portrait, brief } = arrange(1);
+    const campaign = await planCampaign(
+      { jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id },
+      {
+        strategize: async () => null,
+        publish: async (input) => ({
+          model: "publication-test",
+          value: {
+            platform: input.platform,
+            operationGoal: input.operationGoal,
+            primaryTitle: "一场残局反杀如何完成判断",
+            alternativeTitles: ["残局阶段最值得关注的决策过程", "从遭遇强敌到完成反杀的关键判断"],
+            coverText: "残局判断",
+            description: "围绕残局中的判断与操作，说明这段内容为什么值得竞技玩家关注。",
+            tags: ["Valorant", "残局判断", "竞技游戏"],
+            pinnedComment: "你在残局里会先处理哪个威胁？",
+            missingInformation: [],
+          },
+        }),
+      },
+    );
+
+    const [outputPlan] = listOutputPlans({ campaignId: campaign.id });
+    expect(outputPlan?.delivery).toMatchObject({
+      title: "一场残局反杀如何完成判断",
+      coverText: "残局判断",
+      pinnedComment: "你在残局里会先处理哪个威胁？",
+      generation: { status: "succeeded", model: "publication-test" },
+    });
+  });
+
   test("asks the configured strategist for a brief-driven Chinese operating script", async () => {
     const { job, portrait, brief } = arrange(1);
     createEvidenceRecord({
@@ -116,22 +151,33 @@ describe("campaign planner", () => {
       factKind: "context",
     });
     llmMocks.resolveConnection.mockReturnValue({ provider: "openai", model: "strategy-model", apiKey: "test-key" });
-    llmMocks.requestStructuredJson.mockImplementation(async (payload) => ({
-      ok: true,
-      model: "strategy-model",
-      data: {
-        outputs: [{
-          angle: "残局决策", hypothesis: "帮助目标受众理解决策价值", targetPlatform: "douyin",
-          candidateIds: payload.candidates.map((candidate: { id: string }) => candidate.id),
-          hook: "残局真正拉开差距的不是手速", storyline: ["抛出悬念", "推进价值", "结果证明"],
-          narration: payload.candidates.map((candidate: { id: string }, index: number) => ({
-            candidateId: candidate.id,
-            text: index === 0 ? "残局真正拉开差距的，是这一秒的判断。" : "看懂选择与结果，下一局才能稳定复现。",
-          })),
-          caption: "关键判断比盲目操作更值得复盘", cta: brief.cta,
-        }],
-      },
-    }));
+    llmMocks.requestStructuredJson.mockImplementation(async (payload, options) => {
+      if (options.usageSource === "llm.video_campaign_narration") {
+        return {
+          ok: true,
+          model: "strategy-model",
+          rawContent: "{\"narration\":\"raw\"}",
+          data: { responseType: "missing_narration" },
+        };
+      }
+      return {
+        ok: true,
+        model: "strategy-model",
+        rawContent: "{\"outputs\":\"raw\"}",
+        data: {
+          outputs: [{
+            angle: "残局决策", hypothesis: "帮助目标受众理解决策价值", targetPlatform: "douyin",
+            candidateIds: payload.candidates.map((candidate: { id: string }) => candidate.id),
+            hook: "残局真正拉开差距的不是手速", storyline: ["抛出悬念", "推进价值", "结果证明"],
+            narration: payload.candidates.map((candidate: { id: string }, index: number) => ({
+              candidateId: candidate.id,
+              text: index === 0 ? "残局真正拉开差距的，是这一秒的判断。" : "看懂选择与结果，下一局才能稳定复现。",
+            })),
+            caption: "关键判断比盲目操作更值得复盘", cta: brief.cta,
+          }],
+        },
+      };
+    });
 
     await planCampaign({ jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id });
 
@@ -148,30 +194,103 @@ describe("campaign planner", () => {
     const narratorCall = llmMocks.requestStructuredJson.mock.calls.find(([, callOptions]) => (
       callOptions.usageSource === "llm.video_campaign_narration"
     ));
-    expect(narratorCall?.[1].systemPrompt).toContain("整套解说是一条连续口播");
-    expect(narratorCall?.[1].systemPrompt).toContain("别把它当、你就懂了、味道就出来了");
-    expect(narratorCall?.[1].systemPrompt).toContain("每一段都必须以完整句子结束");
-    expect(narratorCall?.[0]).toMatchObject({
-      videoPortrait: { summary: portrait.summary },
-      creativeBrief: {
-        objective: "涨粉引流",
-        audience: brief.audience,
-      },
-      referenceMaterials: [
-        expect.objectContaining({
-          sourceTitle: "官方背景",
-          contextOnly: true,
-          text: "该游戏强调战术判断与团队配合。",
-        }),
-      ],
+    const narratorCalls = llmMocks.requestStructuredJson.mock.calls.filter(([, callOptions]) => (
+      callOptions.usageSource === "llm.video_campaign_narration"
+    ));
+    const chineseNarratorCalls = narratorCalls.filter(([payload]) => payload.creativeBrief.outputLanguage === "简体中文");
+    expect(chineseNarratorCalls[0]?.[0]).not.toHaveProperty("previousRawResponse");
+    expect(chineseNarratorCalls[0]?.[0]).not.toHaveProperty("previousParsedResponse");
+    expect(chineseNarratorCalls[0]?.[1].systemPrompt).not.toContain("previousRawResponse");
+    expect(chineseNarratorCalls[0]?.[1].systemPrompt).not.toContain("previousParsedResponse");
+    expect(chineseNarratorCalls[1]?.[0]).toMatchObject({
+      previousRawResponse: "{\"narration\":\"raw\"}",
+      previousParsedResponse: expect.any(Object),
     });
+    expect(chineseNarratorCalls[1]?.[1].systemPrompt).toContain("previousRawResponse");
+    expect(chineseNarratorCalls[1]?.[1].systemPrompt).toContain("previousParsedResponse");
+    expect(narratorCall?.[1].systemPrompt).toContain("把这些片段当作一条已经剪好的完整视频");
+    expect(narratorCall?.[1].systemPrompt).toContain("像一个真正了解该内容品类的朋友");
+    expect(narratorCall?.[1].systemPrompt).toContain("先判断内容实体、具体品类和核心体验");
+    expect(narratorCall?.[1].systemPrompt).toContain("优先介绍可信资料已经确认的游戏类型、核心玩法循环");
+    expect(narratorCall?.[1].systemPrompt).toContain("clipSelectionAngle 只是选片角度，不是口播主题");
+    expect(narratorCall?.[1].systemPrompt).toContain("orderedClips 只用于确认成片顺序和配音时长");
+    expect(narratorCall?.[1].systemPrompt).toContain("输出 JSON {contentAngle, audienceValue, fullNarration}");
+    expect(narratorCall?.[1].systemPrompt).not.toContain("由画面支撑的具体看点");
+    expect(narratorCall?.[1].systemPrompt).not.toContain("主体自然介绍画面中真实出现的内容");
+    expect(narratorCall?.[1].systemPrompt).not.toContain("必须说明具体画面依据");
+    expect(narratorCall?.[1].systemPrompt).not.toContain("videoPortrait 和片段可见证据优先");
+    expect(narratorCall?.[1].systemPrompt).not.toContain("每段字数");
+    expect(narratorCall?.[1].systemPrompt).not.toContain("{narration:");
+    expect(narratorCall?.[1].systemPrompt).toContain("当前发布渠道是抖音");
+    expect(narratorCall?.[1].systemPrompt).not.toContain("中文短视频主编");
+    expect(narratorCall?.[1].systemPrompt).toContain("提高目标受众的完播率和关注转化");
+    expect(narratorCall?.[1].systemPrompt).toContain("前段快速给出具体看点");
+    expect(narratorCall?.[1].systemPrompt).toContain("别把它当、你就懂了、味道就出来了");
+    expect(narratorCall?.[0]).toMatchObject({
+      totalVoiceover: {
+        durationMs: expect.any(Number),
+        minimumVoiceoverChars: expect.any(Number),
+        maximumVoiceoverChars: expect.any(Number),
+        preferredMinimumVoiceoverChars: expect.any(Number),
+        preferredMaximumVoiceoverChars: expect.any(Number),
+        preferredMinimumVoiceoverWords: expect.any(Number),
+        preferredMaximumVoiceoverWords: expect.any(Number),
+      },
+    });
+    expect(narratorCall?.[1].systemPrompt).toContain("优先写到 totalVoiceover.preferredMinimum");
+    expect(narratorCall?.[0]).toMatchObject({
+      entityContext: {
+        identity: portrait.contentIdentity,
+        contentProfile: {
+          id: "content.game.default",
+          name: "游戏内容",
+          baseProfileIds: expect.arrayContaining(["genre.rpg.default"]),
+        },
+        trustedKnowledge: [
+          expect.objectContaining({
+            sourceTitle: "官方背景",
+            text: "该游戏强调战术判断与团队配合。",
+          }),
+        ],
+      },
+      videoPortrait: {
+        summary: portrait.summary,
+        structure: portrait.structure,
+        selection: portrait.selection,
+        guidance: portrait.guidance,
+        valueMap: portrait.valueMap,
+        clipOpportunities: portrait.clipOpportunities,
+        integrityConstraints: portrait.integrityConstraints,
+        missingContext: portrait.missingContext,
+        riskBoundaries: portrait.riskBoundaries,
+        quality: portrait.quality,
+        timelineUnits: expect.arrayContaining([
+          expect.objectContaining({ id: "unit_hook", summary: "突然遭遇强敌" }),
+        ]),
+      },
+      creativeBrief: {
+        channel: "抖音",
+        outputLanguage: "简体中文",
+        operationGoal: "提高目标受众的完播率和关注转化",
+        operationStrategy: expect.stringContaining("前段快速给出具体看点"),
+        audience: brief.audience,
+        tone: brief.tone,
+        cta: brief.cta,
+        clipSelectionAngle: "残局决策",
+      },
+    });
+    expect(narratorCall?.[0].videoPortrait).toEqual(getVideoPortrait(portrait.id));
     expect(narratorCall?.[0].orderedClips).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        portraitUnits: expect.arrayContaining([
-          expect.objectContaining({ summary: "突然遭遇强敌" }),
-        ]),
+        minimumVoiceoverChars: expect.any(Number),
+        maximumVoiceoverChars: expect.any(Number),
       }),
     ]));
+    expect(narratorCall?.[0].orderedClips[0]).not.toHaveProperty("event");
+    expect(narratorCall?.[0].orderedClips[0]).not.toHaveProperty("editorialUse");
+    expect(narratorCall?.[0].orderedClips[0]).not.toHaveProperty("portraitUnits");
+    expect(narratorCall?.[0].orderedClips[0]).not.toHaveProperty("evidenceIds");
+    expect(narratorCall?.[0].orderedClips[0]).not.toHaveProperty("riskFlags");
   });
 
   test("builds brief-aware fallback narration without repeating candidate titles or reasons", async () => {
@@ -198,6 +317,55 @@ describe("campaign planner", () => {
       );
     }
     expect(campaign.outputs[0]!.narration).not.toEqual(campaign.outputs[1]!.narration);
+  });
+
+  test("keeps clip plans but marks the campaign for review when configured narration repeatedly fails", async () => {
+    const { job, portrait, brief } = arrange(1);
+    const campaign = await planCampaign(
+      { jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id },
+      {
+        strategize: async () => null,
+        narrate: async () => null,
+      },
+    );
+
+    expect(campaign).toMatchObject({
+      status: "needs_review",
+      needsReviewReason: "narration_generation_failed",
+      degradedReasons: expect.arrayContaining(["llm_narration_validation_failed"]),
+    });
+    expect(campaign.outputs[0]).toMatchObject({
+      timeline: expect.any(Array),
+      narration: [],
+      narrationGeneration: {
+        status: "failed",
+        mode: "llm",
+      },
+    });
+  });
+
+  test("keeps the campaign ready when only a secondary narration language fails", async () => {
+    const { job, portrait, brief } = arrange(1, "zh-CN");
+    const campaign = await planCampaign(
+      { jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id },
+      {
+        strategize: async () => null,
+        narrate: async (input) => (
+          input.outputLanguage === "zh-CN"
+            ? {
+                fullNarration: "《Valorant》的残局不只看枪法，真正拉开差距的是每一步选择。先稳住局面，再利用节奏调整争取主动，最后把前面的判断转成能复盘的思路。关注后继续学习残局思路",
+              }
+            : null
+        ),
+      },
+    );
+
+    expect(campaign.outputs[0]?.narrationGeneration?.validationErrors).toEqual([]);
+    expect(campaign.outputs[0]?.narrationGeneration).toMatchObject({ status: "succeeded" });
+    expect(campaign.outputs[0]?.narrationVariants?.["en-US"]?.narrationGeneration.status).toBe("failed");
+    expect(campaign.status).toBe("ready");
+    expect(campaign.needsReviewReason).toBeUndefined();
+    expect(campaign.degradedReasons).toContain("llm_narration_validation_failed");
   });
 
   test("creates multiple materially different outputs with full provenance", async () => {
@@ -227,6 +395,33 @@ describe("campaign planner", () => {
     expect(listCampaignPlans({ jobId: job.id })[0]?.id).toBe(campaign.id);
   });
 
+  test("uses the operating brief language for narration and the default voice", async () => {
+    const { job, portrait, brief } = arrange(1, "en-US");
+    const campaign = await planCampaign(
+      { jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id },
+      { strategize: async () => null },
+    );
+
+    expect(campaign.outputs[0]?.voice).toEqual({ language: "en-US", voice: "coral", speed: 1.08 });
+    expect(campaign.outputs[0]?.fullNarration).toMatch(/[A-Za-z]{8}/);
+    expect(campaign.outputs[0]?.fullNarration).not.toMatch(/[\u3400-\u9fff]/);
+  });
+
+  test("creates independent Chinese and English narration variants from the same confirmed plan", async () => {
+    const { job, portrait, brief } = arrange(1, "zh-CN");
+    const campaign = await planCampaign(
+      { jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id },
+      { strategize: async () => null },
+    );
+
+    const variants = (campaign.outputs[0] as typeof campaign.outputs[0] & {
+      narrationVariants?: Record<string, { fullNarration: string }>;
+    })?.narrationVariants;
+    expect(variants?.["zh-CN"]?.fullNarration).toMatch(/[\u3400-\u9fff]/);
+    expect(variants?.["en-US"]?.fullNarration).toMatch(/[A-Za-z]{8}/);
+    expect(campaign.outputs[0]?.fullNarration).toBe(variants?.["zh-CN"]?.fullNarration);
+  });
+
   test("accepts a valid structured strategy but derives timeline provenance server-side", async () => {
     const { job, portrait, brief } = arrange(1);
     const campaign = await planCampaign({ jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id }, {
@@ -237,8 +432,8 @@ describe("campaign planner", () => {
           candidateIds: [candidates[1]!.id, candidates[2]!.id], hook: "这一步决定了残局结果",
           storyline: ["关键决策", "操作证明", "结果"], caption: "残局不是只看枪法", cta: brief.cta,
           narration: [
-            { candidateId: candidates[1]!.id, text: "先看这个关键决策。" },
-            { candidateId: candidates[2]!.id, text: `随后用操作完成结果证明。${brief.cta}。` },
+            { candidateId: candidates[1]!.id, text: "先看残局里的这次判断，如何改变后续操作空间。" },
+            { candidateId: candidates[2]!.id, text: `随后的操作把判断落实为可复盘的过程。${brief.cta}。` },
           ],
         }],
       }),
@@ -247,8 +442,8 @@ describe("campaign planner", () => {
     expect(campaign.generation).toEqual({ mode: "llm", provider: "test", model: "strategy-model" });
     expect(campaign.outputs[0]).toMatchObject({ angle: "残局决策拆解", caption: "残局不是只看枪法" });
     expect(campaign.outputs[0]!.narration).toEqual([
-      { candidateId: campaign.outputs[0]!.timeline[0]!.candidateId, text: "先看这个关键决策。" },
-      { candidateId: campaign.outputs[0]!.timeline[1]!.candidateId, text: `随后用操作完成结果证明。${brief.cta}。` },
+      { candidateId: campaign.outputs[0]!.timeline[0]!.candidateId, text: "先看残局里的这次判断，如何改变后续操作空间。" },
+      { candidateId: campaign.outputs[0]!.timeline[1]!.candidateId, text: `随后的操作把判断落实为可复盘的过程。${brief.cta}。` },
     ]);
     expect(campaign.outputs[0]!.timeline[0]!.sourceAssetId).toBe("video_asset_1");
   });
@@ -319,22 +514,21 @@ describe("campaign planner", () => {
     expect(campaign.outputs[0]!.cta).toBe(brief.cta);
   });
 
-  test("rejects a strategy that abandons the confirmed CTA", async () => {
+  test("keeps the confirmed CTA when the strategy model rewrites it", async () => {
     const { job, portrait, brief } = arrange(1);
     const campaign = await planCampaign({ jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id }, {
       strategize: async ({ candidates }) => ({
         provider: "test", model: "strategy-model",
         outputs: [{
           angle: "残局决策", hypothesis: "解释过程能提高关注", targetPlatform: "douyin",
-          candidateIds: [candidates[0]!.id], hook: "残局从这里改变",
+          candidateIds: [candidates[0]!.id, candidates[1]!.id], hook: "残局从这里改变",
           storyline: ["建立悬念"], caption: "关键判断值得复盘", cta: "点击购买",
-          narration: [{ candidateId: candidates[0]!.id, text: "真正值得关注的是残局中的判断方式。" }],
         }],
       }),
     });
 
-    expect(campaign.generation.mode).toBe("deterministic");
-    expect(campaign.degradedReasons).toContain("llm_strategy_validation_failed");
+    expect(campaign.generation.mode).toBe("llm");
+    expect(campaign.degradedReasons).not.toContain("llm_strategy_validation_failed");
     expect(campaign.outputs[0]!.cta).toBe(brief.cta);
   });
 

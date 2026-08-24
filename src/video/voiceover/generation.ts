@@ -1,6 +1,6 @@
 import { videoOpsStorePath } from "../persistence";
 import { getOutputPlan, updateOutputPlanVoiceovers } from "../output-plan/store";
-import type { NarrationItem, NarrationVoiceoverStatus, OutputPlan } from "../output-plan/types";
+import type { NarrationItem, NarrationVoiceoverStatus, OutputLanguage, OutputPlan } from "../output-plan/types";
 import {
   configuredVoiceoverAdapter,
   createNarrationVoiceoverFingerprint,
@@ -27,6 +27,7 @@ type QueueDependencies = {
 type PendingTask = {
   outputPlanId: string;
   narrationId: string;
+  language: OutputLanguage;
   fingerprint: string;
   generationId: string;
   adapter?: VoiceoverAdapter;
@@ -71,15 +72,22 @@ function normalizeNarrationIds(plan: OutputPlan, narrationIds?: string[]) {
   return ids;
 }
 
+function narrationVariant(plan: OutputPlan, language: OutputLanguage, narrationId: string) {
+  const variant = plan.narrationVariants[language];
+  const narration = variant?.narration.find((item) => item.id === narrationId);
+  return variant && narration ? { variant, narration } : null;
+}
+
 async function runVoiceoverTask(task: PendingTask) {
   const key = pendingKey(task.outputPlanId, task.narrationId, task.fingerprint);
   try {
     const plan = getOutputPlan(task.outputPlanId);
     if (!plan || plan.status !== "active") return;
 
-    const narration = plan.timeline.narration.find((item) => item.id === task.narrationId);
-    if (!narration) return;
-    const fingerprint = createNarrationVoiceoverFingerprint(narration, plan.timeline.audio.voice);
+    const located = narrationVariant(plan, task.language, task.narrationId);
+    if (!located) return;
+    const { variant, narration } = located;
+    const fingerprint = createNarrationVoiceoverFingerprint(narration, variant.voice);
     if (fingerprint !== task.fingerprint) return;
 
     const generating = updateOutputPlanVoiceovers(plan.id, {
@@ -93,12 +101,19 @@ async function runVoiceoverTask(task: PendingTask) {
     if (!generating) return;
 
     const latest = getOutputPlan(plan.id);
-    const latestNarration = latest?.timeline.narration.find((item) => item.id === task.narrationId);
-    if (!latest || !latestNarration) return;
+    const latestLocated = latest ? narrationVariant(latest, task.language, task.narrationId) : null;
+    if (!latest || !latestLocated) return;
 
     const result = await synthesizeNarrationVoiceover({
-      outputPlan: latest,
-      narration: [latestNarration],
+      outputPlan: {
+        ...latest,
+        timeline: {
+          ...latest.timeline,
+          narration: latestLocated.variant.narration,
+          audio: { ...latest.timeline.audio, voice: latestLocated.variant.voice },
+        },
+      },
+      narration: [latestLocated.narration],
       workDir: voiceoverWorkDir(task.outputPlanId),
     }, task.adapter);
     const item = result.items[0];
@@ -111,9 +126,12 @@ async function runVoiceoverTask(task: PendingTask) {
 
     const current = getOutputPlan(task.outputPlanId);
     if (!current) return;
-    const currentNarration = current.timeline.narration.find((entry) => entry.id === task.narrationId);
-    if (!currentNarration) return;
-    const currentFingerprint = createNarrationVoiceoverFingerprint(currentNarration, current.timeline.audio.voice);
+    const currentLocated = narrationVariant(current, task.language, task.narrationId);
+    if (!currentLocated) return;
+    const currentFingerprint = createNarrationVoiceoverFingerprint(
+      currentLocated.narration,
+      currentLocated.variant.voice,
+    );
     if (currentFingerprint !== task.fingerprint) return;
 
     updateOutputPlanVoiceovers(current.id, {
@@ -150,6 +168,7 @@ export function queueOutputPlanVoiceovers(request: QueueRequest, deps: QueueDepe
     });
   });
   const queuedNarrationIds: string[] = [];
+  const pendingTasks: PendingTask[] = [];
 
   for (const narration of outputPlan.timeline.narration) {
     const selected = explicitNarrationIds
@@ -167,15 +186,36 @@ export function queueOutputPlanVoiceovers(request: QueueRequest, deps: QueueDepe
     const task: PendingTask = {
       outputPlanId: outputPlan.id,
       narrationId: narration.id,
+      language: outputPlan.activeLanguage,
       fingerprint,
       generationId: generationId(),
       adapter,
     };
-    schedule(() => runVoiceoverTask(task));
+    pendingTasks.push(task);
+  }
+
+  let queuedPlan = outputPlan;
+  if (pendingTasks.length) {
+    try {
+      queuedPlan = updateOutputPlanVoiceovers(outputPlan.id, {
+        expectedRevision: outputPlan.revision,
+        updates: pendingTasks.map((task) => ({
+          narrationId: task.narrationId,
+          expectedFingerprint: task.fingerprint,
+          voiceover: { status: "queued" },
+        })),
+      }) ?? outputPlan;
+    } catch (error) {
+      for (const task of pendingTasks) {
+        pendingFingerprints.delete(pendingKey(task.outputPlanId, task.narrationId, task.fingerprint));
+      }
+      throw error;
+    }
+    for (const task of pendingTasks) schedule(() => runVoiceoverTask(task));
   }
 
   return {
-    outputPlan: getOutputPlan(outputPlan.id) ?? outputPlan,
+    outputPlan: queuedPlan,
     queuedNarrationIds,
   };
 }

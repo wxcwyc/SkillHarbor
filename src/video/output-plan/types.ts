@@ -1,4 +1,7 @@
 import type { VideoSource } from "../types";
+import type { CampaignNarrationGeneration } from "../campaign/narration";
+
+export type OutputLanguage = "zh-CN" | "en-US";
 
 export type OutputTimelineClip = {
   id: string;
@@ -32,6 +35,9 @@ export type NarrationVoiceover = {
   generationId?: string;
   artifactId?: string;
   storagePath?: string;
+  durationMs?: number;
+  playbackRate?: number;
+  startOffsetMs?: number;
   reason?: string;
 };
 
@@ -74,13 +80,34 @@ export type OutputTimelineV1 = {
     fontColor: string;
     backgroundColor: string;
     position: "top" | "center" | "bottom";
+    fontSize?: number;
+    effect?: "outline" | "shadow" | "background" | "none";
+    marginV?: number;
   };
+};
+
+export type OutputNarrationVariant = {
+  language: OutputLanguage;
+  narrationGeneration?: CampaignNarrationGeneration;
+  subtitles: OutputSubtitle[];
+  narration: NarrationItem[];
+  voice: NonNullable<OutputAudioSettings["voice"]>;
 };
 
 export type OutputDeliveryMetadata = {
   title: string;
+  alternativeTitles?: string[];
+  coverText?: string;
   description: string;
   tags: string[];
+  pinnedComment?: string;
+  missingInformation?: string[];
+  generation?: {
+    status: "pending" | "succeeded" | "failed" | "stale";
+    promptVersion: string;
+    model?: string;
+    validationErrors: Array<{ code: string; message: string }>;
+  };
   aspectRatio: "16:9" | "9:16" | "1:1";
   subtitleMode: "burn_in" | "sidecar";
   publicationChecklist: string[];
@@ -104,6 +131,9 @@ export type OutputPlan = {
   cta: string;
   riskNotes: string[];
   diversityNotes: string[];
+  narrationGeneration?: CampaignNarrationGeneration;
+  activeLanguage: OutputLanguage;
+  narrationVariants: Partial<Record<OutputLanguage, OutputNarrationVariant>>;
   timeline: OutputTimelineV1;
   delivery: OutputDeliveryMetadata;
   createdAt: string;
@@ -112,7 +142,7 @@ export type OutputPlan = {
 
 export type UpdateOutputPlanInput = Partial<Pick<
   OutputPlan,
-  "angle" | "hypothesis" | "targetPlatform" | "hook" | "storyline" | "caption" | "cta" | "riskNotes" | "diversityNotes" | "timeline" | "delivery"
+  "angle" | "hypothesis" | "targetPlatform" | "hook" | "storyline" | "caption" | "cta" | "riskNotes" | "diversityNotes" | "narrationGeneration" | "activeLanguage" | "timeline" | "delivery"
 >>;
 
 export type OutputPlanVersion = {

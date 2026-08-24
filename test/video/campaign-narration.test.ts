@@ -3,13 +3,17 @@ import { describe, expect, test, vi } from "vitest";
 import {
   buildDeterministicNarration,
   campaignNarrationCta,
+  campaignNarrationOperatingContext,
   generateCampaignNarration,
+  alignFullNarrationToCandidates,
   narrationCharacterBudget,
+  narrationCharacterRange,
   validateCampaignNarration,
 } from "../../src/video/campaign/narration";
 import type { CreativeBrief } from "../../src/video/brief/types";
 import type { CampaignCandidate } from "../../src/video/candidates/types";
 import type { VideoPortrait } from "../../src/video/portrait/types";
+import type { VideoSource } from "../../src/video/types";
 
 function fixture() {
   const candidates = [
@@ -119,6 +123,113 @@ function fixture() {
 }
 
 describe("campaign narration", () => {
+  test("keeps every platform strategy focused on content value instead of visual progression", () => {
+    const { portrait, brief } = fixture();
+    const sources: VideoSource[] = [
+      "douyin", "tiktok", "xiaohongshu", "youtube", "bilibili", "direct", "local", "unknown",
+    ];
+
+    for (const source of sources) {
+      const context = campaignNarrationOperatingContext(portrait, brief, source);
+      expect(context.operationStrategy).not.toMatch(/画面变化|可验证画面|用画面/);
+    }
+  });
+
+  test("normalizes the legacy evidence-oriented tone into an audience-facing style", () => {
+    const { portrait, brief } = fixture();
+    const context = campaignNarrationOperatingContext(
+      portrait,
+      { ...brief, tone: "清晰、紧凑、基于视频证据" },
+      "douyin",
+    );
+
+    expect(context.tone).toBe("自然、紧凑、有信息量");
+  });
+
+  test("builds an English operating context and validates English narration", () => {
+    const { candidates, portrait, brief } = fixture();
+    const context = campaignNarrationOperatingContext(portrait, brief, "douyin", "en-US");
+    const narration = [
+      { candidateId: candidates[0]!.id, text: "Bellwright combines medieval survival with settlement building." },
+      { candidateId: candidates[1]!.id, text: "Exploration connects the roads, towns, and outposts you will develop." },
+      { candidateId: candidates[2]!.id, text: `The world is built for a rebellion that grows over time. ${context.cta}` },
+    ];
+
+    expect(context.outputLanguage).toBe("English");
+    expect(context.cta).toMatch(/^Follow/);
+    expect(validateCampaignNarration({
+      narration,
+      candidates,
+      portrait,
+      brief,
+      targetPlatform: "douyin",
+      outputLanguage: "en-US",
+    })).toEqual({ ok: true });
+  });
+
+  test("uses a user-confirmed channel strategy instead of the platform default", () => {
+    const { portrait, brief } = fixture();
+    const context = campaignNarrationOperatingContext(
+      portrait,
+      { ...brief, operationStrategy: "先解释生存玩法价值，再自然引导讨论。" },
+      "douyin",
+    );
+
+    expect(context.operationStrategy).toBe("先解释生存玩法价值，再自然引导讨论。");
+  });
+
+  test.each([
+    ["douyin", "关注我"],
+    ["xiaohongshu", "关注我"],
+    ["bilibili", "关注并追更"],
+    ["youtube", "订阅频道"],
+    ["shipinhao", "关注我"],
+  ] as const)("uses the platform action for a growth CTA on %s", (source, action) => {
+    const { portrait, brief } = fixture();
+    const context = campaignNarrationOperatingContext(
+      portrait,
+      { ...brief, targetPlatforms: [source], cta: "引导继续关注相关内容" },
+      source,
+    );
+
+    expect(context.cta).toContain(action);
+  });
+
+  test("uses the current output platform instead of the brief's first platform", () => {
+    const { portrait, brief } = fixture();
+    const multiPlatformBrief = {
+      ...brief,
+      targetPlatforms: ["bilibili", "youtube"] as VideoSource[],
+      cta: "引导继续关注相关内容",
+    };
+
+    expect(campaignNarrationCta(portrait, multiPlatformBrief, "youtube")).toContain("订阅频道");
+  });
+
+  test("rejects an opening that drops the subject and uses compressed game jargon", () => {
+    const { candidates, portrait, brief } = fixture();
+    const narration = candidates.map((candidate, index) => ({
+      candidateId: candidate.id,
+      text: index === 0
+        ? "喜欢逛中世纪世界的，这作值得看。"
+        : index === candidates.length - 1
+          ? `它还有更多值得了解的玩法。${brief.cta}`
+          : "它把探索、建设和据点经营放进了同一个开放世界。",
+    }));
+
+    expect(validateCampaignNarration({
+      narration,
+      candidates,
+      portrait,
+      brief,
+    })).toMatchObject({
+      ok: false,
+      errors: expect.arrayContaining([
+        expect.objectContaining({ code: "GENERIC_HOOK", message: expect.stringContaining("必要主语") }),
+      ]),
+    });
+  });
+
   test("builds concise content-specific Chinese fallback copy without internal strategy jargon", () => {
     const { candidates, portrait, brief } = fixture();
     const narration = buildDeterministicNarration({
@@ -210,23 +321,169 @@ describe("campaign narration", () => {
     const { portrait, brief } = fixture();
     const genericBrief = { ...brief, cta: "引导继续关注相关内容" };
 
-    expect(campaignNarrationCta(portrait, genericBrief)).toBe("关注我，看更多《颂钟长鸣》实机");
+    expect(campaignNarrationCta(portrait, genericBrief)).toBe("关注我，继续看更多《颂钟长鸣》内容");
     expect(
       [...campaignNarrationCta(portrait, genericBrief).replace(/[，。！？；：“”《》]/g, "")].length,
     ).toBeLessThanOrEqual(narrationCharacterBudget({ startMs: 0, endMs: 4_000 }));
   });
 
+  test("precomputes an explicit voiceover character range for every clip", () => {
+    expect(narrationCharacterRange({ startMs: 0, endMs: 6_000 })).toEqual({
+      minimumVoiceoverChars: 20,
+      maximumVoiceoverChars: 48,
+    });
+  });
+
+  test("aligns one complete narration to clip timings without creating independent scripts", () => {
+    const { candidates } = fixture();
+    const fullNarration = "这段探索没有刻意追求大战场面，但角色穿过城堡内外时，环境会自然地慢慢展开。喜欢这种中世纪探索氛围的，可以继续关注。";
+
+    const aligned = alignFullNarrationToCandidates(fullNarration, candidates);
+
+    expect(aligned.map((item) => item.candidateId)).toEqual(candidates.map((item) => item.id));
+    expect(aligned.map((item) => item.text).join("")).toBe(fullNarration);
+    expect(aligned.every((item) => item.text.length > 0)).toBe(true);
+  });
+
+  test("aligns English narration on word boundaries", () => {
+    const { candidates } = fixture();
+    const fullNarration = "Bellwright combines medieval survival with settlement building. Exploration connects every road and outpost. Follow for more videos like this.";
+
+    const aligned = alignFullNarrationToCandidates(fullNarration, candidates);
+
+    expect(aligned.map((item) => item.text).join("")).toBe(fullNarration);
+    expect(aligned.slice(0, -1).every((item, index) => (
+      !/[A-Za-z]$/.test(item.text) || !/^[A-Za-z]/.test(aligned[index + 1]!.text)
+    ))).toBe(true);
+  });
+
+  test("validates complete English narration with a spoken-word budget", () => {
+    const { candidates, portrait, brief } = fixture();
+    const fullNarration = `${Array.from({ length: 90 }, () => "exploration").join(" ")} Follow for more videos like this.`;
+    const narration = alignFullNarrationToCandidates(fullNarration, candidates);
+
+    expect(validateCampaignNarration({
+      narration,
+      fullNarration,
+      candidates,
+      portrait,
+      brief,
+      targetPlatform: "douyin",
+      outputLanguage: "en-US",
+    })).toMatchObject({
+      ok: false,
+      errors: expect.arrayContaining([
+        expect.objectContaining({
+          code: "VOICEOVER_LENGTH_INVALID",
+          message: expect.stringContaining("英文单词"),
+        }),
+      ]),
+    });
+  });
+
+  test("accepts a natural 54-word English narration for a 19-second composition", () => {
+    const { candidates, portrait, brief } = fixture();
+    const timedCandidates = candidates.map((candidate, index) => {
+      const durations = [3_895, 3_983, 11_500];
+      return { ...candidate, startMs: 0, endMs: durations[index]! };
+    });
+    const fullNarration = "Bellwright combines medieval survival, settlement building, exploration, recruitment, and rebellion in one evolving world. These quiet journeys show the scale connecting roads, towns, towers, and future outposts without pretending combat happened here. Players who enjoy long-term progression can follow how travel supports the larger struggle against the Crown. Follow for more videos like this.";
+    const narration = alignFullNarrationToCandidates(fullNarration, timedCandidates);
+
+    expect(validateCampaignNarration({
+      narration,
+      fullNarration,
+      candidates: timedCandidates,
+      portrait,
+      brief,
+      targetPlatform: "douyin",
+      outputLanguage: "en-US",
+    })).toEqual({ ok: true });
+  });
+
+  test("does not treat aligned parts of one complete narration as independent duplicate scripts", () => {
+    const { candidates, portrait, brief } = fixture();
+    const narration = [
+      { candidateId: candidates[0]!.id, text: "Bellwright survival building creates a connected medieval world." },
+      { candidateId: candidates[1]!.id, text: "Bellwright survival building creates a connected medieval world through roads and settlements." },
+      { candidateId: candidates[2]!.id, text: "Bellwright survival building creates a connected medieval world. Follow for more videos like this." },
+    ];
+    const fullNarration = narration.map((item) => item.text).join(" ");
+
+    expect(validateCampaignNarration({
+      narration,
+      fullNarration,
+      candidates,
+      portrait,
+      brief,
+      targetPlatform: "douyin",
+      outputLanguage: "en-US",
+    })).toEqual({ ok: true });
+  });
+
+  test("accepts one complete narration and returns timed subtitle cues", async () => {
+    const { candidates, portrait, brief } = fixture();
+    const fullNarration = "《颂钟长鸣》这段探索没有刻意追求大战场面，角色从木坡走进城堡区，再穿过室内外平台，整个城镇会随着脚步慢慢展开。想看更多实机探索，继续关注。";
+    const write = vi.fn().mockResolvedValue({ fullNarration, narration: null });
+
+    const result = await generateCampaignNarration({
+      candidates,
+      portrait,
+      brief,
+      angle: "探索氛围",
+      targetPlatform: "douyin",
+    }, write);
+
+    expect(result.mode).toBe("llm");
+    expect(result.fullNarration).toBe(fullNarration);
+    expect(result.narration.map((item) => item.text).join("")).toBe(fullNarration);
+    expect(result.narration).toHaveLength(candidates.length);
+  });
+
+  test("returns stable validation codes while preserving readable reasons", () => {
+    const { candidates, portrait, brief } = fixture();
+    const result = validateCampaignNarration({
+      narration: [
+        { candidateId: "wrong_candidate", text: "这里可以看到角色继续移动。" },
+        { candidateId: candidates[1]!.id, text: "这里可以看到角色继续移动。" },
+        { candidateId: candidates[2]!.id, text: "这里可以看到角色继续移动。" },
+      ],
+      candidates,
+      portrait,
+      brief,
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      reasons: expect.arrayContaining([
+        expect.stringContaining("没有对应当前片段"),
+        expect.stringContaining("行动引导"),
+      ]),
+      errors: expect.arrayContaining([
+        expect.objectContaining({ code: "SEGMENT_ORDER_MISMATCH", segmentId: "wrong_candidate" }),
+        expect.objectContaining({ code: "CTA_MISSING" }),
+        expect.objectContaining({ code: "SHOT_BY_SHOT_DESCRIPTION" }),
+      ]),
+    });
+  });
+
   test("retries once with validation feedback before accepting narration", async () => {
     const { candidates, portrait, brief } = fixture();
+    const rejectedNarration = candidates.map((candidate) => ({
+      candidateId: candidate.id,
+      text: "继续推进关键价值与情绪，让前后内容自然承接。",
+    }));
+    const rejectedParsedResponse = { narration: rejectedNarration };
     const write = vi.fn()
-      .mockResolvedValueOnce(candidates.map((candidate) => ({
-        candidateId: candidate.id,
-        text: "继续推进关键价值与情绪，让前后内容自然承接。",
-      })))
+      .mockResolvedValueOnce({
+        narration: rejectedNarration,
+        rawResponse: "{\"narration\":\"rejected\"}",
+        parsedResponse: rejectedParsedResponse,
+      })
       .mockResolvedValueOnce([
-        { candidateId: candidates[0]!.id, text: "《颂钟长鸣》的探索感，从进入这座据点开始。" },
-        { candidateId: candidates[1]!.id, text: "道路与城墙逐步展开，世界的尺度也跟着被拉开。" },
-        { candidateId: candidates[2]!.id, text: "登上瞭望台回看全景。想看更多实机探索，继续关注。" },
+        { candidateId: candidates[0]!.id, text: "《颂钟长鸣》的探索感，从角色踏入木制坡道和据点开始。" },
+        { candidateId: candidates[1]!.id, text: "石板路贴着城墙向前延伸，沿途距离变化让探索范围更清楚。" },
+        { candidateId: candidates[2]!.id, text: "登上瞭望台回看城镇，路线在高处完成收束。想看更多实机探索，继续关注。" },
       ]);
 
     const result = await generateCampaignNarration({
@@ -239,8 +496,42 @@ describe("campaign narration", () => {
 
     expect(write).toHaveBeenCalledTimes(2);
     expect(write.mock.calls[1]![0].correctionReasons.length).toBeGreaterThan(0);
+    expect(write.mock.calls[1]![0].previousOutput).toEqual(rejectedNarration);
+    expect(write.mock.calls[1]![0].previousRawResponse).toBe("{\"narration\":\"rejected\"}");
+    expect(write.mock.calls[1]![0].previousParsedResponse).toEqual(rejectedParsedResponse);
+    expect(write.mock.calls[1]![0].validationErrors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: expect.any(String) }),
+    ]));
+    expect(write.mock.calls[0]![0].clipBudgets[0]).toMatchObject({
+      minimumVoiceoverChars: 20,
+      maximumVoiceoverChars: 48,
+    });
     expect(result.mode).toBe("llm");
     expect(result.narration.at(-1)?.text).toContain(brief.cta);
+  });
+
+  test("does not disguise configured-writer failure as deterministic narration", async () => {
+    const { candidates, portrait, brief } = fixture();
+    const write = vi.fn().mockResolvedValue(null);
+
+    const result = await generateCampaignNarration({
+      candidates,
+      portrait,
+      brief,
+      angle: "探索氛围",
+      targetPlatform: "douyin",
+    }, write);
+
+    expect(write).toHaveBeenCalledTimes(3);
+    expect(result).toMatchObject({
+      narration: [],
+      mode: "failed",
+      degradedReason: "llm_narration_validation_failed",
+      attemptCount: 3,
+      validationErrors: expect.arrayContaining([
+        expect.objectContaining({ code: "SCHEMA_INVALID" }),
+      ]),
+    });
   });
 
   test("asks the LLM to rewrite overlong copy instead of truncating it into an incomplete sentence", async () => {
@@ -275,7 +566,7 @@ describe("campaign narration", () => {
     }, write);
 
     expect(write).toHaveBeenCalledTimes(2);
-    expect(write.mock.calls[1]![0].correctionReasons).toContain("第 1 段超过片段可承载字数");
+    expect(write.mock.calls[1]![0].correctionReasons[0]).toMatch(/^第 1 段允许 20-48 字，实际 \d+ 字$/);
     expect(result.mode).toBe("llm");
     expect(result.narration[0]!.text).toContain("木制坡道");
     expect(result.narration[0]!.text).not.toContain("这个短暂入口已经把中世纪据点");
@@ -285,5 +576,39 @@ describe("campaign narration", () => {
         narrationCharacterBudget(candidates[index]!),
       );
     });
+  });
+
+  test("locks valid segments while retrying only the rejected segment", async () => {
+    const { candidates, portrait, brief } = fixture();
+    const acceptedFirst = "《颂钟长鸣》的路线设计，会用地形变化持续引导玩家。";
+    const acceptedLast = "登上瞭望台回看城镇，探索路线在高处收束。想看更多实机探索，继续关注。";
+    const write = vi.fn()
+      .mockResolvedValueOnce([
+        { candidateId: candidates[0]!.id, text: acceptedFirst },
+        {
+          candidateId: candidates[1]!.id,
+          text: "沿着石板路一直向前推进，山坡、城墙和建筑距离不断变化，让这片中世纪区域的探索尺度、路线方向和空间关系都变得非常清楚。角色继续贴着道路前进，远处建筑和近处地形又不断改变距离，整条路线的层次、边界和前进方向也被完整交代出来。",
+        },
+        { candidateId: candidates[2]!.id, text: acceptedLast },
+      ])
+      .mockResolvedValueOnce([
+        { candidateId: candidates[0]!.id, text: "这是一句不应该覆盖已通过开场的新文案。" },
+        { candidateId: candidates[1]!.id, text: "石板路贴着城墙延伸，沿途距离变化让探索范围更清楚。" },
+        { candidateId: candidates[2]!.id, text: "这是一句不应该覆盖已通过结尾的新文案。想看更多实机探索，继续关注。" },
+      ]);
+
+    const result = await generateCampaignNarration({
+      candidates,
+      portrait,
+      brief,
+      angle: "探索氛围",
+      targetPlatform: "douyin",
+    }, write);
+
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(result.mode).toBe("llm");
+    expect(result.narration[0]!.text).toBe(acceptedFirst);
+    expect(result.narration[1]!.text).toContain("石板路贴着城墙");
+    expect(result.narration[2]!.text).toBe(acceptedLast);
   });
 });

@@ -82,6 +82,42 @@ describe("campaign candidate service", () => {
     expect(listCampaignCandidates({ jobId: job.id })).toHaveLength(1);
   });
 
+  test("applies focus boosts to slice roles and suggested uses, not only value dimensions", () => {
+    const job = createVideoOpsJob({ sourceAssetIds: ["video_asset_1"] });
+    const portrait = createVideoPortrait(portraitInput(job.id));
+    confirmVideoPortrait(portrait.id);
+    generatePortraitSlices({ jobId: job.id, videoPortraitId: portrait.id });
+    const focusedBrief = createCreativeBrief({
+      jobId: job.id,
+      videoPortraitId: portrait.id,
+      objective: "growth",
+      targetPlatforms: ["douyin"],
+      focusPoints: ["hook"],
+    });
+    const unrelatedBrief = createCreativeBrief({
+      jobId: job.id,
+      videoPortraitId: portrait.id,
+      objective: "growth",
+      targetPlatforms: ["douyin"],
+      focusPoints: ["unmatched_focus"],
+    });
+    confirmCreativeBrief(focusedBrief.id);
+    confirmCreativeBrief(unrelatedBrief.id);
+
+    const focused = generateCampaignCandidates({
+      jobId: job.id,
+      videoPortraitId: portrait.id,
+      creativeBriefId: focusedBrief.id,
+    });
+    const unrelated = generateCampaignCandidates({
+      jobId: job.id,
+      videoPortraitId: portrait.id,
+      creativeBriefId: unrelatedBrief.id,
+    });
+
+    expect(focused[0]!.objectiveScore).toBeGreaterThan(unrelated[0]!.objectiveScore);
+  });
+
   test("requires confirmed, current portrait and brief versions", () => {
     const { job, portrait, brief } = arrange();
     markVideoPortraitStale(portrait.id, "evidence_changed");

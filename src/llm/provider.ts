@@ -35,6 +35,7 @@ export type ProviderStructuredJsonResult<T> = {
   connectionState: LlmConnectionState;
   authType?: LlmAuthType;
   data?: T;
+  rawContent?: string;
   error?: string;
   model?: string;
 };
@@ -541,13 +542,25 @@ export async function requestProviderStructuredJson<T>(
       throw new Error(providerResult.errorMessage);
     }
 
-    return {
-      ok: true,
-      authType: connection.authType,
-      connectionState: connection.state,
-      data: parseStructuredJsonContent<T>(providerResult.content),
-      model: connection.model
-    };
+    try {
+      return {
+        ok: true,
+        authType: connection.authType,
+        connectionState: connection.state,
+        data: parseStructuredJsonContent<T>(providerResult.content),
+        rawContent: providerResult.content,
+        model: connection.model
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        authType: connection.authType,
+        connectionState: connection.state,
+        rawContent: providerResult.content,
+        error: error instanceof Error ? error.message : "Invalid structured JSON response",
+        model: connection.model
+      };
+    }
   } catch (error) {
     return {
       ok: false,

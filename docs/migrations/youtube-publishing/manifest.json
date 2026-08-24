@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 1,
+  "sourceRoot": "/home/dministrator/projects/SkillHarbor",
+  "baselineCommit": "8561864ce981d4b7554923b411967748f43b896c",
+  "sourceUsesWorkingTree": true,
+  "copyGroups": [
+    {
+      "name": "core-publishing",
+      "mode": "copy-first",
+      "files": [
+        "src/video/publishing/types.ts",
+        "src/video/publishing/crypto.ts",
+        "src/video/publishing/database.ts",
+        "src/video/publishing/shared-database.ts",
+        "src/video/publishing/youtube-oauth.ts",
+        "src/video/publishing/youtube-upload.ts",
+        "src/video/publishing/youtube-analytics.ts",
+        "src/video/publishing/job-queue.ts",
+        "src/video/publishing/worker.ts",
+        "src/video/publishing/performance-service.ts",
+        "src/video/publishing/performance-route-service.ts",
+        "src/video/publishing/evaluation.ts",
+        "src/video/publishing/evaluation-service.ts",
+        "src/video/publishing/strategy-matching.ts",
+        "src/video/publishing/strategy-insights.ts",
+        "src/video/publishing/publication-service.ts"
+      ]
+    },
+    {
+      "name": "project-adapters",
+      "mode": "adapt",
+      "files": [
+        "src/video/publishing/publication-route-service.ts",
+        "src/video/publishing/publication-media.ts",
+        "scripts/videoops-worker.ts",
+        "app/api/video/assets/upload/route.ts"
+      ],
+      "replaceDependencies": [
+        "src/video/asset-store.ts",
+        "src/video/upload.ts",
+        "src/video/render/store.ts",
+        "src/video/output-plan/store.ts",
+        "src/video/campaign/store.ts",
+        "src/video/brief/store.ts",
+        "src/video/portrait/store.ts",
+        "src/llm/provider.ts"
+      ]
+    },
+    {
+      "name": "oauth-api",
+      "mode": "copy-first",
+      "files": [
+        "app/api/youtube/oauth/start/route.ts",
+        "app/api/youtube/oauth/callback/route.ts",
+        "app/api/youtube/connections/route.ts",
+        "app/api/youtube/connections/[connectionId]/route.ts",
+        "app/api/youtube/connections/[connectionId]/refresh/route.ts"
+      ]
+    },
+    {
+      "name": "publication-api",
+      "mode": "copy-first",
+      "files": [
+        "app/api/video/publications/route.ts",
+        "app/api/video/publications/direct/route.ts",
+        "app/api/video/publications/[publicationId]/route.ts",
+        "app/api/video/publications/[publicationId]/cancel/route.ts",
+        "app/api/video/publications/[publicationId]/retry/route.ts",
+        "app/api/video/publications/[publicationId]/sync/route.ts",
+        "app/api/video/publications/[publicationId]/performance/route.ts",
+        "app/api/video/publications/[publicationId]/evaluations/route.ts",
+        "app/api/video/strategy-insights/route.ts",
+        "app/api/video/strategy-insights/matches/route.ts",
+        "app/api/video/strategy-insights/[insightId]/accept/route.ts",
+        "app/api/video/strategy-insights/[insightId]/reject/route.ts"
+      ]
+    },
+    {
+      "name": "operations-ui",
+      "mode": "adapt-shell",
+      "files": [
+        "src/ui/clip/publishing-workspace-tabs.tsx",
+        "src/ui/clip/publishing-workspace.module.css",
+        "src/ui/clip/youtube-channel-operations.tsx",
+        "src/ui/clip/youtube-channel-operations.module.css",
+        "src/ui/clip/direct-publication-workspace.tsx",
+        "src/ui/clip/direct-publication-workspace.module.css",
+        "src/ui/clip/publication-monitor.tsx",
+        "src/ui/clip/strategy-insight-list.tsx",
+        "app/clip/publications/channels/page.tsx",
+        "app/clip/publications/new/page.tsx",
+        "app/clip/publications/page.tsx",
+        "app/clip/insights/page.tsx"
+      ]
+    },
+    {
+      "name": "required-tests",
+      "mode": "copy-and-adapt",
+      "files": [
+        "test/video/publishing-crypto.test.ts",
+        "test/video/youtube-oauth.test.ts",
+        "test/video/youtube-upload.test.ts",
+        "test/video/youtube-analytics.test.ts",
+        "test/video/publishing-database.test.ts",
+        "test/video/publishing-job-queue.test.ts",
+        "test/video/publishing-worker.test.ts",
+        "test/video/publication-service.test.ts",
+        "test/video/publication-media.test.ts",
+        "test/video/performance-service.test.ts",
+        "test/video/publishing-evaluation.test.ts",
+        "test/video/publishing-evaluation-service.test.ts",
+        "test/video/publishing-evaluation-database.test.ts",
+        "test/video/strategy-insights.test.ts",
+        "test/video/youtube-publishing-e2e.test.ts",
+        "test/app/youtube-oauth-routes.test.ts",
+        "test/app/video-publications-routes.test.ts",
+        "test/app/video-direct-publications-route.test.ts",
+        "test/app/video-publication-performance-route.test.ts",
+        "test/app/video-publication-evaluations-route.test.ts",
+        "test/app/video-strategy-insights-routes.test.ts",
+        "test/ui/youtube-channel-operations.test.tsx",
+        "test/ui/direct-publication-workspace.test.tsx",
+        "test/ui/publication-monitor.test.tsx",
+        "test/ui/strategy-insight-list.test.tsx"
+      ]
+    }
+  ],
+  "optionalEditorIntegration": [
+    "app/api/video/output-plans/[outputPlanId]/publication/route.ts",
+    "src/video/output-plan/publication.ts",
+    "src/ui/clip/video-publication-panel.tsx",
+    "src/ui/clip/video-publication-panel.module.css",
+    "src/ui/clip/youtube-channel-selector.tsx",
+    "src/ui/clip/youtube-channel-selector.module.css",
+    "src/ui/clip/youtube-publish-control.tsx",
+    "src/ui/clip/youtube-publish-control.module.css"
+  ],
+  "environment": [
+    "YOUTUBE_CLIENT_ID",
+    "YOUTUBE_CLIENT_SECRET",
+    "YOUTUBE_REDIRECT_URI",
+    "YOUTUBE_TOKEN_ENCRYPTION_KEY",
+    "VIDEOOPS_PUBLISHING_DB_PATH",
+    "VIDEOOPS_WORKER_ID"
+  ],
+  "runtimeRequirements": [
+    "Node.js with node:sqlite support",
+    "global fetch, Request, Response and FormData",
+    "a durable MP4 media store reachable by the worker",
+    "a separate long-running publishing worker process"
+  ]
+}

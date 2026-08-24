@@ -1,5 +1,5 @@
 import { requestProviderStructuredJson } from "../../llm/provider";
-import { creativeFocusLabel, objectiveLabel, platformLabel } from "../brief/presentation";
+import { channelOperationStrategy, creativeFocusLabel, objectiveLabel, platformLabel } from "../brief/presentation";
 import { refreshCreativeBriefStaleness } from "../brief/service";
 import type { CreativeBrief } from "../brief/types";
 import { generateCampaignCandidates } from "../candidates/service";
@@ -11,11 +11,20 @@ import { getVideoPortrait } from "../portrait/store";
 import type { VideoPortrait } from "../portrait/types";
 import type { VideoSource } from "../types";
 import { createCampaignPlan } from "./store";
-import type { CampaignOutputPlan, CampaignTimelineClip, CreateCampaignPlanInput } from "./types";
-import { createOutputPlansForCampaign } from "../output-plan/store";
+import type {
+  CampaignNarrationLanguage,
+  CampaignNarrationVariant,
+  CampaignOutputPlan,
+  CampaignTimelineClip,
+  CreateCampaignPlanInput,
+} from "./types";
+import { generateOutputPlanPublication, type PublicationWriter } from "../output-plan/publication";
+import { createOutputPlansForCampaign, listOutputPlans } from "../output-plan/store";
 import { resolveVideoOpsLlmConnection } from "../llm-connection";
 import {
+  CAMPAIGN_NARRATION_PROMPT_VERSION,
   campaignNarrationCta,
+  campaignNarrationOperatingContext,
   generateCampaignNarration,
   validateCampaignNarration,
   type CampaignNarrationWriter,
@@ -34,7 +43,7 @@ export type CampaignStrategyOutput = {
     text: string;
   }>;
   caption: string;
-  cta: string;
+  cta?: string;
 };
 
 type CampaignStrategyResult = {
@@ -53,6 +62,7 @@ type CampaignStrategyInput = {
 type CampaignPlannerDependencies = {
   strategize?: (input: CampaignStrategyInput) => Promise<CampaignStrategyResult | null>;
   narrate?: CampaignNarrationWriter;
+  publish?: PublicationWriter;
 };
 
 function configuredStrategist(): CampaignPlannerDependencies["strategize"] {
@@ -94,9 +104,10 @@ function configuredStrategist(): CampaignPlannerDependencies["strategize"] {
       connection,
       systemPrompt: [
         "你是视频运营策略规划器。只可使用输入中提供的 candidate id、平台和事实。",
-        `本次 CreativeBrief：运营目标=${objectiveLabel(input.brief.objective)}；目标受众=${input.brief.audience}；目标平台=${input.brief.targetPlatforms.map(platformLabel).join("、")}；表达语气=${input.brief.tone}；CTA=${input.brief.cta}。`,
-        "输出 JSON {outputs:[{angle,hypothesis,targetPlatform,candidateIds,hook,storyline,caption,cta}]}。",
+        `本次 CreativeBrief：运营目标=${objectiveLabel(input.brief.objective)}；目标受众=${input.brief.audience}；目标平台=${input.brief.targetPlatforms.map(platformLabel).join("、")}；渠道运营策略=${input.brief.operationStrategy?.trim() || channelOperationStrategy(input.brief.targetPlatforms[0] ?? "unknown", input.brief.objective)}；表达语气=${input.brief.tone}；CTA=${input.brief.cta}。`,
+        "输出 JSON {outputs:[{angle,hypothesis,targetPlatform,candidateIds,hook,storyline,caption}]}。",
         "这里只负责选择和排序候选片段，不写解说文案。候选顺序应形成开场、推进和收束。",
+        "不要生成或修改 CTA；服务端会使用 CreativeBrief 中已经确认的 CTA。",
         "不得创造或修改候选 ID、时间、来源资产和证据。输出数量必须等于 Brief.outputCount。",
       ].join("\n"),
       usageSource: "llm.video_campaign",
@@ -130,7 +141,12 @@ export function configuredCampaignNarrator(): CampaignNarrationWriter | undefine
   const connection = resolveVideoOpsLlmConnection();
   if (!connection) return undefined;
   return async (input) => {
-    const timelineUnits = new Map(input.portrait.timelineUnits.map((unit) => [unit.id, unit]));
+    const operatingContext = campaignNarrationOperatingContext(
+      input.portrait,
+      input.brief,
+      input.targetPlatform,
+      input.outputLanguage,
+    );
     const referenceMaterials = listEvidenceRecords({ jobId: input.portrait.jobId })
       .filter((record) => record.isActive && record.adoptionState !== "rejected")
       .slice(0, 4)
@@ -142,85 +158,134 @@ export function configuredCampaignNarrator(): CampaignNarrationWriter | undefine
         contextOnly: true,
         text: [...record.text.trim()].slice(0, 1_200).join(""),
       }));
-    const result = await requestProviderStructuredJson<{ narration?: Array<{ candidateId: string; text: string }> }>({
-      videoPortrait: {
-        summary: input.portrait.summary,
-        contentIdentity: input.portrait.contentIdentity,
-        suitableUses: input.portrait.operationalAssessment?.suitableUses ?? [],
-        unsuitableUses: input.portrait.operationalAssessment?.unsuitableUses ?? [],
-        integrityConstraints: input.portrait.integrityConstraints,
-        risks: input.portrait.risks,
+    const contentProfile = resolveContentProfile(input.portrait.contentIdentity.contentType);
+    const totalDurationMs = input.clipBudgets.reduce((sum, item) => sum + item.durationMs, 0);
+    const totalDurationSeconds = totalDurationMs / 1_000;
+    const requestPayload = {
+      promptVersion: CAMPAIGN_NARRATION_PROMPT_VERSION,
+      entityContext: {
+        identity: input.portrait.contentIdentity,
+        contentProfile: contentProfile ? {
+          id: contentProfile.id,
+          name: contentProfile.name,
+          baseProfileIds: contentProfile.baseProfileIds,
+          operatingStructure: contentProfile.operatingStructure,
+          valueDimensions: contentProfile.portrait.valueDimensions,
+          recommendedRecognition: contentProfile.portrait.recommendedRecognition,
+          disabledRecognition: contentProfile.portrait.disabledRecognition,
+          riskRules: contentProfile.portrait.riskRules,
+        } : null,
+        trustedKnowledge: referenceMaterials,
       },
-      referenceMaterials,
+      videoPortrait: input.portrait,
       creativeBrief: {
-        objective: objectiveLabel(input.brief.objective),
-        audience: input.brief.audience,
-        targetPlatform: platformLabel(input.targetPlatform),
-        tone: input.brief.tone,
-        cta: campaignNarrationCta(input.portrait, input.brief),
-        angle: input.angle,
+        channel: operatingContext.channel,
+        outputLanguage: operatingContext.outputLanguage,
+        operationGoal: operatingContext.operationGoal,
+        operationStrategy: operatingContext.operationStrategy,
+        audience: operatingContext.audience,
+        tone: operatingContext.tone,
+        cta: operatingContext.cta,
+        clipSelectionAngle: input.angle,
         requiredExpressions: input.brief.requiredExpressions,
         forbiddenExpressions: input.brief.forbiddenExpressions,
+      },
+      totalVoiceover: {
+        durationMs: totalDurationMs,
+        minimumVoiceoverChars: input.clipBudgets.reduce((sum, item) => sum + item.minimumVoiceoverChars, 0),
+        maximumVoiceoverChars: input.clipBudgets.reduce((sum, item) => sum + item.maximumVoiceoverChars, 0),
+        minimumVoiceoverWords: input.clipBudgets.reduce((sum, item) => sum + item.minimumVoiceoverWords, 0),
+        maximumVoiceoverWords: input.clipBudgets.reduce((sum, item) => sum + item.maximumVoiceoverWords, 0),
+        preferredMinimumVoiceoverChars: Math.max(1, Math.floor(totalDurationSeconds * 3.6)),
+        preferredMaximumVoiceoverChars: Math.max(1, Math.floor(totalDurationSeconds * 4.4)),
+        preferredMinimumVoiceoverWords: Math.max(1, Math.floor(totalDurationSeconds * 2.2)),
+        preferredMaximumVoiceoverWords: Math.max(1, Math.floor(totalDurationSeconds * 2.75)),
       },
       orderedClips: input.candidates.map((candidate, index) => ({
         order: index + 1,
         candidateId: candidate.id,
         durationMs: candidate.endMs - candidate.startMs,
+        minimumVoiceoverChars: input.clipBudgets[index]?.minimumVoiceoverChars,
+        maximumVoiceoverChars: input.clipBudgets[index]?.maximumVoiceoverChars,
+        minimumVoiceoverWords: input.clipBudgets[index]?.minimumVoiceoverWords,
+        maximumVoiceoverWords: input.clipBudgets[index]?.maximumVoiceoverWords,
         maxChineseChars: input.clipBudgets[index]?.maxChineseChars,
-        role: candidate.role,
-        event: candidate.title,
-        editorialUse: candidate.reason,
-        portraitUnits: candidate.portraitTimelineUnitIds
-          .map((unitId) => timelineUnits.get(unitId))
-          .filter((unit) => Boolean(unit))
-          .map((unit) => ({
-            summary: unit!.summary,
-            outcome: unit!.outcome,
-            bestUse: unit!.bestUse,
-            recommendedUses: unit!.recommendedUses ?? [],
-            contentTags: unit!.contentTags ?? [],
-            eventTags: unit!.eventTags ?? [],
-            emotionTags: unit!.emotionTags ?? [],
-            operationalTags: unit!.operationalTags ?? [],
-            editHint: unit!.editHint,
-            notGoodFor: unit!.notGoodFor ?? [],
-          })),
-        evidenceIds: candidate.evidenceIds,
-        riskFlags: candidate.riskFlags,
       })),
       correctionReasons: input.correctionReasons,
-    }, {
+      validationErrors: input.validationErrors,
+      previousOutput: input.previousOutput,
+      previousFullNarration: input.previousFullNarration,
+      ...(input.previousRawResponse !== undefined
+        ? { previousRawResponse: input.previousRawResponse }
+        : {}),
+      ...(input.previousParsedResponse !== undefined
+        ? { previousParsedResponse: input.previousParsedResponse }
+        : {}),
+    };
+    const systemPrompt = [
+      `你是熟悉游戏、产品和知识内容的短视频解说运营主编，当前发布渠道是${operatingContext.channel}。`,
+      "必须严格执行本次请求传入的运营目标和渠道运营策略，不得自行套用其他平台的表达方式。",
+      "【本次运营配置】",
+      `发布渠道：${operatingContext.channel}`,
+      `输出语言：${operatingContext.outputLanguage}`,
+      `运营目标：${operatingContext.operationGoal}`,
+      `渠道运营策略：${operatingContext.operationStrategy}`,
+      `目标受众：${operatingContext.audience}`,
+      `内容语气：${operatingContext.tone}`,
+      `指定 CTA：${operatingContext.cta}`,
+      "【任务】",
+      "把这些片段当作一条已经剪好的完整视频，创作一篇从头到尾连续的完整口播。",
+      "像一个真正了解该内容品类的朋友，自然地向目标受众介绍它为什么值得关注；不要像分析师讲镜头，也不要假装亲自玩过或体验过。",
+      "【理解顺序】",
+      "第一步，根据 entityContext 先判断内容实体、具体品类和核心体验。游戏内容要先理解游戏类型、核心玩法循环和目标玩家；产品、知识及其他内容采用对应品类的理解方式。",
+      "第二步，优先介绍可信资料已经确认的游戏类型、核心玩法循环、长期目标和目标玩家价值；产品、知识及其他内容同样优先介绍其品类价值与使用收益。",
+      "第三步，把 videoPortrait 作为完整的上游内容理解，用它判断这批素材适合承载上述介绍中的哪一部分，以及哪些说法需要避免。",
+      "第四步，结合发布渠道、运营目标和目标受众，确定一个 contentAngle 与 audienceValue。口播主题是实体为什么值得目标受众关注，不是素材中的地点、移动过程或镜头连接。",
+      "creativeBrief.clipSelectionAngle 只是选片角度，不是口播主题。不得把“关键过程、内容建立、空间转换”等选片标签直接扩写成解说。",
+      "orderedClips 只用于确认成片顺序和配音时长，不能把每个片段变成一个独立解说主题。",
+      "可信资料中已经确认的品类、背景、核心玩法或产品能力可以直接用于介绍。当前素材没有出现的能力，要说成该实体本身的玩法或后续可关注内容，不要说成当前片段已经发生。",
+      "只写一次开场、一次主体和一次结尾。开场像朋友推荐一样，直接说明目标用户为什么可能喜欢它；主体介绍类型、核心循环和区别于同类内容的价值，再用当前素材自然带到本次可见的一面；结尾形成清晰印象并自然包含指定 CTA。",
+      "第一句话必须主语明确、语义完整并适合直接朗读。不要用“喜欢某类内容的，这作值得看”这类省略句，也不要用“这作”代替具体作品或内容名称。",
+      "不要逐片段报幕，不要使用“这里可以看到、接下来、这个镜头、这一段、画面中”等逐镜头句式。",
+      "不得依次解释地点、动作、构图或场景连接，也不得把素材分析结果改写成口播。",
+      "不得只写“很好看、细节很丰富、氛围很强”等空泛结论，要让目标受众明确理解内容类型、核心体验和关注价值。",
+      "使用自然、日常、可直接配音的口语，听起来像朋友介绍，而不是游戏评测报告。",
+      "禁止把“空间、视线、动线、外沿、路线推进、承接、收束”等分析或编辑词汇当作面向观众的核心表达。",
+      "禁止编辑室术语、模型分析术语、运营报告语言和未经证据支持的推断。",
+      "不要使用“别把它当、你就懂了、味道就出来了、一点点被你走出来、记住这份”等短视频套话。",
+      "尊重 orderedClips 的实际顺序；如果片段不是源视频时间顺序，不得使用“接着、随后、最终”等词伪造连续过程。",
+      ...(input.outputLanguage === "en-US"
+        ? [
+            "完整英文口播必须严格处于 totalVoiceover.minimumVoiceoverWords 与 totalVoiceover.maximumVoiceoverWords 之间；按英文单词计数，不按字符计数。",
+            "在硬性范围内，优先写到 totalVoiceover.preferredMinimumVoiceoverWords 与 totalVoiceover.preferredMaximumVoiceoverWords 之间，使配音覆盖约九成成片时长，同时保留自然开头和结尾余量。",
+            "每秒最多约 2.7 个英文单词。重试时必须先压缩到词数上限以内，再检查 CTA；不得用更长的同义改写替代压缩。",
+          ]
+        : [
+            "完整中文口播字数必须处于 totalVoiceover.minimumVoiceoverChars 与 totalVoiceover.maximumVoiceoverChars 之间，不得用空话凑字数。",
+            "在硬性范围内，优先写到 totalVoiceover.preferredMinimumVoiceoverChars 与 totalVoiceover.preferredMaximumVoiceoverChars 之间，使配音覆盖约九成成片时长，同时保留自然开头和结尾余量。",
+          ]),
+      "输出 JSON {contentAngle, audienceValue, fullNarration}。contentAngle 是本次介绍角度，audienceValue 是观众看完获得的具体价值；fullNarration 必须是一篇完整口播且包含 creativeBrief.cta。",
+      ...(input.correctionReasons.length
+        ? ["本次是重试。结合 validationErrors、previousFullNarration、previousRawResponse 和 previousParsedResponse 中可用的信息，重写完整口播并逐项修正错误，不要解释。只输出合法 JSON。"]
+        : ["只输出合法 JSON，不要输出解释。"]),
+    ].join("\n");
+    const result = await requestProviderStructuredJson<{
+      contentAngle?: string;
+      audienceValue?: string;
+      fullNarration?: string;
+    }>(requestPayload, {
       connection,
-      systemPrompt: [
-        "你是熟悉游戏、产品和知识内容的中文短视频主编。根据已确定的片段顺序，写一套让真实观众愿意继续看的连续解说。",
-        "先在内部确定一个具体、可由当前画面支撑的观点。整套解说是一条连续口播，不是给每个片段各写一句互不相关的点评。",
-        "开场直接给出值得继续看的观察，中段用不同画面细节推进同一观点，结尾收住观点并自然带出指定 CTA；不要强行制造反差、悬念或高潮。",
-        "输出 JSON {narration:[{candidateId,text}]}，顺序和数量必须与 orderedClips 完全一致。",
-        "解说不是逐镜头描述，也不是运营报告。优先使用观众能直接看到的具体信息，例如地点、物体、空间变化、人物状态或动作结果，但不要为了塞入视觉锚点而重复画面说明。",
-        "videoPortrait 是本次创作的主依据；portraitUnits 提供对应片段的用途、标签和剪辑建议，必须用于判断该段在整条叙事中的作用。",
-        "referenceMaterials 是用户确认或外部来源的背景，只能用于确认作品名称、世界观或官方定位，不能用来声称画面中出现了未被视频证据验证的玩法或剧情。",
-        "不要把 event 或 editorialUse 改写成流水账；不要连续重复 suitableUses、angle 或同一句抽象卖点。要让不了解内部策略的观众一听就懂。",
-        "文案必须服务运营目标：开场先给观众一个值得继续看的判断，中段解释画面为什么值得看，结尾留下明确记忆点。不要使用“玩家控制角色……”式分析报告句型。",
-        "把观众收益说具体：告诉观众这段画面能看懂什么、发现什么或感受到什么，再用画面中的地点、动作或结果支撑。不要把空间、构图和剪辑手法本身当成卖点。",
-        "使用日常口语和短句。不要写影评、策划案或抽象审美分析，禁止“把入口立住、把空间收紧、把空间拉开、地方怎么被走明白、路线怎么被走明白、高低差把某物立住、形成方向感、完成空间叙事”等表达。",
-        "不要使用“别把它当、你就懂了、味道就出来了、一点点被你走出来、记住这份”等短视频套话，也不要用“不是某物、它更像某物”去猜测画面对象的功能。",
-        "尊重 orderedClips 的实际顺序；如果片段不是时间顺序，不得使用“接着、随后、最终”等词伪造连续过程。",
-        "只使用视频画像、片段事件和可靠资料中能够支持的事实；禁止把未出现的战斗、任务、胜利、玩法或剧情写进文案。",
-        "每段必须是自然、克制、可直接配音的中文口语，控制在 maxChineseChars 的 70% 至 85%，绝不超过上限。",
-        "每一段都必须以完整句子结束。不得输出等待补全的转折、比较或判断，例如“它更像”“真正重要的是”“但问题在于”。系统不会截断或替你补写超限句子。",
-        "禁止出现“关键价值、完成承接、自然承接、价值推进、支撑表达、运营目标、目标受众、逐渐清晰、留下落点”等模板化表达。",
-        "最后一段必须包含 creativeBrief.cta。收到 correctionReasons 时逐项修正，不要解释。",
-      ].join("\n"),
+      systemPrompt,
       usageSource: "llm.video_campaign_narration",
     });
-    if (!result.ok || !Array.isArray(result.data?.narration)) {
+    if (!result.ok || typeof result.data?.fullNarration !== "string") {
       logCampaign("warn", "narration.provider.failed", {
         portraitId: input.portrait.id,
         briefId: input.brief.id,
         angle: input.angle,
         model: connection.model,
         connectionState: result.connectionState,
-        error: result.error ?? "missing_narration",
+        error: result.error ?? "missing_full_narration",
         correctionReasons: input.correctionReasons,
       });
     } else {
@@ -229,19 +294,25 @@ export function configuredCampaignNarrator(): CampaignNarrationWriter | undefine
         briefId: input.brief.id,
         angle: input.angle,
         model: result.model ?? connection.model,
-        segmentCount: result.data.narration.length,
-        segments: result.data.narration.map((item) => ({
-          candidateId: typeof item?.candidateId === "string" ? item.candidateId : "",
-          preview: typeof item?.text === "string" ? campaignTextPreview(item.text) : "",
-        })),
+        contentAngle: result.data.contentAngle,
+        audienceValue: result.data.audienceValue,
+        characters: [...result.data.fullNarration].length,
+        preview: campaignTextPreview(result.data.fullNarration),
       });
     }
-    return result.ok && Array.isArray(result.data?.narration)
-      ? result.data.narration.map((item) => ({
-        candidateId: typeof item?.candidateId === "string" ? item.candidateId : "",
-        text: typeof item?.text === "string" ? item.text.trim() : "",
-      }))
+    const fullNarration = result.ok && typeof result.data?.fullNarration === "string"
+      ? result.data.fullNarration.trim()
       : null;
+    return {
+      narration: null,
+      fullNarration,
+      model: result.model ?? connection.model,
+      renderedPrompt: systemPrompt,
+      rawResponse: result.rawContent,
+      parsedResponse: result.data,
+      inputSnapshot: requestPayload,
+      providerError: result.ok ? undefined : result.error ?? "missing_full_narration",
+    };
   };
 }
 
@@ -279,17 +350,17 @@ function riskNotes(candidates: CampaignCandidate[], brief: CreativeBrief) {
   return unique([...brief.forbiddenExpressions, ...candidates.flatMap((candidate) => candidate.riskFlags)]);
 }
 
-function recommendedVoice(brief: CreativeBrief) {
+function recommendedVoice(brief: CreativeBrief, language: CampaignNarrationLanguage = brief.outputLanguage) {
   if (brief.objective === "growth" || brief.objective === "entertainment") {
-    return { language: "zh-CN" as const, voice: "coral", speed: 1.08 };
+    return { language, voice: "coral", speed: 1.08 };
   }
   if (brief.objective === "conversion" || brief.objective === "seeding") {
-    return { language: "zh-CN" as const, voice: "nova", speed: 1 };
+    return { language, voice: "nova", speed: 1 };
   }
   if (brief.objective === "education") {
-    return { language: "zh-CN" as const, voice: "sage", speed: 0.95 };
+    return { language, voice: "sage", speed: 0.95 };
   }
-  return { language: "zh-CN" as const, voice: "alloy", speed: 0.95 };
+  return { language, voice: "alloy", speed: 0.95 };
 }
 
 function deterministicOutputs(candidates: CampaignCandidate[], brief: CreativeBrief): CampaignOutputPlan[] {
@@ -307,14 +378,14 @@ function deterministicOutputs(candidates: CampaignCandidate[], brief: CreativeBr
     }
     const angleKey = brief.focusPoints[index % Math.max(brief.focusPoints.length, 1)] ?? selected[0]!.role;
     const angleBase = creativeFocusLabel(angleKey);
-    const angle = `${angleBase}视角`;
+    const angle = angleBase || "素材重点";
     const reused = selected.filter((candidate) => (used.get(candidate.id) ?? 0) > 0);
     for (const candidate of selected) used.set(candidate.id, (used.get(candidate.id) ?? 0) + 1);
     const platform = brief.targetPlatforms[index % brief.targetPlatforms.length]!;
     return {
       id: `campaign_output_${index + 1}`,
       angle,
-      hypothesis: `${angle}更容易让${brief.audience}完成${objectiveLabel(brief.objective)}目标`,
+      hypothesis: `优先保留${angle}相关素材，服务${brief.audience}的${objectiveLabel(brief.objective)}目标`,
       targetPlatform: platform,
       durationTargetMs: duration(selected),
       timeline: selected.map(toTimeline),
@@ -322,7 +393,7 @@ function deterministicOutputs(candidates: CampaignCandidate[], brief: CreativeBr
       storyline: selected.map((candidate) => candidate.role),
       narration: [],
       voice: recommendedVoice(brief),
-      caption: `${angleBase}决定了这段内容的价值`,
+      caption: `${angle}方向的同源素材组合`,
       cta: brief.cta,
       riskNotes: riskNotes(selected, brief),
       diversityNotes: reused.length > 0 ? [`复用 ${reused.map((candidate) => candidate.title).join("、")}，因为其为同源高价值核心片段`] : [],
@@ -343,10 +414,9 @@ function validateStrategy(
   const outputs: CampaignOutputPlan[] = [];
   const selectedSets: Set<string>[] = [];
   for (const [index, output] of strategy.outputs.entries()) {
-    if (!output || !output.angle?.trim() || !output.hypothesis?.trim() || !output.hook?.trim() || !output.caption?.trim() || !output.cta?.trim()) {
+    if (!output || !output.angle?.trim() || !output.hypothesis?.trim() || !output.hook?.trim() || !output.caption?.trim()) {
       return reject(`第 ${index + 1} 个方案缺少必填策略字段`);
     }
-    if (output.cta.trim() !== brief.cta.trim()) return reject(`第 ${index + 1} 个方案修改了已确认 CTA`);
     if (!brief.targetPlatforms.includes(output.targetPlatform)) return reject(`第 ${index + 1} 个方案使用了未确认的平台`);
     if (!Array.isArray(output.candidateIds) || output.candidateIds.length === 0) return reject(`第 ${index + 1} 个方案没有候选片段`);
     const ids = unique(output.candidateIds);
@@ -384,7 +454,7 @@ function validateStrategy(
       narration,
       voice: recommendedVoice(brief),
       caption: output.caption.trim(),
-      cta: output.cta.trim(),
+      cta: brief.cta,
       riskNotes: riskNotes(selected, brief),
       diversityNotes: [],
     });
@@ -403,18 +473,71 @@ async function attachNarration(
   const degradedReasons: string[] = [];
   const narrated = await Promise.all(outputs.map(async (output) => {
     const selected = output.timeline.map((clip) => byId.get(clip.candidateId)).filter((item): item is CampaignCandidate => Boolean(item));
-    const supplied = output.narration ?? [];
-    const suppliedValidation = validateCampaignNarration({ narration: supplied, candidates: selected, portrait, brief });
-    if (suppliedValidation.ok) return output;
-    const generated = await generateCampaignNarration({
-      candidates: selected,
-      portrait,
-      brief,
-      angle: output.angle,
-      targetPlatform: output.targetPlatform,
-    }, writer);
-    if (generated.degradedReason) degradedReasons.push(generated.degradedReason);
-    return { ...output, narration: generated.narration };
+    const languages: CampaignNarrationLanguage[] = ["zh-CN", "en-US"];
+    const variants = await Promise.all(languages.map(async (outputLanguage): Promise<CampaignNarrationVariant> => {
+      const supplied = outputLanguage === brief.outputLanguage ? output.narration ?? [] : [];
+      const suppliedValidation = validateCampaignNarration({
+        narration: supplied,
+        candidates: selected,
+        portrait,
+        brief,
+        targetPlatform: output.targetPlatform,
+        outputLanguage,
+      });
+      if (suppliedValidation.ok) {
+        return {
+          language: outputLanguage,
+          narration: supplied,
+          fullNarration: output.fullNarration?.trim() || supplied.map((item) => item.text.trim()).join(""),
+          narrationGeneration: output.narrationGeneration ?? {
+            status: "succeeded",
+            mode: "llm",
+            promptVersion: CAMPAIGN_NARRATION_PROMPT_VERSION,
+            attemptCount: 1,
+            validationErrors: [],
+          },
+          voice: recommendedVoice(brief, outputLanguage),
+        };
+      }
+      const generated = await generateCampaignNarration({
+        candidates: selected,
+        portrait,
+        brief,
+        angle: output.angle,
+        targetPlatform: output.targetPlatform,
+        outputLanguage,
+      }, writer);
+      if (generated.degradedReason) degradedReasons.push(generated.degradedReason);
+      return {
+        language: outputLanguage,
+        narration: generated.narration,
+        fullNarration: generated.fullNarration,
+        narrationGeneration: {
+          status: generated.mode === "failed"
+            ? "failed"
+            : generated.mode === "deterministic"
+              ? "degraded"
+              : "succeeded",
+          mode: generated.mode === "deterministic" ? "deterministic" : "llm",
+          promptVersion: CAMPAIGN_NARRATION_PROMPT_VERSION,
+          attemptCount: generated.attemptCount,
+          validationErrors: generated.validationErrors,
+        },
+        voice: recommendedVoice(brief, outputLanguage),
+      };
+    }));
+    const narrationVariants = Object.fromEntries(
+      variants.map((variant) => [variant.language, variant]),
+    ) as CampaignOutputPlan["narrationVariants"];
+    const active = narrationVariants?.[brief.outputLanguage]!;
+    return {
+      ...output,
+      narration: active.narration,
+      fullNarration: active.fullNarration,
+      narrationGeneration: active.narrationGeneration,
+      narrationVariants,
+      voice: active.voice,
+    };
   }));
   return { outputs: narrated, degradedReasons: unique(degradedReasons) };
 }
@@ -484,10 +607,18 @@ export async function planCampaign(
     ? []
     : [strategy ? "llm_strategy_validation_failed" : "llm_unavailable_deterministic_campaign"];
   degradedReasons.push(...narrationResult.degradedReasons);
+  const primaryNarrationFailed = outputs.some(
+    (output) => output.narrationGeneration?.status === "failed",
+  );
+  const outputCountMatches = outputs.length === brief.outputCount;
   const inputPlan: CreateCampaignPlanInput = {
     jobId: job.id,
-    status: outputs.length === brief.outputCount ? "ready" : "needs_review",
-    needsReviewReason: outputs.length === brief.outputCount ? undefined : "strategy_validation_failed",
+    status: outputCountMatches && !primaryNarrationFailed ? "ready" : "needs_review",
+    needsReviewReason: !outputCountMatches
+      ? "strategy_validation_failed"
+      : primaryNarrationFailed
+        ? "narration_generation_failed"
+        : undefined,
     videoPortraitId: portrait.id,
     videoPortraitVersion: portrait.version,
     creativeBriefId: brief.id,
@@ -500,6 +631,23 @@ export async function planCampaign(
     degradedReasons,
   };
   const campaign = persistCampaign(inputPlan);
+  const publicationResults = await Promise.allSettled(
+    listOutputPlans({ campaignId: campaign.id }).map((outputPlan) =>
+      generateOutputPlanPublication(outputPlan.id, outputPlan.revision, dependencies.publish),
+    ),
+  );
+  const publicationFailures = publicationResults.filter((result) =>
+    result.status === "rejected"
+    || (result.status === "fulfilled" && result.value.status === "failed"),
+  ).length;
+  if (publicationFailures) {
+    logCampaign("warn", "publication.generation.incomplete", {
+      jobId: job.id,
+      campaignId: campaign.id,
+      failedCount: publicationFailures,
+      outputCount: campaign.outputs.length,
+    });
+  }
   logCampaign(degradedReasons.length ? "warn" : "info", "planning.completed", {
     jobId: job.id,
     campaignId: campaign.id,

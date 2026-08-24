@@ -4,6 +4,8 @@ import { decryptSecret, encryptSecret } from "./crypto";
 import type { PublishingDatabase } from "./database";
 import type {
   YouTubeConnection,
+  YouTubeConnectionDefaultPrivacyStatus,
+  YouTubeConnectionDefaultScheduleMode,
   YouTubeConnectionErrorCategory,
   YouTubeConnectionSummary,
 } from "./types";
@@ -21,6 +23,11 @@ export const YOUTUBE_REQUIRED_SCOPES = [
   "https://www.googleapis.com/auth/youtube.readonly",
   "https://www.googleapis.com/auth/yt-analytics.readonly",
 ] as const;
+
+const DEFAULT_CONNECTION_PRIVACY_STATUS: YouTubeConnectionDefaultPrivacyStatus =
+  "private";
+const DEFAULT_CONNECTION_SCHEDULE_MODE: YouTubeConnectionDefaultScheduleMode =
+  "immediate";
 
 type RouteCode =
   | "YOUTUBE_OAUTH_NOT_CONFIGURED"
@@ -158,6 +165,10 @@ function toConnectionSummary(connection: YouTubeConnection): YouTubeConnectionSu
     lastValidatedAt: connection.lastValidatedAt,
     createdAt: connection.createdAt,
     updatedAt: connection.updatedAt,
+    defaultPrivacyStatus:
+      connection.defaultPrivacyStatus ?? DEFAULT_CONNECTION_PRIVACY_STATUS,
+    defaultScheduleMode:
+      connection.defaultScheduleMode ?? DEFAULT_CONNECTION_SCHEDULE_MODE,
   };
 }
 
@@ -415,6 +426,61 @@ export function createYouTubeOAuthService(options: YouTubeOAuthServiceOptions) {
     };
   }
 
+  function getConnectionSummaryOrThrow(
+    connectionId: string,
+  ): YouTubeConnectionSummary {
+    const connection = options.db.connections.get(connectionId);
+    if (!connection) {
+      throw routeError(
+        "YouTube connection not found",
+        "YOUTUBE_CONNECTION_NOT_FOUND",
+        404,
+      );
+    }
+    return toConnectionSummary(connection);
+  }
+
+  async function getAccessTokenForConnection(connectionId: string): Promise<{
+    accessToken: string;
+    expiresAt: string | null;
+  }> {
+    const connection = options.db.connections.get(connectionId);
+    if (!connection) {
+      throw routeError(
+        "YouTube connection not found",
+        "YOUTUBE_CONNECTION_NOT_FOUND",
+        404,
+      );
+    }
+    const refreshedAt = nowIso(serviceNow);
+    try {
+      const refreshed = await refreshAccessToken(connection);
+      options.db.connections.markValidation(connectionId, {
+        status: "active",
+        lastValidatedAt: refreshedAt,
+        accessTokenExpiresAt: refreshed.expiresAt,
+        updatedAt: refreshedAt,
+      });
+      return refreshed;
+    } catch (error) {
+      if (error instanceof YouTubeOAuthError) {
+        if (error.category === "needs_reauth" || error.category === "revoked") {
+          options.db.connections.updateStatus(connectionId, {
+            status: "needs_reauth",
+            accessTokenExpiresAt: null,
+            updatedAt: refreshedAt,
+          });
+        } else if (error.category === "provider_error") {
+          options.db.connections.updateStatus(connectionId, {
+            status: "error",
+            updatedAt: refreshedAt,
+          });
+        }
+      }
+      throw error;
+    }
+  }
+
   return {
     start(): { authorizationUrl: string } {
       const config = requireConfig(options);
@@ -512,6 +578,10 @@ export function createYouTubeOAuthService(options: YouTubeOAuthServiceOptions) {
         lastValidatedAt: nowIso(serviceNow),
         createdAt: existing?.createdAt ?? nowIso(serviceNow),
         updatedAt: nowIso(serviceNow),
+        defaultPrivacyStatus:
+          existing?.defaultPrivacyStatus ?? DEFAULT_CONNECTION_PRIVACY_STATUS,
+        defaultScheduleMode:
+          existing?.defaultScheduleMode ?? DEFAULT_CONNECTION_SCHEDULE_MODE,
       };
 
       return options.db.connections.upsertByChannel(connection);
@@ -521,44 +591,34 @@ export function createYouTubeOAuthService(options: YouTubeOAuthServiceOptions) {
       accessToken: string;
       expiresAt: string | null;
     }> {
-      const connection = options.db.connections.get(connectionId);
-      if (!connection) {
+      return getAccessTokenForConnection(connectionId);
+    },
+
+    updateConnectionPolicy(input: {
+      connectionId: string;
+      defaultPrivacyStatus: YouTubeConnectionDefaultPrivacyStatus;
+      defaultScheduleMode: YouTubeConnectionDefaultScheduleMode;
+    }): YouTubeConnectionSummary {
+      const updated = options.db.connections.updatePolicy(input.connectionId, {
+        defaultPrivacyStatus: input.defaultPrivacyStatus,
+        defaultScheduleMode: input.defaultScheduleMode,
+        updatedAt: nowIso(serviceNow),
+      });
+      if (!updated) {
         throw routeError(
           "YouTube connection not found",
           "YOUTUBE_CONNECTION_NOT_FOUND",
           404,
         );
       }
-      const refreshedAt = nowIso(serviceNow);
-      try {
-        const refreshed = await refreshAccessToken(connection);
-        options.db.connections.markValidation(connectionId, {
-          status: "active",
-          lastValidatedAt: refreshedAt,
-          accessTokenExpiresAt: refreshed.expiresAt,
-          updatedAt: refreshedAt,
-        });
-        return refreshed;
-      } catch (error) {
-        if (error instanceof YouTubeOAuthError) {
-          if (
-            error.category === "needs_reauth" ||
-            error.category === "revoked"
-          ) {
-            options.db.connections.updateStatus(connectionId, {
-              status: "needs_reauth",
-              accessTokenExpiresAt: null,
-              updatedAt: refreshedAt,
-            });
-          } else if (error.category === "provider_error") {
-            options.db.connections.updateStatus(connectionId, {
-              status: "error",
-              updatedAt: refreshedAt,
-            });
-          }
-        }
-        throw error;
-      }
+      return toConnectionSummary(updated);
+    },
+
+    async refreshConnection(
+      connectionId: string,
+    ): Promise<YouTubeConnectionSummary> {
+      await getAccessTokenForConnection(connectionId);
+      return getConnectionSummaryOrThrow(connectionId);
     },
 
     async revokeConnection(connectionId: string): Promise<{

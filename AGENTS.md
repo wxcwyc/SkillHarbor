@@ -28,66 +28,66 @@ When handling code writing, refactoring, and code review tasks, Codex must follo
 <claude-mem-context>
 # Memory Context
 
-# [SkillHarbor] recent context, 2026-06-08 4:16pm GMT+8
+# [SkillHarbor] recent context, 2026-08-11 10:34am GMT+8
 
 Legend: 🎯session 🔴bugfix 🟣feature 🔄refactor ✅change 🔵discovery ⚖️decision
 Format: ID TIME TYPE TITLE
 Fetch details: get_observations([IDs]) | Search: mem-search skill
 
-Stats: 50 obs (17,246t read) | 938,406t work | 98% savings
+Stats: 50 obs (26,426t read) | 4,988,781t work | 99% savings
 
-### Jun 5, 2026
-617 5:26p 🔵 SkillHarbor vitest run — 9 failures across 3 test files: timeouts, MongoDB EPERM, and codex session assertion
-619 5:42p 🔵 noiz-clip 视频切片迁移方案文档已存在于 SkillHarbor
-622 5:43p 🔵 noiz-clip 视频切片迁移方案全文确认 — 6阶段迁移计划
-623 " 🔵 SkillHarbor youtube 模块文件清单确认 — highlights 管线已有完整骨架
-624 " ✅ 迁移执行计划建立 — Phase 0/1 五步任务拆解
-626 5:45p 🔵 SkillHarbor signal 接口已具备 available:false 降级模式 — 适配器注入模式确认
-627 " 🟣 src/youtube/highlights/signals/ffmpeg.ts 新建 — Phase 1 ffmpeg 适配器实现完成
-628 " 🟣 audio.ts 更新 — ENOENT 错误捕获，ffmpeg 不可用时返回 available:false
-629 " 🟣 ffmpeg-signal-adapters.test.ts 新建 — Phase 1 ffmpeg 适配器的 TDD 测试套件
-631 5:48p 🟣 scene-change.ts 更新 — ENOENT 错误捕获，ffmpeg 不可用时返回 available:false
-632 " ✅ SkillHarbor Phase 1A 验证通过 — 17 个测试全绿，TypeScript 编译无报错
-633 " 🔵 SkillHarbor Phase 0 基线确认 — 9 个预存失败测试，与迁移无关
-634 5:51p ⚖️ Phase 1B 开始 — 将 ffmpeg 适配器接入本地视频分析流程
-647 6:09p 🔵 SkillHarbor YouTube highlights composition pipeline — full type system and store architecture confirmed
-648 6:10p 🟣 compose-builder TDD — test written for buildCompositionPlanFromTimeline
-651 " 🟣 SkillHarbor compose-builder.ts implemented — buildCompositionPlanFromTimeline green
-654 6:11p 🔴 compose route — 2 new tests fail: route doesn't handle videoId-only "build from timeline" POST path
-658 6:13p 🟣 SkillHarbor render-ffmpeg.ts — buildFfmpegRenderPlan implemented for clip-and-concat pipeline
-659 " 🟣 SkillHarbor story-units.ts — narrative role inference for drama timeline items
-660 " 🔴 compose route shouldBuildFromTimeline guard — refined to avoid triggering on partial explicit plans
-661 6:16p 🔵 SkillHarbor full test suite — 149/152 files pass; 3 pre-existing failures confirmed unrelated to new work
-664 6:21p 🔵 SkillHarbor .env.local — no LLM API key configured; SKILLHARBOR_LLM_API_KEY env var is the expected injection point
-666 " 🔵 SkillHarbor LLM provider.ts — three request formats: ChatCompletions, Responses API, and Codex SSE stream
-### Jun 8, 2026
-669 11:04a 🔵 SkillHarbor local video route returns 404 after successful upload
-672 11:05a 🔵 SkillHarbor VideoOps general video pipeline plan scoped and ready to implement
-673 " 🟣 SkillHarbor src/video/types.ts — Task 1 of VideoOps pipeline implemented and green
-675 11:08a 🔵 SkillHarbor video domain types — spec compliance review requested for Task 1
-676 11:10a 🔵 SkillHarbor src/video/types.ts — full implementation confirmed, spec compliance verified
-677 " 🔵 SkillHarbor video domain types — code quality review initiated
-679 11:12a 🔵 SkillHarbor src/video/types.ts — full type inventory confirmed
-680 " 🔵 SkillHarbor test/video/types.test.ts — structural shape and coverage gaps confirmed
-681 11:13a 🟣 SkillHarbor Platform URL Classifier — Task 2 scoped
-683 " 🟣 SkillHarbor platform-classifier.ts — classifyVideoUrl implemented and all 3 tests green
-684 11:16a 🔵 SkillHarbor platform-classifier spec compliance review — Task 2
-686 " 🔵 platform-classifier.ts — spec compliance review APPROVED
-687 11:18a 🟣 SkillHarbor — In-Memory Video Asset Store implemented (Task 3)
-689 11:19a 🟣 SkillHarbor asset-store.ts — Task 3 implemented and all tests green
-690 11:21a 🔵 SkillHarbor Task 3 asset-store code review scope defined
-692 11:22a 🔵 SkillHarbor asset-store.ts full implementation structure confirmed
-693 11:24a 🔵 SkillHarbor Task 3 code review — mutable reference fix verification
-694 " 🔴 SkillHarbor asset-store mutable reference fix confirmed APPROVED
-696 11:32a 🔵 Chrome DevTools remote debugging connection confirmed at localhost:9222
-697 " 🔵 SkillHarbor video domain — Task 4 URL Ingest Service plan confirmed
-699 " 🟣 SkillHarbor Task 4 — ingest.test.ts created, TDD red phase confirmed
-701 11:33a 🟣 SkillHarbor Task 4 — src/video/ingest.ts implemented
-703 11:35a 🟣 SkillHarbor Task 4 — ingestVideoUrl green, all 3 tests passing
-705 11:36a 🔵 SkillHarbor VideoOps general video pipeline implementation plan confirmed
-706 " 🔵 SkillHarbor src/video/* domain — all 4 modules confirmed implemented and committed
-709 " 🟣 SkillHarbor Task 5 — /api/video/ingest route implemented via TDD
-710 11:39a 🟣 SkillHarbor /api/video/ingest route — TDD green phase confirmed, 2/2 tests passing
+### Jul 23, 2026
+1202 11:05a 🔵 SkillHarbor VideoPortrait — Complete Type Schema and All Field Contracts Mapped
+1203 " 🔵 SkillHarbor VideoPortrait — Full Generation Pipeline from Analysis to Store
+1204 " 🔵 SkillHarbor VideoPortrait — Evidence Taxonomy and Trust Level Architecture
+1208 11:06a 🔵 VideoPortrait LLM Integration — No Runtime JSON Schema Validation
+1209 " 🔵 EvidenceRecord Trust Level System — Already Stratified, Flattened at Portrait Layer
+1210 " 🔵 Event Merge Architecture — Upstream Merge for LocalEventObservations, No Merge at Portrait Layer
+1211 " 🔵 Chinese Output Gap — Profile structureHints/timelineUnitRoles Are English Strings
+1212 " 🔵 VideoPortrait Staleness Detection — Dependency Snapshot Comparison at Read Time
+1213 " 🔵 Portrait Slice Generation — Driven Entirely by clipOpportunities, Falls Back to Per-Unit Slices
+1214 " 🔵 Subagent Synthesis — VideoPortrait Analysis Complete with Confirmed Minimum Change Inventory
+1216 11:29a 🔵 SkillHarbor VideoPortrait — Read-Only Code Review Scope Confirmed (Six Dimensions)
+1217 11:31a 🔵 SkillHarbor VideoPortrait — Code Review Scope Defined (S121 Continuation)
+1218 11:34a 🔵 SkillHarbor VideoPortrait Diff — Full Architecture and Risk-Area Findings Confirmed
+1219 " 🔵 SkillHarbor VideoPortrait Git Diff — 18 Files, 702 Insertions, Single Intelligence Feature Layer
+1220 " 🔵 portrait/service.ts — mergeCompatibleUnits() and deterministicUseScores() Logic Analysis
+1221 " 🔵 LLM Boundary Enforcement — Times and Evidence Cannot Be Modified; Chinese Enforced; Prompt Coverage Gaps
+1222 " 🔵 portrait/store.ts — Backward-Compatible Normalization for New Intelligence Fields
+1223 " 🔵 UI panel (video-portrait-panel.tsx) — New Intelligence Fields Rendered; useScores Required in Type Contract
+1224 " 🔴 Test Failure — isClipOpportunity Threshold and Score Missing Context Dimension
+1225 " 🔵 clipOpportunities Downstream Impact — slices/service.ts and candidates/service.ts Contract Unchanged
+1226 " 🔵 Test Coverage Assessment — E2E Test Updated; mergeCompatibleUnits Multi-Bundle Case Not Tested
+1227 11:36a 🔵 SkillHarbor VideoPortrait — git diff code review scope defined (S121 continuation)
+1228 11:37a 🔵 SkillHarbor VideoPortrait — Adversarial Code Review Scope Confirmed (S122)
+1229 11:40a 🔵 SkillHarbor VideoPortrait Diff Scope — 18 Files, 699 Insertions
+1230 " 🔵 SegmentIntelligence Data Flow — Local → Merge → Semantic → Portrait
+1231 " 🔵 Clip Opportunity Gating via isClipOpportunity() — Score Threshold Filtering Before CreativeBrief
+1232 " 🔵 mergeCompatibleUnits() Merge Rules and Identity Conditions
+1233 11:41a 🔵 SkillHarbor VideoPortrait — Read-Only Code Review Initiated for Single-Video Analysis and Portrait Enhancement Changes
+1243 11:45a 🔵 SkillHarbor VideoPortrait — Code Review: 19-File Diff Architecture Map
+1244 " 🔵 LLM Time/Evidence Boundary — CLEAR: All Three LLM Stages Enforce Hard Provenance Guards
+1245 " 🔵 Portrait Time Unit Merge — Provenance Preserved: Merge Requires Same EventType + Overlapping Timestamps + Shared Evidence or Description
+1246 " 🔵 New Field Backward Compatibility — Handled: normalizeTimelineUnits() Provides Safe Defaults for Legacy Persisted Portraits
+1247 " 🔴 clipOpportunities isClipOpportunity Filter Breaks Existing Route Test — Confirmed Failing Test
+1248 " 🔵 Chinese Output and UI Null Safety — CLEAR: All New Fields are Chinese-Guarded and Array-Defaulted
+1249 " 🔵 Test Gap Analysis — Route Test Broken; Three Other Coverage Gaps Identified
+### Jul 24, 2026
+1395 3:08p 🔵 SkillHarbor "画像确认 → 内容切片" Data Flow — Read-Only Audit Scope Confirmed
+1401 3:11p 🔵 SkillHarbor "画像确认 → 内容切片" — Q1: Why Unchecked Portrait Units Still Appear on Slice Page
+1402 " 🔵 SkillHarbor "画像确认 → 内容切片" — Q2: Why Timeline May Not Show All Enabled Slices
+1403 " 🔵 SkillHarbor "画像确认 → 内容切片" — Q3: User Operations Available in Slice Stage
+1404 " 🔵 SkillHarbor Portrait Timeline Unit Generation — No Consolidation Merging, Each Semantic Segment Becomes Independent Unit
+1405 3:12p 🔵 SkillHarbor — Read-Only Audit: Profile-to-Slice Generation Data Chain
+1409 3:18p ⚖️ SkillHarbor Task 1 — video-slice-panel.tsx TDD Scope and Ownership Boundary
+1410 3:19p 🔵 SkillHarbor Task 2 — Read-Only Spec Compliance Review Scope Confirmed
+1411 3:20p 🟣 VideoSlicePanel Task 1 — TDD RED→GREEN Complete, All 7 Tests Pass
+1412 3:22p 🔵 SkillHarbor Task 2 — SourceSliceTimeline Spec Compliance Review: PASS with Architecture Gap
+1418 3:24p 🔵 SkillHarbor Task 1+2 — Read-Only Code Review Scope Confirmed
+1421 3:25p 🔵 SkillHarbor Task 3 + Task 4 — Read-Only Spec Compliance Review Scope Confirmed
+1422 3:27p 🔵 SkillHarbor Task 1+2 — Full Source Read: VideoSlicePanel and SourceSliceTimeline Architecture
+1425 3:31p 🔵 SkillHarbor Task 1+2 — Code Review Scope Confirmed for Video Slice Workbench UI
+1426 3:32p 🔵 SkillHarbor — LSP Server Unavailable in Dev Environment (Transport Closed)
 
-Access 938k tokens of past work via get_observations([IDs]) or mem-search skill.
+Access 4989k tokens of past work via get_observations([IDs]) or mem-search skill.
 </claude-mem-context>

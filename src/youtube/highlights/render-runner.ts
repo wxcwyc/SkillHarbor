@@ -28,7 +28,8 @@ function concatListContent(clipPaths: string[]) {
 export async function executeFfmpegRenderPlan(
   plan: FfmpegRenderPlan,
   deps: ExecuteFfmpegRenderPlanDeps = {},
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onProgress?: (progress: number) => void,
 ): Promise<ExecuteFfmpegRenderPlanResult> {
   if (!plan.available) {
     return { status: "unavailable", reason: plan.reason };
@@ -47,9 +48,11 @@ export async function executeFfmpegRenderPlan(
   }
 
   try {
-    for (const command of plan.commands) {
+    onProgress?.(0);
+    for (const [index, command] of plan.commands.entries()) {
       if (signal) await execFile(command.file, command.args, { signal });
       else await execFile(command.file, command.args);
+      onProgress?.((index + 1) / plan.commands.length);
     }
   } catch (error) {
     await Promise.allSettled([

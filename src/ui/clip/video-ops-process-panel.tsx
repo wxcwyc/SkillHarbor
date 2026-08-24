@@ -1,6 +1,6 @@
 import React from "react";
 
-export type VideoOpsStage = "source_context" | "analysis" | "portrait" | "slices" | "campaign" | "edit";
+export type VideoOpsStage = "source_context" | "analysis" | "portrait" | "slices" | "campaign" | "edit" | "publish";
 
 const STAGES: Array<{ id: VideoOpsStage; label: string }> = [
   { id: "source_context", label: "素材与资料" },
@@ -9,6 +9,7 @@ const STAGES: Array<{ id: VideoOpsStage; label: string }> = [
   { id: "slices", label: "内容切片" },
   { id: "campaign", label: "运营策略" },
   { id: "edit", label: "成片编辑" },
+  { id: "publish", label: "发布" },
 ];
 
 export function VideoOpsProcessPanel(props: {

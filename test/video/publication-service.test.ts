@@ -10,6 +10,7 @@ import {
   type PublicationPersistence,
   type PublicationSourceConnection,
   type PublicationSourceContext,
+  type PublicationSourceDirectAsset,
   type PublicationSourceOutputPlan,
   type PublicationSourceRenderArtifact,
 } from "../../src/video/publishing/publication-service";
@@ -139,6 +140,18 @@ function context(
   };
 }
 
+function directAsset(
+  overrides: Partial<PublicationSourceDirectAsset> = {},
+): PublicationSourceDirectAsset {
+  return {
+    id: "video_asset_direct_1",
+    mimeType: "video/mp4",
+    storagePathFingerprint: "direct-storage-path-fingerprint",
+    durationMs: 42_000,
+    ...overrides,
+  };
+}
+
 function createMemoryPersistence(): PublicationPersistence & {
   publications: Publication[];
   jobs: PublishingJob[];
@@ -244,6 +257,7 @@ function setup(
     outputPlan?: PublicationSourceOutputPlan | null;
     artifact?: PublicationSourceRenderArtifact | null;
     context?: PublicationSourceContext | null;
+    directAsset?: PublicationSourceDirectAsset | null;
   } = {},
 ) {
   const persistence = createMemoryPersistence();
@@ -266,11 +280,148 @@ function setup(
       Object.prototype.hasOwnProperty.call(overrides, "context")
         ? overrides.context ?? null
         : context(),
+    loadDirectAsset: () =>
+      Object.prototype.hasOwnProperty.call(overrides, "directAsset")
+        ? overrides.directAsset ?? null
+        : directAsset(),
     now: () => new Date(now),
     generateId: (prefix) => `${prefix}-${++id}`,
   });
   return { service, persistence };
 }
+
+describe("direct publication service creation", () => {
+  it("creates a regular queued publication from an uploaded video asset", async () => {
+    const { service } = setup();
+
+    const result = await service.createDirect({
+      connectionId: "connection-1",
+      assetId: "video_asset_direct_1",
+      metadata: {
+        title: "  Finished video  ",
+        description: "  Ready to publish  ",
+        tags: [" launch ", "launch", " demo "],
+      },
+      privacyStatus: "unlisted",
+    });
+
+    expect(result.created).toBe(true);
+    expect(result.publication).toMatchObject({
+      outputPlanId: "direct:video_asset_direct_1",
+      outputPlanRevision: 1,
+      renderArtifactId: "video_asset_direct_1",
+      renderArtifactFingerprint: "direct-storage-path-fingerprint",
+      platform: "youtube",
+      privacyStatus: "unlisted",
+      status: "queued",
+      metadataSnapshot: {
+        title: "Finished video",
+        description: "Ready to publish",
+        tags: ["launch", "demo"],
+        coverText: "",
+        pinnedComment: "",
+      },
+      strategySnapshot: {
+        objective: "direct_publish",
+        strategy: "direct_upload",
+        contentType: "uploaded_video",
+        format: "uploaded-video",
+        durationMs: 42_000,
+      },
+    });
+    expect(result.job).toMatchObject({
+      publicationId: result.publication.id,
+      kind: "youtube_upload",
+      status: "queued",
+      stage: "waiting",
+      nextAttemptAt: now,
+    });
+  });
+
+  it("validates the uploaded asset and required title", async () => {
+    await expectCode(
+      setup({ directAsset: null }).service.createDirect({
+        connectionId: "connection-1",
+        assetId: "missing",
+        metadata: { title: "Title", description: "", tags: [] },
+        privacyStatus: "private",
+      }),
+      "DIRECT_ASSET_NOT_FOUND",
+    );
+    await expectCode(
+      setup({ directAsset: directAsset({ mimeType: "video/webm" }) }).service.createDirect({
+        connectionId: "connection-1",
+        assetId: "video_asset_direct_1",
+        metadata: { title: "Title", description: "", tags: [] },
+        privacyStatus: "private",
+      }),
+      "DIRECT_ASSET_NOT_MP4",
+    );
+    await expectCode(
+      setup().service.createDirect({
+        connectionId: "connection-1",
+        assetId: "video_asset_direct_1",
+        metadata: { title: "   ", description: "", tags: [] },
+        privacyStatus: "private",
+      }),
+      "PUBLICATION_TITLE_REQUIRED",
+    );
+    await expectCode(
+      setup().service.createDirect({
+        connectionId: "connection-1",
+        assetId: "video_asset_direct_1",
+        metadata: { title: "x".repeat(101), description: "", tags: [] },
+        privacyStatus: "private",
+      }),
+      "PUBLICATION_TITLE_TOO_LONG",
+    );
+    await expectCode(
+      setup().service.createDirect({
+        connectionId: "connection-1",
+        assetId: "video_asset_direct_1",
+        metadata: { title: "Title", description: "x".repeat(5001), tags: [] },
+        privacyStatus: "private",
+      }),
+      "PUBLICATION_DESCRIPTION_TOO_LONG",
+    );
+    await expectCode(
+      setup().service.createDirect({
+        connectionId: "connection-1",
+        assetId: "video_asset_direct_1",
+        metadata: { title: "Title", description: "", tags: ["x".repeat(501)] },
+        privacyStatus: "private",
+      }),
+      "PUBLICATION_TAGS_TOO_LONG",
+    );
+  });
+
+  it("uses existing scheduling validation and idempotency", async () => {
+    const { service } = setup();
+    const command = {
+      connectionId: "connection-1",
+      assetId: "video_asset_direct_1",
+      metadata: { title: "Title", description: "", tags: [] },
+      privacyStatus: "private" as const,
+      scheduledAt: "2026-07-30T09:00:00.000Z",
+    };
+
+    const first = await service.createDirect(command);
+    const duplicate = await service.createDirect(command);
+
+    expect(first.created).toBe(true);
+    expect(duplicate.created).toBe(false);
+    expect(duplicate.publication.id).toBe(first.publication.id);
+    expect(first.job.nextAttemptAt).toBe(command.scheduledAt);
+
+    await expectCode(
+      service.createDirect({
+        ...command,
+        privacyStatus: "public",
+      }),
+      "SCHEDULED_PUBLICATION_MUST_BE_PRIVATE",
+    );
+  });
+});
 
 function sqlitePersistence(
   database: PublishingDatabase,

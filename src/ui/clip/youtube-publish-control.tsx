@@ -23,6 +23,8 @@ type Props = {
   outputPlanRevision: number;
   publicationPackageReady: boolean;
   selectedConnectionId: string | null;
+  defaultPrivacyStatus?: "private" | "unlisted" | "public";
+  defaultScheduleMode?: "immediate" | "future";
   finalVideoArtifact: FinalVideoArtifact | null;
   fetchFn?: typeof fetch;
   schedulePoll?: typeof window.setTimeout;
@@ -45,6 +47,14 @@ type ViewState = {
   inFlight: boolean;
   needsReauth: boolean;
 };
+
+const LIFECYCLE_STEPS = [
+  "准备完成",
+  "等待发布服务",
+  "上传视频",
+  "YouTube 处理",
+  "发布完成",
+] as const;
 
 const LOAD_ERROR_MESSAGE = "暂时无法读取 YouTube 发布状态，请稍后刷新重试。";
 const SUBMIT_ERROR_MESSAGE = "暂时无法提交 YouTube 发布，请稍后重试。";
@@ -139,6 +149,16 @@ function formatBytes(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+function formatRetryAt(value: string | null) {
+  if (!value) return "稍后";
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "稍后";
+  return new Intl.DateTimeFormat("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
 function parseScheduledAt(value: string) {
   if (!value.trim()) return null;
   const date = new Date(value);
@@ -176,6 +196,19 @@ function toneClassName(tone: ViewState["tone"]) {
   return "";
 }
 
+function lifecycleStep(record: PublicationRecord | null) {
+  if (!record) return 0;
+  if (record.publication.status === "queued") return 1;
+  if (record.publication.status === "uploading") return 2;
+  if (record.publication.status === "processing") return 3;
+  if (record.publication.status === "published") return 4;
+
+  const stage = latestJob(record.jobs)?.stage ?? "";
+  if (stage.includes("processing") || stage.includes("published")) return 3;
+  if (stage.includes("upload")) return 2;
+  return 1;
+}
+
 function describeState(record: PublicationRecord | null, finalVideoArtifact: FinalVideoArtifact | null): ViewState {
   if (!record) {
     return {
@@ -199,11 +232,23 @@ function describeState(record: PublicationRecord | null, finalVideoArtifact: Fin
     };
   }
 
+  const job = latestJob(record.jobs);
+  if (job?.status === "retry_wait") {
+    return {
+      tone: "warning",
+      title: "上传暂时中断，等待自动重试",
+      detail: `预计 ${formatRetryAt(job.nextAttemptAt)} 重试${job.lastErrorCode ? `（${job.lastErrorCode}）` : ""}。`,
+      canRetry: false,
+      inFlight: true,
+      needsReauth: false,
+    };
+  }
+
   if (record.publication.status === "queued") {
     return {
       tone: "progress",
-      title: "排队等待上传",
-      detail: "发布任务已创建，正在等待上传到 YouTube。",
+      title: "等待发布服务接单",
+      detail: "任务已提交，尚未开始上传。",
       canRetry: false,
       inFlight: true,
       needsReauth: false,
@@ -286,6 +331,7 @@ export function YoutubePublishControl(props: Props) {
   const scheduledAtIso = scheduleMode === "future" ? parseScheduledAt(scheduledAtLocal) : null;
   const scheduledPrivacyLocked = scheduleMode === "future";
   const state = useMemo(() => describeState(record, props.finalVideoArtifact), [record, props.finalVideoArtifact]);
+  const currentLifecycleStep = lifecycleStep(record);
 
   const mountedRef = useRef(true);
   const contextKeyRef = useRef(contextKey);
@@ -349,6 +395,21 @@ export function YoutubePublishControl(props: Props) {
     submitBusyRef.current = false;
     setSubmitting(false);
   }, [contextKey]);
+
+  useEffect(() => {
+    const nextScheduleMode = props.defaultScheduleMode ?? "immediate";
+    setScheduleMode(nextScheduleMode);
+    setPrivacyStatus(
+      nextScheduleMode === "future"
+        ? "private"
+        : props.defaultPrivacyStatus ?? "private",
+    );
+    setScheduledAtLocal("");
+  }, [
+    props.defaultPrivacyStatus,
+    props.defaultScheduleMode,
+    props.selectedConnectionId,
+  ]);
 
   useEffect(() => () => {
     mountedRef.current = false;
@@ -505,7 +566,7 @@ export function YoutubePublishControl(props: Props) {
     <section className={styles.control} aria-label="YouTube 发布">
       <div className="videoops-property-heading">
         <span>YouTube 发布</span>
-        <strong>{state.title}</strong>
+        <strong>发布设置与进度</strong>
         <small>只会提交当前成片，不会重新渲染视频或复用其他轮询逻辑。</small>
       </div>
 
@@ -514,6 +575,22 @@ export function YoutubePublishControl(props: Props) {
         <span className={props.finalVideoArtifact ? styles.ready : undefined}>最终成片</span>
         <span className={props.publicationPackageReady ? styles.ready : undefined}>发布文案</span>
       </div>
+
+      <ol className={styles.lifecycle} aria-label="YouTube 发布进度">
+        {LIFECYCLE_STEPS.map((label, index) => {
+          const stepState = index < currentLifecycleStep
+            ? "complete"
+            : index === currentLifecycleStep
+              ? "current"
+              : "pending";
+          return (
+            <li className={styles.lifecycleStep} data-state={stepState} key={label}>
+              <span aria-hidden="true">{index < currentLifecycleStep ? "✓" : index + 1}</span>
+              <strong>{label}</strong>
+            </li>
+          );
+        })}
+      </ol>
 
       <div className={styles.grid}>
         <fieldset className={styles.fieldset}>
@@ -591,6 +668,15 @@ export function YoutubePublishControl(props: Props) {
             <progress aria-label="YouTube 上传进度" max={100} value={state.progressPercent} />
           </div>
         ) : null}
+        {record?.publication.status === "processing" ? (
+          <div
+            className={styles.processingActivity}
+            data-testid="youtube-processing-activity"
+            aria-label="YouTube 正在处理"
+          >
+            <span aria-hidden="true" />
+          </div>
+        ) : null}
         {state.publishedUrl ? (
           <a href={state.publishedUrl} target="_blank" rel="noreferrer">
             在 YouTube 查看
@@ -602,7 +688,13 @@ export function YoutubePublishControl(props: Props) {
 
       <div className="videoops-property-actions">
         <button type="button" onClick={() => void submit()} disabled={publishDisabled}>
-          {submitting ? "提交中..." : state.canRetry ? "重试发布到 YouTube" : "发布到 YouTube"}
+          {submitting
+            ? "提交中..."
+            : state.canRetry
+              ? "重试发布到 YouTube"
+              : scheduleMode === "future"
+                ? "安排定时发布"
+                : "立即发布到 YouTube"}
         </button>
       </div>
     </section>

@@ -20,6 +20,8 @@ describe("VideoEditorInspector", () => {
     expect(screen.getByRole("tab", { name: "解说字幕" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "AI 配音" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "BGM" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "画面" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "发布" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "字幕" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "解说" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "配音" })).not.toBeInTheDocument();
@@ -32,9 +34,10 @@ describe("VideoEditorInspector", () => {
       </VideoEditorInspector>,
     );
 
-    for (const tab of ["片段", "解说字幕", "AI 配音", "BGM", "画面", "发布"]) {
+    for (const tab of ["片段", "解说字幕", "AI 配音", "BGM", "画面"]) {
       expect(screen.getByRole("tab", { name: tab })).toBeInTheDocument();
     }
+    expect(screen.queryByRole("tab", { name: "发布" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "方案" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "字幕" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "解说" })).not.toBeInTheDocument();

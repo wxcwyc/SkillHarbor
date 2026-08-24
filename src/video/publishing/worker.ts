@@ -15,6 +15,10 @@ import type {
 
 type Awaitable<T> = T | Promise<T>;
 
+function isNetworkError(error: unknown): boolean {
+  return error instanceof TypeError && error.message.toLowerCase().includes("fetch failed");
+}
+
 type QueueLike = {
   claimDueJob(): ClaimedPublishingJob | null;
   renewLease(jobId: string): unknown;
@@ -89,6 +93,9 @@ function errorCode(error: unknown): string {
   ) {
     return String((error as { code: string }).code);
   }
+  if (isNetworkError(error)) {
+    return "PUBLISHING_NETWORK_ERROR";
+  }
   return "PUBLISHING_WORKER_ERROR";
 }
 
@@ -129,7 +136,7 @@ function isReauthError(error: unknown): boolean {
 }
 
 function isRetryableError(error: unknown): boolean {
-  return Boolean(
+  return isNetworkError(error) || Boolean(
     error &&
       typeof error === "object" &&
       (error as { retryable?: unknown }).retryable === true,

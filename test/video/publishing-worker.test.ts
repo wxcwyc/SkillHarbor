@@ -623,6 +623,53 @@ describe("publishing worker", () => {
     queue.close();
   });
 
+  it("retries a processing check when fetch fails before a provider response exists", async () => {
+    seed({
+      publications: [
+        publication({
+          status: "processing",
+          providerVideoId: "video-1",
+          providerUrl: "https://youtube.example/watch/video-1",
+        }),
+      ],
+      jobs: [
+        job({
+          id: "job-1",
+          kind: "youtube_processing_check",
+          stage: "processing",
+          nextAttemptAt: initialNow,
+        }),
+      ],
+    });
+    const queue = createQueue();
+    const worker = createPublishingWorker({
+      queue,
+      now: () => now,
+      sleep: async () => undefined,
+      leaseRenewIntervalMs: 10_000,
+      processingCheckDelayMs: 5_000,
+      upload: vi.fn(),
+      checkProcessing: vi.fn(async () => {
+        throw new TypeError("fetch failed");
+      }),
+    });
+
+    await worker.runOnce();
+
+    expect(readJobs("publication-1")[0]).toMatchObject({
+      status: "retry_wait",
+      stage: "processing",
+      lastErrorCode: "PUBLISHING_NETWORK_ERROR",
+      retryable: true,
+    });
+    expect(readPublication("publication-1")).toMatchObject({
+      status: "processing",
+      providerVideoId: "video-1",
+    });
+
+    queue.close();
+  });
+
   it("renews the lease while a long-running upload remains in progress", async () => {
     vi.useFakeTimers();
     seed();

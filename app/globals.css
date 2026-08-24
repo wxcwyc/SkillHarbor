@@ -2040,12 +2040,30 @@ textarea:focus-visible {
   white-space: nowrap;
 }
 
-.video-preview-player {
-  display: block;
+.video-preview-player-stack {
+  position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
+  overflow: hidden;
   border-radius: 8px;
   background: #050505;
+}
+
+.video-preview-player {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.video-preview-player.is-active {
+  z-index: 1;
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .video-preview-shell p {
@@ -5097,7 +5115,7 @@ textarea:focus-visible {
 }
 
 .videoops-job-root .videoops-process-panel {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   align-content: center;
   gap: 5px;
   min-height: 0;
@@ -5473,7 +5491,7 @@ body:has(.videoops-job-root) .app-nav-links::-webkit-scrollbar,
 
 .videoops-job-root .videoops-process-panel {
   position: relative;
-  grid-template-columns: repeat(6, minmax(90px, 1fr));
+  grid-template-columns: repeat(7, minmax(86px, 1fr));
   gap: 0;
   padding: 9px 10px;
 }
@@ -5609,8 +5627,35 @@ body:has(.videoops-job-root) .app-nav-links::-webkit-scrollbar,
 }
 
 .videoops-preview-frame {
+  position: relative;
   width: min(100%, 900px) !important;
   min-height: 280px;
+}
+
+.videoops-subtitle-preview {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  max-width: min(84%, 760px);
+  padding: 0.12em 0.4em;
+  transform: translateX(-50%);
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
+}
+
+.videoops-subtitle-preview.is-top {
+  top: var(--subtitle-preview-margin);
+}
+
+.videoops-subtitle-preview.is-center {
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.videoops-subtitle-preview.is-bottom {
+  bottom: var(--subtitle-preview-margin);
 }
 
 .videoops-output-preview {
@@ -5724,18 +5769,124 @@ body:has(.videoops-job-root) .app-nav-links::-webkit-scrollbar,
   background: #11171b;
 }
 
-.videoops-job-root.is-stage-edit .videoops-job-workspace {
+.videoops-job-root:is(.is-stage-edit, .is-stage-publish) .videoops-job-workspace {
   grid-template-areas:
     "process process"
     "player player";
 }
 
-.videoops-job-root.is-stage-edit .videoops-context-panel {
+.videoops-job-root:is(.is-stage-edit, .is-stage-publish) .videoops-context-panel {
   display: none;
 }
 
-.videoops-job-root.is-stage-edit .videoops-process-panel {
+.videoops-job-root:is(.is-stage-edit, .is-stage-publish) .videoops-process-panel {
   align-content: start;
+}
+
+.videoops-final-render-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 360px;
+  object-fit: contain;
+  background: #050708;
+}
+
+.videoops-final-render-empty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  min-height: 420px;
+  padding: 32px;
+  color: #d7e0e4;
+  text-align: center;
+}
+
+.videoops-final-render-empty p {
+  max-width: 420px;
+  color: #8f9da4;
+}
+
+.videoops-final-render-empty button,
+.videoops-final-review-panel button,
+.videoops-publication-panel button {
+  min-height: 36px;
+}
+
+.videoops-final-render-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.videoops-final-render-progress {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--editor-line);
+  border-radius: 5px;
+  background: #0d1216;
+}
+
+.videoops-final-render-progress > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: #b8c4ca;
+  font-size: 12px;
+}
+
+.videoops-final-render-progress strong {
+  color: #69ddb8;
+}
+
+.videoops-final-render-progress progress {
+  width: 100%;
+  height: 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  accent-color: #2fbf90;
+}
+
+.videoops-final-render-progress progress::-webkit-progress-bar {
+  background: #202a30;
+}
+
+.videoops-final-render-progress progress::-webkit-progress-value {
+  background: #2fbf90;
+}
+
+.videoops-final-render-progress progress::-moz-progress-bar {
+  background: #2fbf90;
+}
+
+.videoops-final-render-facts > div {
+  display: grid;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--editor-line);
+  border-radius: 5px;
+  background: #0d1216;
+}
+
+.videoops-final-render-facts span {
+  color: #7f8c92;
+  font-size: 11px;
+}
+
+.videoops-final-review-panel,
+.videoops-publication-panel {
+  align-content: start;
+}
+
+.videoops-publication-panel {
+  display: grid;
+  gap: 14px;
+}
+
+.videoops-publication-panel textarea {
+  resize: vertical;
 }
 
 @media (max-width: 1180px) {
@@ -5790,7 +5941,7 @@ body:has(.videoops-job-root) .app-nav-links::-webkit-scrollbar,
   }
 
   .videoops-job-root .videoops-process-panel {
-    grid-template-columns: repeat(6, 104px);
+    grid-template-columns: repeat(7, 104px);
   }
 
   .videoops-job-root .videoops-process-panel button {

@@ -24,6 +24,34 @@ type ChannelSummary = {
   channelTitle: string;
 };
 
+type Props = {
+  fetchFn?: typeof fetch;
+  schedulePoll?: typeof window.setTimeout;
+  clearScheduledPoll?: typeof window.clearTimeout;
+};
+
+const PUBLISHING_STEPS = [
+  "准备完成",
+  "等待发布服务",
+  "上传视频",
+  "YouTube 处理",
+  "发布完成",
+] as const;
+const ACTIVE_PUBLICATION_STATUSES = new Set<PublicPublication["status"]>([
+  "queued",
+  "uploading",
+  "processing",
+]);
+const PUBLICATION_POLL_INTERVAL_MS = 3_000;
+
+function defaultSchedulePoll(handler: TimerHandler, timeout?: number) {
+  return window.setTimeout(handler, timeout);
+}
+
+function defaultClearScheduledPoll(timer: number | undefined) {
+  if (timer !== undefined) window.clearTimeout(timer);
+}
+
 const WINDOWS: Array<{
   value: PerformanceWindow;
   label: string;
@@ -56,7 +84,7 @@ const METRICS: Array<{
 
 const STATUS_LABELS: Record<PublicPublication["status"], string> = {
   draft: "草稿",
-  queued: "排队中",
+  queued: "等待发布服务",
   uploading: "上传中",
   processing: "平台处理中",
   published: "已发布",
@@ -92,6 +120,50 @@ function statusTone(status: PublicPublication["status"]) {
   return styles.statusPending;
 }
 
+function latestJob(jobs: PublicPublishingJob[]) {
+  return [...jobs].sort(
+    (left, right) =>
+      right.updatedAt.localeCompare(left.updatedAt) ||
+      right.createdAt.localeCompare(left.createdAt) ||
+      right.id.localeCompare(left.id),
+  )[0] ?? null;
+}
+
+function progressPercent(job: PublicPublishingJob | null) {
+  return Math.round(Math.max(0, Math.min(1, job?.progress ?? 0)) * 100);
+}
+
+function lifecycleStep(record: PublicationRecord) {
+  if (record.publication.status === "queued") return 1;
+  if (record.publication.status === "uploading") return 2;
+  if (record.publication.status === "processing") return 3;
+  if (record.publication.status === "published") return 4;
+  const stage = latestJob(record.jobs)?.stage ?? "";
+  if (stage.includes("processing") || stage.includes("published")) return 3;
+  if (stage.includes("upload")) return 2;
+  return 1;
+}
+
+function formatUpdatedAt(value: string) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return value;
+  return new Intl.DateTimeFormat("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
+function jobStageLabel(stage: string) {
+  if (stage.includes("analytics")) return "同步数据";
+  if (stage.includes("published")) return "发布完成";
+  if (stage.includes("processing")) return "YouTube 处理";
+  if (stage.includes("upload")) return "上传视频";
+  if (stage.includes("waiting") || stage.includes("queued")) return "等待发布服务";
+  return stage;
+}
+
 function evaluationStatus(evaluation: StrategyEvaluation | null) {
   if (!evaluation) return "等待评测";
   if (evaluation.status === "descriptive") return "样本不足";
@@ -99,7 +171,10 @@ function evaluationStatus(evaluation: StrategyEvaluation | null) {
   return "可评测";
 }
 
-export function PublicationMonitor() {
+export function PublicationMonitor(props: Props = {}) {
+  const fetchFn = props.fetchFn ?? fetch;
+  const schedulePoll = props.schedulePoll ?? defaultSchedulePoll;
+  const clearScheduledPoll = props.clearScheduledPoll ?? defaultClearScheduledPoll;
   const [records, setRecords] = useState<PublicationRecord[]>([]);
   const [channels, setChannels] = useState<ChannelSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -108,6 +183,7 @@ export function PublicationMonitor() {
   const [evaluations, setEvaluations] = useState<StrategyEvaluation[]>([]);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailRefreshVersion, setDetailRefreshVersion] = useState(0);
   const [error, setError] = useState("");
   const [syncState, setSyncState] = useState<
     Record<string, "submitting" | "queued">
@@ -118,8 +194,8 @@ export function PublicationMonitor() {
     async function load() {
       try {
         const [publicationResponse, channelResponse] = await Promise.all([
-          fetch("/api/video/publications"),
-          fetch("/api/youtube/connections").catch(() => null),
+          fetchFn("/api/video/publications"),
+          fetchFn("/api/youtube/connections").catch(() => null),
         ]);
         const publicationPayload = (await publicationResponse.json()) as {
           publications?: PublicationRecord[];
@@ -154,7 +230,41 @@ export function PublicationMonitor() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [fetchFn]);
+
+  useEffect(() => {
+    if (!records.some((record) => ACTIVE_PUBLICATION_STATUSES.has(record.publication.status))) {
+      return;
+    }
+    let active = true;
+    let timer: number | undefined;
+    const scheduleNext = () => {
+      timer = schedulePoll(() => void refresh(), PUBLICATION_POLL_INTERVAL_MS) as number;
+    };
+    const refresh = async () => {
+      try {
+        const response = await fetchFn("/api/video/publications", { cache: "no-store" });
+        const payload = (await response.json()) as { publications?: PublicationRecord[] };
+        if (!response.ok) throw new Error("refresh_failed");
+        const nextRecords = Array.isArray(payload.publications) ? payload.publications : [];
+        if (!active) return;
+        setRecords(nextRecords);
+        setError("");
+        if (nextRecords.some((record) => ACTIVE_PUBLICATION_STATUSES.has(record.publication.status))) {
+          scheduleNext();
+        }
+      } catch {
+        if (!active) return;
+        setError("发布状态暂时刷新失败，系统会继续重试。");
+        scheduleNext();
+      }
+    };
+    scheduleNext();
+    return () => {
+      active = false;
+      clearScheduledPoll(timer);
+    };
+  }, [clearScheduledPoll, fetchFn, records, schedulePoll]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -170,10 +280,10 @@ export function PublicationMonitor() {
       try {
         const encodedId = encodeURIComponent(selectedId!);
         const [performanceResponse, evaluationResponse] = await Promise.all([
-          fetch(`/api/video/publications/${encodedId}/performance`, {
+          fetchFn(`/api/video/publications/${encodedId}/performance`, {
             signal: controller.signal,
           }),
-          fetch(`/api/video/publications/${encodedId}/evaluations`, {
+          fetchFn(`/api/video/publications/${encodedId}/evaluations`, {
             signal: controller.signal,
           }),
         ]);
@@ -210,7 +320,7 @@ export function PublicationMonitor() {
       active = false;
       controller.abort();
     };
-  }, [selectedId]);
+  }, [detailRefreshVersion, fetchFn, selectedId]);
 
   const selected = useMemo(
     () => records.find((record) => record.publication.id === selectedId) ?? null,
@@ -229,6 +339,32 @@ export function PublicationMonitor() {
     ? `${selectedId}:${windowValue}`
     : "";
   const currentSyncState = syncState[currentSyncKey];
+  const selectedJob = latestJob(selected?.jobs ?? []);
+  const selectedLifecycleStep = selected ? lifecycleStep(selected) : 0;
+
+  useEffect(() => {
+    if (currentSyncState !== "queued" || !currentSyncKey) return;
+    if (snapshot?.status === "ready") {
+      setSyncState((current) => {
+        const next = { ...current };
+        delete next[currentSyncKey];
+        return next;
+      });
+      return;
+    }
+    const timer = schedulePoll(
+      () => setDetailRefreshVersion((current) => current + 1),
+      PUBLICATION_POLL_INTERVAL_MS,
+    ) as number;
+    return () => clearScheduledPoll(timer);
+  }, [
+    clearScheduledPoll,
+    currentSyncKey,
+    currentSyncState,
+    detailRefreshVersion,
+    schedulePoll,
+    snapshot?.status,
+  ]);
 
   async function enqueueSync() {
     if (!selectedId || currentSyncState === "submitting") return;
@@ -238,7 +374,7 @@ export function PublicationMonitor() {
     setSyncState((current) => ({ ...current, [key]: "submitting" }));
     setError("");
     try {
-      const response = await fetch(
+      const response = await fetchFn(
         `/api/video/publications/${encodeURIComponent(publicationId)}/sync`,
         {
           method: "POST",
@@ -287,6 +423,8 @@ export function PublicationMonitor() {
                 channels.find(
                   (item) => item.id === record.publication.connectionId,
                 )?.channelTitle ?? record.publication.connectionId;
+              const job = latestJob(record.jobs);
+              const uploadPercent = progressPercent(job);
               return (
                 <button
                   type="button"
@@ -308,6 +446,22 @@ export function PublicationMonitor() {
                   <span className={statusTone(record.publication.status)}>
                     {STATUS_LABELS[record.publication.status]}
                   </span>
+                  {record.publication.status === "uploading" ? (
+                    <span className={styles.recordProgress}>
+                      <progress
+                        aria-label={`${record.publication.metadataSnapshot.title}上传进度`}
+                        max={100}
+                        value={uploadPercent}
+                      />
+                      <small>{uploadPercent}%</small>
+                    </span>
+                  ) : null}
+                  {record.publication.status === "queued" ? (
+                    <small className={styles.recordStage}>等待发布服务接单</small>
+                  ) : null}
+                  {record.publication.status === "processing" ? (
+                    <small className={styles.recordStage}>YouTube 正在处理</small>
+                  ) : null}
                 </button>
               );
             })}
@@ -340,6 +494,44 @@ export function PublicationMonitor() {
                   ) : null}
                 </div>
               </section>
+
+              <ol className={styles.publicationLifecycle} aria-label="当前视频发布进度">
+                {PUBLISHING_STEPS.map((label, index) => (
+                  <li
+                    data-state={index < selectedLifecycleStep ? "complete" : index === selectedLifecycleStep ? "current" : "pending"}
+                    key={label}
+                  >
+                    <span aria-hidden="true">{index < selectedLifecycleStep ? "✓" : index + 1}</span>
+                    <strong>{label}</strong>
+                  </li>
+                ))}
+              </ol>
+
+              {selectedJob ? (
+                <section className={styles.currentJob} aria-label="当前发布任务">
+                  <div>
+                    <p className={styles.contextLabel}>当前任务</p>
+                    <strong>{jobStageLabel(selectedJob.stage)}</strong>
+                    <span>更新于 {formatUpdatedAt(selectedJob.updatedAt)}</span>
+                  </div>
+                  {selected.publication.status === "uploading" ? (
+                    <div className={styles.currentJobProgress}>
+                      <strong>{progressPercent(selectedJob)}%</strong>
+                      <progress
+                        aria-label="当前任务上传进度"
+                        max={100}
+                        value={progressPercent(selectedJob)}
+                      />
+                    </div>
+                  ) : null}
+                  {selected.publication.status === "processing" ? (
+                    <div className={styles.jobActivity} aria-label="YouTube 正在处理"><span /></div>
+                  ) : null}
+                  {selectedJob.lastErrorCode ? (
+                    <code>{selectedJob.lastErrorCode}</code>
+                  ) : null}
+                </section>
+              ) : null}
 
               <dl className={styles.strategyStrip}>
                 <div>
@@ -479,7 +671,7 @@ export function PublicationMonitor() {
                         : "当前窗口暂无快照"}
                   </strong>
                   <span>
-                    同步由后台任务执行，本页不会把排队状态显示为完成。
+                    需要发布 Worker 执行；提交后本页会自动刷新同步结果。
                   </span>
                 </div>
                 <button

@@ -14,10 +14,17 @@ import type {
   StrategyInsightVariable,
   StrategyInsightVariableChange,
   YouTubeConnection,
+  YouTubeConnectionDefaultPrivacyStatus,
+  YouTubeConnectionDefaultScheduleMode,
 } from "./types";
 
 type SqlValue = string | number | null;
 type SqlRow = Record<string, SqlValue>;
+
+const DEFAULT_CONNECTION_PRIVACY_STATUS: YouTubeConnectionDefaultPrivacyStatus =
+  "private";
+const DEFAULT_CONNECTION_SCHEDULE_MODE: YouTubeConnectionDefaultScheduleMode =
+  "immediate";
 
 export interface PublishingDatabase {
   connections: {
@@ -43,6 +50,14 @@ export interface PublishingDatabase {
       },
     ): YouTubeConnection | null;
     clearCredentials(id: string, clearedAt: string): YouTubeConnection | null;
+    updatePolicy(
+      id: string,
+      value: {
+        defaultPrivacyStatus: YouTubeConnectionDefaultPrivacyStatus;
+        defaultScheduleMode: YouTubeConnectionDefaultScheduleMode;
+        updatedAt: string;
+      },
+    ): YouTubeConnection | null;
   };
   publications: {
     insert(value: Publication): Publication;
@@ -219,6 +234,21 @@ function encryptedSecretToRow(
   return value ? json(value) : "";
 }
 
+function normalizeConnection(
+  value: YouTubeConnection,
+): YouTubeConnection & {
+  defaultPrivacyStatus: YouTubeConnectionDefaultPrivacyStatus;
+  defaultScheduleMode: YouTubeConnectionDefaultScheduleMode;
+} {
+  return {
+    ...value,
+    defaultPrivacyStatus:
+      value.defaultPrivacyStatus ?? DEFAULT_CONNECTION_PRIVACY_STATUS,
+    defaultScheduleMode:
+      value.defaultScheduleMode ?? DEFAULT_CONNECTION_SCHEDULE_MODE,
+  };
+}
+
 function hashState(state: string): string {
   return createHash("sha256").update(state).digest("hex");
 }
@@ -235,6 +265,14 @@ function connectionFromRow(row: SqlRow): YouTubeConnection {
     lastValidatedAt: nullable(row.last_validated_at),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
+    defaultPrivacyStatus:
+      (nullable(row.default_privacy_status) as
+        | YouTubeConnectionDefaultPrivacyStatus
+        | null) ?? DEFAULT_CONNECTION_PRIVACY_STATUS,
+    defaultScheduleMode:
+      (nullable(row.default_schedule_mode) as
+        | YouTubeConnectionDefaultScheduleMode
+        | null) ?? DEFAULT_CONNECTION_SCHEDULE_MODE,
   };
 }
 
@@ -413,7 +451,9 @@ function initialize(database: DatabaseSync): void {
       status TEXT NOT NULL,
       last_validated_at TEXT,
       created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
+      updated_at TEXT NOT NULL,
+      default_privacy_status TEXT NOT NULL DEFAULT 'private',
+      default_schedule_mode TEXT NOT NULL DEFAULT 'immediate'
     );
 
     CREATE TABLE IF NOT EXISTS youtube_oauth_states (
@@ -554,6 +594,26 @@ function initialize(database: DatabaseSync): void {
     }
   };
   ensureColumn(
+    "youtube_connections",
+    "default_privacy_status",
+    "TEXT NOT NULL DEFAULT 'private'",
+  );
+  ensureColumn(
+    "youtube_connections",
+    "default_schedule_mode",
+    "TEXT NOT NULL DEFAULT 'immediate'",
+  );
+  database
+    .prepare(
+      `UPDATE youtube_connections
+       SET default_privacy_status = COALESCE(NULLIF(default_privacy_status, ''), ?),
+           default_schedule_mode = COALESCE(NULLIF(default_schedule_mode, ''), ?)`,
+    )
+    .run(
+      DEFAULT_CONNECTION_PRIVACY_STATUS,
+      DEFAULT_CONNECTION_SCHEDULE_MODE,
+    );
+  ensureColumn(
     "publications",
     "render_artifact_fingerprint",
     "TEXT NOT NULL DEFAULT ''",
@@ -691,26 +751,30 @@ export function openPublishingDatabase(options: {
 
   const connections = {
     insert(value: YouTubeConnection): YouTubeConnection {
+      const normalized = normalizeConnection(value);
       database
         .prepare(
           `INSERT INTO youtube_connections (
             id, channel_id, channel_title, scopes, encrypted_refresh_token,
-            access_token_expires_at, status, last_validated_at, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            access_token_expires_at, status, last_validated_at, created_at, updated_at,
+            default_privacy_status, default_schedule_mode
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
-          value.id,
-          value.channelId,
-          value.channelTitle,
-          json(value.scopes),
-          encryptedSecretToRow(value.encryptedRefreshToken),
-          value.accessTokenExpiresAt,
-          value.status,
-          value.lastValidatedAt,
-          value.createdAt,
-          value.updatedAt,
+          normalized.id,
+          normalized.channelId,
+          normalized.channelTitle,
+          json(normalized.scopes),
+          encryptedSecretToRow(normalized.encryptedRefreshToken),
+          normalized.accessTokenExpiresAt,
+          normalized.status,
+          normalized.lastValidatedAt,
+          normalized.createdAt,
+          normalized.updatedAt,
+          normalized.defaultPrivacyStatus,
+          normalized.defaultScheduleMode,
         );
-      return clone(value);
+      return clone(normalized);
     },
     get(id: string): YouTubeConnection | null {
       const row = database
@@ -735,36 +799,43 @@ export function openPublishingDatabase(options: {
 
         if (existingRow) {
           const existing = connectionFromRow(existingRow);
-          const next: YouTubeConnection = {
+          const normalized = normalizeConnection({
             ...value,
             id: existing.id,
             createdAt: existing.createdAt,
-          };
+            defaultPrivacyStatus:
+              value.defaultPrivacyStatus ?? existing.defaultPrivacyStatus,
+            defaultScheduleMode:
+              value.defaultScheduleMode ?? existing.defaultScheduleMode,
+          });
           database
             .prepare(
               `UPDATE youtube_connections
                SET channel_title = ?, scopes = ?, encrypted_refresh_token = ?,
                    access_token_expires_at = ?, status = ?, last_validated_at = ?,
-                   updated_at = ?
+                   updated_at = ?, default_privacy_status = ?, default_schedule_mode = ?
                WHERE id = ?`,
             )
             .run(
-              next.channelTitle,
-              json(next.scopes),
-              encryptedSecretToRow(next.encryptedRefreshToken),
-              next.accessTokenExpiresAt,
-              next.status,
-              next.lastValidatedAt,
-              next.updatedAt,
+              normalized.channelTitle,
+              json(normalized.scopes),
+              encryptedSecretToRow(normalized.encryptedRefreshToken),
+              normalized.accessTokenExpiresAt,
+              normalized.status,
+              normalized.lastValidatedAt,
+              normalized.updatedAt,
+              normalized.defaultPrivacyStatus,
+              normalized.defaultScheduleMode,
               existing.id,
             );
           database.exec("COMMIT");
-          return clone(next);
+          return clone(normalized);
         }
 
-        connections.insert(value);
+        const normalized = normalizeConnection(value);
+        connections.insert(normalized);
         database.exec("COMMIT");
-        return clone(value);
+        return clone(normalized);
       } catch (error) {
         database.exec("ROLLBACK");
         throw error;
@@ -855,6 +926,37 @@ export function openPublishingDatabase(options: {
         accessTokenExpiresAt: null,
         status: "revoked",
         updatedAt: clearedAt,
+      };
+    },
+    updatePolicy(
+      id: string,
+      value: {
+        defaultPrivacyStatus: YouTubeConnectionDefaultPrivacyStatus;
+        defaultScheduleMode: YouTubeConnectionDefaultScheduleMode;
+        updatedAt: string;
+      },
+    ): YouTubeConnection | null {
+      const existing = connections.get(id);
+      if (!existing) {
+        return null;
+      }
+      database
+        .prepare(
+          `UPDATE youtube_connections
+           SET default_privacy_status = ?, default_schedule_mode = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          value.defaultPrivacyStatus,
+          value.defaultScheduleMode,
+          value.updatedAt,
+          id,
+        );
+      return {
+        ...existing,
+        defaultPrivacyStatus: value.defaultPrivacyStatus,
+        defaultScheduleMode: value.defaultScheduleMode,
+        updatedAt: value.updatedAt,
       };
     },
   };

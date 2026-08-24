@@ -50,4 +50,44 @@ describe("OutputPreviewStrip", () => {
 
     expect(onSelect).toHaveBeenCalledWith("output_1");
   });
+
+  test("shows the latest generated video for each output in publication mode", () => {
+    const onSelect = vi.fn();
+    render(
+      <OutputPreviewStrip
+        mode="renders"
+        activeId="output_2"
+        items={[
+          {
+            id: "output_1",
+            label: "方案 1",
+            title: "操作视角",
+            targetPlatform: "抖音",
+            durationMs: 18_000,
+            clipCount: 2,
+            sourceAssetId: "video_asset_1",
+            thumbnailMs: 4_000,
+            videoUrl: "/api/video/artifacts/video_1",
+          },
+          {
+            id: "output_2",
+            label: "方案 2",
+            title: "决策视角",
+            targetPlatform: "抖音",
+            durationMs: 12_000,
+            clipCount: 1,
+            sourceAssetId: "video_asset_1",
+            thumbnailMs: 15_000,
+            videoUrl: "/api/video/artifacts/video_2",
+          },
+        ]}
+        onSelect={onSelect}
+      />,
+    );
+
+    expect(screen.getByRole("region", { name: "已生成成片" })).toBeInTheDocument();
+    expect(screen.getAllByText("已生成")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "预览最终成片 操作视角" }));
+    expect(onSelect).toHaveBeenCalledWith("output_1");
+  });
 });

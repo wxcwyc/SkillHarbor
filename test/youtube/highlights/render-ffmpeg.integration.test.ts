@@ -31,6 +31,7 @@ describe("OutputPlan FFmpeg integration", () => {
     const outputPlan = {
       id: "output_fixture", campaignId: "campaign_fixture", campaignVersion: 1, jobId: "job_fixture", revision: 1, schemaVersion: 1, status: "active",
       sourceAssetIds: ["asset_fixture"], angle: "测试", hypothesis: "测试", targetPlatform: "douyin", hook: "", storyline: [], caption: "", cta: "", riskNotes: [], diversityNotes: [],
+      activeLanguage: "zh-CN", narrationVariants: {},
       timeline: { schemaVersion: 1, clips: [
         { id: "clip_1", candidateId: "candidate_1", sourceAssetId: "asset_fixture", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_1"], evidenceIds: ["evidence_1"], startMs: 0, endMs: 1_000, role: "hook", title: "一", reason: "", riskFlags: [], enabled: true },
         { id: "clip_2", candidateId: "candidate_2", sourceAssetId: "asset_fixture", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_2"], evidenceIds: ["evidence_2"], startMs: 1_000, endMs: 2_200, role: "proof", title: "二", reason: "", riskFlags: [], enabled: true },

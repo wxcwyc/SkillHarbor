@@ -37,6 +37,10 @@ function candidateFromSlice(
   const valueScore = weighted.length > 0
     ? weighted.reduce((sum, item) => sum + item.score * item.weight, 0) / weighted.reduce((sum, item) => sum + item.weight, 0)
     : 0.5;
+  const suggestedUses = new Set<string>(slice.suggestedUses);
+  const structuralFocusBoost = brief.focusPoints.some(
+    (focusPoint) => focusPoint === slice.role || suggestedUses.has(focusPoint),
+  ) ? 0.08 : 0;
   const riskFlags = slice.integrityRisk.riskFlags;
   return {
     jobId: input.jobId,
@@ -55,7 +59,7 @@ function candidateFromSlice(
     reason: slice.semanticSummary,
     evidenceIds: slice.evidenceIds,
     valueScores,
-    objectiveScore: clamp(slice.qualityScore * 0.55 + valueScore * 0.45),
+    objectiveScore: clamp(slice.qualityScore * 0.55 + valueScore * 0.45 + structuralFocusBoost),
     riskFlags,
     riskScore: clamp(riskFlags.length * 0.2),
     integrityConstraints: slice.integrityRisk.constraints,

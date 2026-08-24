@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { promisify } from "node:util";
 
 import type { NarrationItem, OutputPlan } from "../output-plan/types";
 
@@ -28,7 +30,7 @@ export type VoiceoverAdapter = {
   }): Promise<Omit<VoiceoverArtifact, "id" | "jobId" | "outputPlanId" | "narrationId">>;
 };
 
-export const SUPPORTED_TTS_VOICES = ["alloy", "coral", "nova", "sage", "verse"] as const;
+export const SUPPORTED_TTS_VOICES = ["marin", "cedar", "alloy", "coral", "nova", "sage", "verse"] as const;
 
 type VoiceSettings = {
   language: "zh-CN" | "en-US";
@@ -41,6 +43,50 @@ const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   voice: "alloy",
   speed: 1,
 };
+const execFileAsync = promisify(execFile);
+const VOICEOVER_HEAD_MS = 250;
+const VOICEOVER_TAIL_MS = 650;
+const MIN_PLAYBACK_RATE = 0.9;
+const MAX_PLAYBACK_RATE = 1.1;
+
+type ProbeRunner = (
+  file: string,
+  args: string[],
+) => Promise<{ stdout: string | Buffer }>;
+
+export async function probeAudioDurationMs(storagePath: string, run: ProbeRunner = execFileAsync) {
+  const result = await run("ffprobe", [
+    "-v", "error",
+    "-show_entries", "format=duration",
+    "-of", "default=noprint_wrappers=1:nokey=1",
+    storagePath,
+  ]);
+  const durationSeconds = Number(String(result.stdout).trim());
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+    throw new Error("tts_duration_unavailable");
+  }
+  return Math.round(durationSeconds * 1_000);
+}
+
+export function fitVoiceoverToNarrationWindow(durationMs: number, startMs: number, endMs: number) {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) {
+    return { status: "failed" as const, reason: "tts_duration_unavailable" };
+  }
+  const targetDurationMs = Math.max(500, endMs - startMs - VOICEOVER_HEAD_MS - VOICEOVER_TAIL_MS);
+  const rawRate = durationMs / targetDurationMs;
+  if (rawRate < MIN_PLAYBACK_RATE) {
+    return { status: "failed" as const, reason: "tts_duration_mismatch_short" };
+  }
+  if (rawRate > MAX_PLAYBACK_RATE) {
+    return { status: "failed" as const, reason: "tts_duration_mismatch_long" };
+  }
+  return {
+    status: "ready" as const,
+    durationMs,
+    playbackRate: Math.round(rawRate * 1_000) / 1_000,
+    startOffsetMs: VOICEOVER_HEAD_MS,
+  };
+}
 
 function normalizeVoiceSettings(voice?: Partial<VoiceSettings> | null): VoiceSettings {
   const language = voice?.language;
@@ -120,7 +166,8 @@ export function configuredVoiceoverAdapter(): VoiceoverAdapter | undefined {
       const audio = await requestConfiguredVoiceAudio(input);
       await mkdir(dirname(input.outputPath), { recursive: true });
       await writeFile(input.outputPath, audio);
-      return { storagePath: input.outputPath, mimeType: "audio/mpeg" as const, sizeBytes: audio.byteLength, durationMs: 0 };
+      const durationMs = await probeAudioDurationMs(input.outputPath);
+      return { storagePath: input.outputPath, mimeType: "audio/mpeg" as const, sizeBytes: audio.byteLength, durationMs };
     },
   };
 }
@@ -161,16 +208,28 @@ export async function synthesizeNarrationVoiceover(input: Input, adapter?: Voice
         voice: voice.voice,
         speed: voice.speed,
       });
+      const timing = fitVoiceoverToNarrationWindow(generated.durationMs, item.startMs, item.endMs);
+      if (timing.status === "failed") {
+        items.push({ ...structuredClone(item), voiceover: timing });
+        continue;
+      }
       const artifact: VoiceoverArtifact = {
         id: `voiceover_${Math.random().toString(36).slice(2, 10)}`,
         jobId: input.outputPlan.jobId,
         outputPlanId: input.outputPlan.id,
         narrationId: item.id,
         ...generated,
-        durationMs: generated.durationMs || item.endMs - item.startMs,
+        durationMs: generated.durationMs,
       };
       artifacts.push(artifact);
-      items.push({ ...structuredClone(item), voiceover: { status: "ready", artifactId: artifact.id, storagePath: artifact.storagePath } });
+      items.push({
+        ...structuredClone(item),
+        voiceover: {
+          ...timing,
+          artifactId: artifact.id,
+          storagePath: artifact.storagePath,
+        },
+      });
     } catch (error) {
       items.push({
         ...structuredClone(item),

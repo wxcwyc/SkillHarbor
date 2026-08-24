@@ -91,6 +91,7 @@ describe("local event understanding", () => {
     expect(options.systemPrompt).toContain("简体中文");
     expect(options.systemPrompt).toContain("action 只能描述核心动作");
     expect(options.systemPrompt).toContain("不得包含“事件前”“动作中”“结果”");
+    expect(options.systemPrompt).toContain("operationalTags 只描述素材可能的剪辑用途");
     expect(result.observations[0]).toMatchObject({
       eventCandidateId: "event_1",
       evidenceIds: ["signal_event_1", "transcript_inside"],

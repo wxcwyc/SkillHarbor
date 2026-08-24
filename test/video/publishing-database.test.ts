@@ -35,7 +35,9 @@ function connection(): YouTubeConnection {
     lastValidatedAt: now,
     createdAt: now,
     updatedAt: now,
-  };
+    defaultPrivacyStatus: "private",
+    defaultScheduleMode: "immediate",
+  } as YouTubeConnection;
 }
 
 function publication(): Publication {
@@ -242,6 +244,84 @@ describe("publishing database", () => {
     publishing.close();
 
     expect(existsSync(databasePath)).toBe(true);
+  });
+
+  it("defaults legacy connection rows to private and immediate", () => {
+    const publishing = openPublishingDatabase({ path: databasePath });
+    const sqlite = new DatabaseSync(databasePath);
+    sqlite
+      .prepare(
+        `INSERT INTO youtube_connections (
+          id, channel_id, channel_title, scopes, encrypted_refresh_token,
+          access_token_expires_at, status, last_validated_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "legacy-connection-1",
+        "legacy-channel-1",
+        "Legacy Channel",
+        JSON.stringify(["youtube.upload"]),
+        JSON.stringify(encryptSecret("legacy-refresh-token")),
+        null,
+        "active",
+        now,
+        now,
+        now,
+      );
+    sqlite.close();
+
+    expect(publishing.connections.get("legacy-connection-1")).toMatchObject({
+      id: "legacy-connection-1",
+      defaultPrivacyStatus: "private",
+      defaultScheduleMode: "immediate",
+    });
+    publishing.close();
+  });
+
+  it("round-trips explicit connection policy defaults through insert list and upsert", () => {
+    const publishing = openPublishingDatabase({ path: databasePath });
+
+    publishing.connections.insert({
+      ...connection(),
+      id: "policy-connection-1",
+      channelId: "policy-channel-1",
+      channelTitle: "Policy Channel",
+      defaultPrivacyStatus: "public",
+      defaultScheduleMode: "future",
+    } as YouTubeConnection);
+
+    expect(publishing.connections.get("policy-connection-1")).toMatchObject({
+      id: "policy-connection-1",
+      defaultPrivacyStatus: "public",
+      defaultScheduleMode: "future",
+    });
+    expect(publishing.connections.list()).toContainEqual(
+      expect.objectContaining({
+        id: "policy-connection-1",
+        defaultPrivacyStatus: "public",
+        defaultScheduleMode: "future",
+      }),
+    );
+
+    publishing.connections.upsertByChannel({
+      ...connection(),
+      id: "ignored-by-upsert",
+      channelId: "policy-channel-1",
+      channelTitle: "Policy Channel Renamed",
+      defaultPrivacyStatus: "unlisted",
+      defaultScheduleMode: "immediate",
+      updatedAt: later,
+    } as YouTubeConnection);
+
+    expect(publishing.connections.get("policy-connection-1")).toMatchObject({
+      id: "policy-connection-1",
+      channelId: "policy-channel-1",
+      channelTitle: "Policy Channel Renamed",
+      defaultPrivacyStatus: "unlisted",
+      defaultScheduleMode: "immediate",
+      updatedAt: later,
+    });
+    publishing.close();
   });
 
   it.each(["", "   "])(

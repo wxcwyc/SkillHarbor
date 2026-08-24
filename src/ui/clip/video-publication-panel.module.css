@@ -1,0 +1,71 @@
+.panelHeader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+}
+
+.panelHeader > div {
+  padding-bottom: 14px;
+}
+
+.panelHeader > button {
+  min-width: 116px;
+  border-color: rgba(54, 201, 154, 0.34) !important;
+  color: #a4ead1 !important;
+  background: rgba(54, 201, 154, 0.08) !important;
+}
+
+.section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.sectionHeading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.sectionHeading span {
+  color: #69ddb8;
+  font: 700 10px/1 monospace;
+}
+
+.sectionHeading h2 {
+  margin: 0;
+  color: #edf3f1;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.formGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.fullWidth {
+  grid-column: 1 / -1;
+}
+
+.error {
+  margin: 0;
+  color: #ff9b9b;
+  font-size: 12px;
+}
+
+@media (max-width: 560px) {
+  .panelHeader,
+  .formGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .panelHeader > button,
+  .fullWidth {
+    grid-column: 1;
+  }
+}

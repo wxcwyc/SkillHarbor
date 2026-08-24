@@ -353,6 +353,36 @@ describe("llm provider", () => {
 
     expect(result.ok).toBe(true);
     expect(result.data?.segments).toEqual([{ index: "0", text: "你好，世界" }]);
+    expect(result.rawContent).toContain("```json");
+  });
+
+  test("preserves raw provider content when structured json parsing fails", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ output_text: "not valid json" })
+    }) as typeof fetch;
+
+    const result = await requestProviderStructuredJson<{ summary: string }>(
+      { topic: "demo" },
+      {
+        systemPrompt: "Return JSON only.",
+        usageSource: "llm.video_campaign_narration",
+        connection: {
+          provider: "openai",
+          authType: "api-key",
+          state: "connected",
+          model: "gpt-5.4",
+          baseUrl: "https://api.openai.com/v1/responses",
+          headers: { Authorization: "Bearer test-key", "Content-Type": "application/json" }
+        }
+      }
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      rawContent: "not valid json",
+    });
+    expect(result.error).toMatch(/json/i);
   });
 
   test("includes image inputs in OpenAI Responses API requests", async () => {

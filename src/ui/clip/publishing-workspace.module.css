@@ -164,6 +164,47 @@
   white-space: nowrap;
 }
 
+.recordProgress,
+.recordStage {
+  grid-column: 1 / -1;
+}
+
+.recordProgress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+}
+
+.recordProgress progress,
+.currentJobProgress progress {
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 3px;
+  accent-color: var(--ops-accent);
+}
+
+.recordProgress progress::-webkit-progress-bar,
+.currentJobProgress progress::-webkit-progress-bar {
+  background: #dfe6e3;
+}
+
+.recordProgress progress::-webkit-progress-value,
+.currentJobProgress progress::-webkit-progress-value,
+.recordProgress progress::-moz-progress-bar,
+.currentJobProgress progress::-moz-progress-bar {
+  background: var(--ops-accent);
+}
+
+.recordProgress small,
+.recordStage {
+  color: var(--ops-muted);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .detailPane {
   min-width: 0;
   padding: 20px;
@@ -206,6 +247,148 @@
   color: var(--ops-accent);
   font-size: 0.85rem;
   font-weight: 700;
+}
+
+.publicationLifecycle {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin: 18px 0 0;
+  padding: 14px;
+  border: 1px solid var(--ops-line);
+  border-radius: 6px;
+  background: #fafcfb;
+  list-style: none;
+}
+
+.publicationLifecycle li {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: #8a9490;
+  font-size: 0.72rem;
+  text-align: center;
+}
+
+.publicationLifecycle li:not(:last-child)::after {
+  position: absolute;
+  top: 11px;
+  left: calc(50% + 14px);
+  width: calc(100% - 28px);
+  height: 1px;
+  background: var(--ops-line);
+  content: "";
+}
+
+.publicationLifecycle li > span {
+  z-index: 1;
+  display: grid;
+  width: 23px;
+  height: 23px;
+  place-items: center;
+  border: 1px solid #b8c2be;
+  border-radius: 50%;
+  background: #fafcfb;
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.publicationLifecycle li strong {
+  line-height: 1.35;
+}
+
+.publicationLifecycle li[data-state="complete"] {
+  color: var(--ops-accent);
+}
+
+.publicationLifecycle li[data-state="complete"] > span {
+  border-color: var(--ops-accent);
+  color: #ffffff;
+  background: var(--ops-accent);
+}
+
+.publicationLifecycle li[data-state="complete"]::after {
+  background: var(--ops-accent);
+}
+
+.publicationLifecycle li[data-state="current"] {
+  color: var(--ops-ink);
+}
+
+.publicationLifecycle li[data-state="current"] > span {
+  border-color: var(--ops-accent);
+  color: var(--ops-accent);
+  box-shadow: 0 0 0 3px var(--ops-accent-soft);
+}
+
+.currentJob {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(180px, 0.75fr) auto;
+  align-items: center;
+  gap: 18px;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-left: 3px solid var(--ops-accent);
+  background: var(--ops-accent-soft);
+}
+
+.currentJob > div:first-child {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 9px;
+  align-items: baseline;
+}
+
+.currentJob > div:first-child p {
+  grid-column: 1 / -1;
+}
+
+.currentJob > div:first-child span {
+  overflow-wrap: anywhere;
+  color: var(--ops-muted);
+  font-size: 0.75rem;
+}
+
+.currentJobProgress {
+  display: grid;
+  grid-template-columns: auto minmax(100px, 1fr);
+  align-items: center;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.currentJob code {
+  overflow-wrap: anywhere;
+  color: #8f3232;
+  font-size: 0.72rem;
+}
+
+.jobActivity {
+  position: relative;
+  width: min(220px, 100%);
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #d6dfdb;
+}
+
+.jobActivity span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 32%;
+  background: var(--ops-warn);
+  animation: job-processing 1.4s ease-in-out infinite;
+}
+
+@keyframes job-processing {
+  0% {
+    transform: translateX(-110%);
+  }
+
+  100% {
+    transform: translateX(420%);
+  }
 }
 
 .statusGood,
@@ -657,6 +840,10 @@
   .dataColumns {
     grid-template-columns: 1fr;
   }
+
+  .currentJob {
+    grid-template-columns: minmax(0, 1fr) minmax(180px, 0.75fr);
+  }
 }
 
 @media (max-width: 720px) {
@@ -713,5 +900,35 @@
 
   .confidence {
     text-align: left;
+  }
+
+  .publicationLifecycle {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .publicationLifecycle li {
+    grid-template-columns: 23px minmax(0, 1fr);
+    justify-items: start;
+    align-items: center;
+    text-align: left;
+  }
+
+  .publicationLifecycle li:not(:last-child)::after {
+    top: 23px;
+    left: 11px;
+    width: 1px;
+    height: 8px;
+  }
+
+  .currentJob {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jobActivity span {
+    animation: none;
+    transform: translateX(110%);
   }
 }

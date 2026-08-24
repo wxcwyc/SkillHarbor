@@ -57,6 +57,15 @@ function srtTime(ms: number) {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")},${String(millis).padStart(3, "0")}`;
 }
 
+function assTime(ms: number) {
+  const safe = Math.max(0, Math.round(ms / 10));
+  const hours = Math.floor(safe / 360_000);
+  const minutes = Math.floor((safe % 360_000) / 6_000);
+  const seconds = Math.floor((safe % 6_000) / 100);
+  const centiseconds = safe % 100;
+  return `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(centiseconds).padStart(2, "0")}`;
+}
+
 function buildSrt(subtitles: OutputPlan["timeline"]["subtitles"]) {
   return subtitles.map((subtitle, index) => [
     String(index + 1),
@@ -64,6 +73,15 @@ function buildSrt(subtitles: OutputPlan["timeline"]["subtitles"]) {
     subtitle.text.replaceAll("\r", ""),
     "",
   ].join("\n")).join("\n");
+}
+
+function assText(text: string) {
+  return text
+    .replaceAll("\\", "\\\\")
+    .replaceAll("{", "\\{")
+    .replaceAll("}", "\\}")
+    .replaceAll("\r", "")
+    .replaceAll("\n", "\\N");
 }
 
 function ffmpegFilterPath(path: string) {
@@ -76,7 +94,11 @@ function assColor(hex: string, alpha = "00") {
   return `&H${alpha}${blue}${green}${red}`.toUpperCase();
 }
 
-function subtitleForceStyle(plan: OutputPlan) {
+function buildAss(
+  plan: OutputPlan,
+  subtitles: OutputPlan["timeline"]["subtitles"],
+  target: { width: number; height: number },
+) {
   const style = plan.timeline.subtitleStyle ?? {
     preset: plan.timeline.subtitles[0]?.stylePreset ?? "clean",
     fontColor: "#FFFFFF",
@@ -88,17 +110,68 @@ function subtitleForceStyle(plan: OutputPlan) {
     : style.preset === "minimal"
       ? { fontSize: 38, outline: 1, bold: 0 }
       : { fontSize: 46, outline: 2, bold: 0 };
+  const effect = style.effect ?? "outline";
+  const effectStyle = effect === "background"
+    ? { borderStyle: 3, outline: 0, shadow: 0, backgroundAlpha: "80" }
+    : effect === "shadow"
+      ? { borderStyle: 1, outline: 1, shadow: 3, backgroundAlpha: "FF" }
+      : effect === "none"
+        ? { borderStyle: 1, outline: 0, shadow: 0, backgroundAlpha: "FF" }
+        : { borderStyle: 1, outline: preset.outline, shadow: 0, backgroundAlpha: "FF" };
   const alignment = style.position === "top" ? 8 : style.position === "center" ? 5 : 2;
-  return [
-    `FontSize=${preset.fontSize}`,
-    `Bold=${preset.bold}`,
-    `Outline=${preset.outline}`,
-    "BorderStyle=3",
-    `PrimaryColour=${assColor(style.fontColor)}`,
-    `BackColour=${assColor(style.backgroundColor, "80")}`,
-    `Alignment=${alignment}`,
-    "MarginV=72",
+  const isVertical = target.height > target.width;
+  const fontSize = isVertical
+    ? Math.max(58, style.fontSize ?? preset.fontSize)
+    : style.fontSize ?? preset.fontSize;
+  const verticalMargin = isVertical && style.position !== "center"
+    ? Math.max(220, style.marginV ?? 72)
+    : style.marginV ?? 72;
+  const horizontalMargin = Math.max(48, Math.round(target.width * 0.06));
+  const styleLine = [
+    "Default",
+    "Arial",
+    fontSize,
+    assColor(style.fontColor),
+    assColor(style.fontColor),
+    assColor(style.backgroundColor),
+    assColor(style.backgroundColor, effectStyle.backgroundAlpha),
+    preset.bold ? -1 : 0,
+    0,
+    0,
+    0,
+    100,
+    100,
+    0,
+    0,
+    effectStyle.borderStyle,
+    effectStyle.outline,
+    effectStyle.shadow,
+    alignment,
+    horizontalMargin,
+    horizontalMargin,
+    verticalMargin,
+    1,
   ].join(",");
+  const events = subtitles.map((subtitle) => (
+    `Dialogue: 0,${assTime(subtitle.startMs)},${assTime(subtitle.endMs)},Default,,0,0,0,,${assText(subtitle.text)}`
+  ));
+  return [
+    "[Script Info]",
+    "ScriptType: v4.00+",
+    "WrapStyle: 0",
+    "ScaledBorderAndShadow: yes",
+    `PlayResX: ${target.width}`,
+    `PlayResY: ${target.height}`,
+    "",
+    "[V4+ Styles]",
+    "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding",
+    `Style: ${styleLine}`,
+    "",
+    "[Events]",
+    "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text",
+    ...events,
+    "",
+  ].join("\n");
 }
 
 export function buildOutputPlanFfmpegRenderPlan(input: BuildOutputPlanRenderInput): FfmpegRenderPlan {
@@ -123,7 +196,7 @@ export function buildOutputPlanFfmpegRenderPlan(input: BuildOutputPlanRenderInpu
       file: ffmpeg,
       args: ["-i", sourcePath, "-ss", seconds(clip.startMs), "-t", seconds(clip.endMs - clip.startMs),
         "-vf", videoFilter, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30",
-        "-af", `volume=${originalVolume},aresample=48000,afade=t=out:st=${Math.max(0, (clip.endMs - clip.startMs) / 1000 - 0.3)}:d=0.3,asetpts=PTS-STARTPTS`,
+        "-af", `volume=${originalVolume},aresample=48000,asetpts=PTS-STARTPTS`,
         "-c:a", "aac", "-ar", "48000", "-ac", "2", "-y", clipPath],
     });
   }
@@ -131,6 +204,7 @@ export function buildOutputPlanFfmpegRenderPlan(input: BuildOutputPlanRenderInpu
 
   const concatListPath = join(input.workDir, "concat.txt");
   const subtitlePath = join(input.workDir, "subtitles.srt");
+  const burnInSubtitlePath = join(input.workDir, "subtitles.ass");
   const enabledClipIds = new Set(clips.map((clip) => clip.id));
   const subtitles = narrationCaptions(input.outputPlan).filter((item) => !item.clipId || enabledClipIds.has(item.clipId));
   const hasSubtitles = subtitles.length > 0;
@@ -150,7 +224,7 @@ export function buildOutputPlanFfmpegRenderPlan(input: BuildOutputPlanRenderInpu
   if (needsPostProcess) {
     const args = ["-i", joinedPath];
     const subtitleFilter = hasSubtitles && input.subtitleMode === "burn_in"
-      ? `subtitles='${ffmpegFilterPath(subtitlePath)}':force_style='${subtitleForceStyle(input.outputPlan)}'`
+      ? `subtitles='${ffmpegFilterPath(burnInSubtitlePath)}'`
       : null;
     const audioFilters = ["[0:a]anull[a0]"];
     const audioLabels = ["[a0]"];
@@ -167,8 +241,12 @@ export function buildOutputPlanFfmpegRenderPlan(input: BuildOutputPlanRenderInpu
     for (const narration of voiceovers) {
       args.push("-i", narration.voiceover!.storagePath!);
       const label = `a${inputIndex}`;
-      const narrationDurationSec = Math.max(0, narration.endMs - narration.startMs) / 1000;
-      audioFilters.push(`[${inputIndex}:a]atrim=start=0:end=${narrationDurationSec},asetpts=PTS-STARTPTS,volume=${input.outputPlan.timeline.audio.voiceoverVolume},adelay=${narration.startMs}|${narration.startMs}[${label}]`);
+      const measuredDurationSec = narration.voiceover!.durationMs
+        ? narration.voiceover!.durationMs / 1_000
+        : Math.max(0, narration.endMs - narration.startMs) / 1_000;
+      const playbackRate = narration.voiceover!.playbackRate ?? 1;
+      const delayMs = narration.startMs + (narration.voiceover!.startOffsetMs ?? 0);
+      audioFilters.push(`[${inputIndex}:a]atrim=start=0:end=${measuredDurationSec},atempo=${playbackRate},asetpts=PTS-STARTPTS,volume=${input.outputPlan.timeline.audio.voiceoverVolume},adelay=${delayMs}|${delayMs}[${label}]`);
       audioLabels.push(`[${label}]`);
       inputIndex += 1;
     }
@@ -189,7 +267,14 @@ export function buildOutputPlanFfmpegRenderPlan(input: BuildOutputPlanRenderInpu
     concatListPath,
     clipPaths,
     outputPath: input.outputPath,
-    generatedFiles: hasSubtitles ? [{ path: subtitlePath, content: buildSrt(subtitles) }] : undefined,
+    generatedFiles: hasSubtitles
+      ? [
+          { path: subtitlePath, content: buildSrt(subtitles) },
+          ...(input.subtitleMode === "burn_in"
+            ? [{ path: burnInSubtitlePath, content: buildAss(input.outputPlan, subtitles, target) }]
+            : []),
+        ]
+      : undefined,
   };
 }
 
