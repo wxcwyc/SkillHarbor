@@ -8,6 +8,7 @@ import {
   checkYtDlpHealth,
   validateYtDlpCookiesFile,
 } from "../src/video/materialization/yt-dlp-runner";
+import { formatMaterializationLog } from "../src/video/materialization/logging";
 
 const POLL_INTERVAL_MS = 1_000;
 
@@ -24,14 +25,20 @@ async function main() {
     const once = process.argv.includes("--once");
     const ytDlpPath = process.env.YT_DLP_PATH?.trim() || undefined;
     const ytDlpCookiesPath = process.env.YT_DLP_COOKIES_PATH?.trim() || undefined;
+    const debug = process.env.VIDEO_MATERIALIZATION_DEBUG?.trim().toLowerCase() === "true";
     if (ytDlpCookiesPath) validateYtDlpCookiesFile(ytDlpCookiesPath);
     const health = await checkYtDlpHealth({ binaryPath: ytDlpPath });
     console.info(
-      `[video-materialization-worker] yt-dlp ${health.version}; cookies=${ytDlpCookiesPath ? "configured" : "disabled"}; mode=${once ? "once" : "continuous"}`,
+      `[video-materialization-worker] yt-dlp ${health.version}; cookies=${ytDlpCookiesPath ? "configured" : "disabled"}; jsRuntime=node; clients=default,web_embedded; debug=${debug ? "enabled" : "disabled"}; mode=${once ? "once" : "continuous"}`,
     );
     const dependencies = createMaterializationExecutorDependencies({
       ytDlpPath,
       ytDlpCookiesPath,
+      onEvent(event) {
+        const message = `[video-materialization-worker] ${formatMaterializationLog(event, debug)}`;
+        if (event.type === "segment_failed" || event.type === "job_failed") console.error(message);
+        else console.info(message);
+      },
     });
     await recoverInterruptedMaterializationJobs();
 
@@ -44,7 +51,7 @@ async function main() {
         const code = error && typeof error === "object" && "code" in error
           ? String(error.code)
           : error instanceof Error ? error.message : "materialization_failed";
-        console.error(`[video-materialization-worker] job failed: ${code}`);
+        console.error(`[video-materialization-worker] worker_iteration_failed code=${code}`);
         if (once) throw error;
       }
     } while (true);

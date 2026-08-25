@@ -23,6 +23,8 @@ VIDEO_MATERIALIZATION_ENABLED=true
 VIDEO_MATERIALIZATION_PLATFORMS=youtube
 YT_DLP_PATH=yt-dlp
 YT_DLP_COOKIES_PATH=/run/secrets/youtube-cookies.txt
+# 可选：输出 yt-dlp 退出码、信号和脱敏错误分类
+VIDEO_MATERIALIZATION_DEBUG=true
 ```
 
 `VIDEO_MATERIALIZATION_ENABLED` 默认必须保持 `false`。`VIDEO_MATERIALIZATION_PLATFORMS` 是逗号分隔的平台白名单；即使加入未注册 resolver 的平台，API 也会拒绝创建任务。
@@ -30,6 +32,8 @@ YT_DLP_COOKIES_PATH=/run/secrets/youtube-cookies.txt
 如二进制不在 `PATH` 中，`YT_DLP_PATH` 应填写部署机上的明确可执行文件路径。
 
 `YT_DLP_COOKIES_PATH` 是可选的 Netscape 格式 Cookie 文件。匿名请求被 YouTube 要求登录验证时需要配置它；Worker 启动时会验证该路径是可读写普通文件且首行为 `# Netscape HTTP Cookie File` 或 `# HTTP Cookie File`。路径和 Cookie 内容都不会进入业务 Store、API 或日志。
+
+Worker 默认输出任务、片段、处理阶段、耗时和稳定错误码。设置 `VIDEO_MATERIALIZATION_DEBUG=true` 后，还会输出 yt-dlp 退出码、进程信号、超时状态和脱敏后的错误分类；原始 stderr、Cookie、鉴权信息、源地址和签名媒体地址不会输出，也不会写入业务 Store。
 
 首次 Cookie 需要由已登录的浏览器会话导出。例如在浏览器所在系统执行：
 

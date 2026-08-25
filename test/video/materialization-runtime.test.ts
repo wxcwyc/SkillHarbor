@@ -2,6 +2,13 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
+const inspectWithYtDlp = vi.hoisted(() => vi.fn());
+
+vi.mock("../../src/video/materialization/yt-dlp-runner", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../src/video/materialization/yt-dlp-runner")>(),
+  inspectWithYtDlp,
+}));
+
 import { createMaterializationExecutorDependencies } from "../../src/video/materialization/runtime";
 import { MaterializationExecutionError } from "../../src/video/materialization/executor";
 import type { MaterializedSegment, ResolvedMedia } from "../../src/video/materialization/types";
@@ -32,6 +39,29 @@ const segment: MaterializedSegment = {
 };
 
 describe("materialization runtime", () => {
+  it("passes the configured cookie file to YouTube metadata resolution", async () => {
+    inspectWithYtDlp.mockResolvedValueOnce({
+      duration: 60,
+      formats: [{ url: "https://media.example/video", vcodec: "h264", acodec: "none" }],
+    });
+    const dependencies = createMaterializationExecutorDependencies({
+      mediaRoot: join(process.cwd(), ".data", "materialization-runtime-resolver-cookie-test"),
+      ytDlpCookiesPath: "/run/secrets/youtube-cookies.txt",
+    });
+    const resolver = dependencies.registry.getResolver("youtube");
+
+    await resolver?.resolve({
+      id: "asset-1",
+      source: "youtube",
+      originalUrl: "https://www.youtube.com/watch?v=owned",
+    });
+
+    expect(inspectWithYtDlp).toHaveBeenCalledWith(
+      "https://www.youtube.com/watch?v=owned",
+      expect.objectContaining({ cookiesPath: "/run/secrets/youtube-cookies.txt" }),
+    );
+  });
+
   it("downloads a padded range and maps the exact source range into local time", async () => {
     const downloadSection = vi.fn().mockResolvedValue({
       inputPath: "/tmp/coarse.mp4",

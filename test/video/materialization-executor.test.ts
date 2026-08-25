@@ -108,6 +108,40 @@ describe("materialization executor", () => {
     ]);
   });
 
+  it("reports structured job and segment progress without source credentials", async () => {
+    const job = await queuedJob();
+    const directory = mkdtempSync(join(tmpdir(), "skillharbor-executor-events-"));
+    const normalizedPath = join(directory, "segment.mp4");
+    const events: unknown[] = [];
+
+    await runMaterializationJob(job.id, {
+      registry: createOnlineMediaResolverRegistry([resolver]),
+      getAsset: () => ({
+        id: "asset-1",
+        source: "youtube",
+        originalUrl: "https://youtube.com/watch?v=secret",
+      }),
+      fetchSegment: async () => ({ inputPath: "/tmp/coarse.mp4", inputStartMs: 0, inputEndMs: 10_000 }),
+      normalizeSegment: async () => {
+        writeFileSync(normalizedPath, "media");
+        return normalizedPath;
+      },
+      validateSegment: async () => ({ durationMs: 10_000, sizeBytes: 5 }),
+      onEvent: (event) => events.push(event),
+    });
+
+    expect(events).toEqual([
+      expect.objectContaining({ type: "job_started", jobId: job.id, segmentCount: 1, attempt: 1 }),
+      expect.objectContaining({ type: "segment_stage", jobId: job.id, stage: "resolving" }),
+      expect.objectContaining({ type: "segment_stage", jobId: job.id, stage: "fetching" }),
+      expect.objectContaining({ type: "segment_stage", jobId: job.id, stage: "normalizing" }),
+      expect.objectContaining({ type: "segment_stage", jobId: job.id, stage: "validating" }),
+      expect.objectContaining({ type: "segment_ready", jobId: job.id, durationMs: 10_000, sizeBytes: 5 }),
+      expect.objectContaining({ type: "job_ready", jobId: job.id }),
+    ]);
+    expect(JSON.stringify(events)).not.toContain("secret");
+  });
+
   it("persists stable failure details on the job and segment", async () => {
     const job = await queuedJob();
 
@@ -165,5 +199,46 @@ describe("materialization executor", () => {
         retryable: true,
       }),
     ]);
+  });
+
+  it("reports the failing segment, stage, code, and safe diagnostic", async () => {
+    const job = await queuedJob();
+    const events: unknown[] = [];
+    const extractorError = Object.assign(new Error("Command failed for https://secret.example"), {
+      code: 1,
+      stderr: "ERROR: Sign in to confirm you’re not a bot. SID=secret-cookie",
+    });
+    const authRequiredResolver: OnlineMediaResolver = {
+      ...resolver,
+      async resolve() {
+        throw Object.assign(new Error("youtube_auth_required", { cause: extractorError }), {
+          code: "youtube_auth_required",
+        });
+      },
+    };
+
+    await expect(runMaterializationJob(job.id, {
+      registry: createOnlineMediaResolverRegistry([authRequiredResolver]),
+      getAsset: () => ({ id: "asset-1", source: "youtube", originalUrl: "https://secret.example" }),
+      fetchSegment: async () => ({ inputPath: "/unused", inputStartMs: 0, inputEndMs: 1 }),
+      normalizeSegment: async () => "/unused.mp4",
+      validateSegment: async () => ({ durationMs: 0, sizeBytes: 0 }),
+      onEvent: (event) => events.push(event),
+    })).rejects.toThrow("youtube_auth_required");
+
+    expect(events).toContainEqual(expect.objectContaining({
+      type: "segment_failed",
+      jobId: job.id,
+      stage: "resolving",
+      code: "youtube_auth_required",
+      retryable: true,
+      diagnostic: expect.objectContaining({ category: "youtube_auth_required", exitCode: 1 }),
+    }));
+    expect(JSON.stringify(events)).not.toContain("secret-cookie");
+    expect(events).toContainEqual(expect.objectContaining({
+      type: "job_failed",
+      jobId: job.id,
+      code: "youtube_auth_required",
+    }));
   });
 });

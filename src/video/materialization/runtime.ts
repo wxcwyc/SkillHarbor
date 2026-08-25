@@ -13,6 +13,7 @@ import { normalizeMaterializedSegment } from "./ffmpeg";
 import { createOnlineMediaResolverRegistry } from "./registry";
 import { createYouTubeMediaResolver } from "./resolvers/youtube";
 import type { MaterializationQuality } from "./types";
+import type { MaterializationLogEvent } from "./logging";
 import { downloadSectionWithYtDlp, inspectWithYtDlp } from "./yt-dlp-runner";
 
 const execFileAsync = promisify(execFileCallback);
@@ -71,6 +72,7 @@ export function createMaterializationExecutorDependencies(options: {
   downloadSection?: DownloadSection;
   normalize?: typeof normalizeMaterializedSegment;
   probeSegment?: (storagePath: string) => Promise<ProbeResult>;
+  onEvent?: (event: MaterializationLogEvent) => void;
 } = {}): ExecutorDependencies {
   const mediaRoot = options.mediaRoot ?? videoOpsStorePath("media/materialized");
   const temporaryRoot = join(mediaRoot, "tmp");
@@ -83,7 +85,8 @@ export function createMaterializationExecutorDependencies(options: {
   mkdirSync(temporaryRoot, { recursive: true });
 
   return {
-    registry: createDefaultOnlineMediaResolverRegistry({ ytDlpPath }),
+    registry: createDefaultOnlineMediaResolverRegistry({ ytDlpPath, ytDlpCookiesPath }),
+    onEvent: options.onEvent,
     getAsset(id) {
       const asset = getVideoAsset(id);
       if (!asset || asset.inputType !== "url" || !asset.originalUrl) return null;

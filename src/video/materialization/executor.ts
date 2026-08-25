@@ -2,6 +2,11 @@ import { existsSync } from "node:fs";
 
 import type { OnlineMediaResolverRegistry } from "./registry";
 import {
+  safeMaterializationDiagnostic,
+  type MaterializationLogEvent,
+  type MaterializationStage,
+} from "./logging";
+import {
   findMaterializationJob,
   getMaterializedSegment,
   updateMaterializationJob,
@@ -35,6 +40,7 @@ export type ExecutorDependencies = {
     storagePath: string;
     segment: MaterializedSegment;
   }): Promise<{ durationMs: number; sizeBytes: number }>;
+  onEvent?(event: MaterializationLogEvent): void;
 };
 
 export class MaterializationExecutionError extends Error {
@@ -59,12 +65,17 @@ function classifiedErrorCode(cause: unknown): MaterializationErrorCode | null {
   return cause.code === "youtube_auth_required" ? cause.code : null;
 }
 
-async function runSegment(segmentId: string, dependencies: ExecutorDependencies) {
+function emit(dependencies: ExecutorDependencies, event: MaterializationLogEvent) {
+  dependencies.onEvent?.(event);
+}
+
+async function runSegment(jobId: string, segmentId: string, dependencies: ExecutorDependencies) {
+  const startedAt = Date.now();
   let segment = await getMaterializedSegment(segmentId);
   if (!segment) throw new MaterializationExecutionError("media_unavailable", false);
   if (segment.status === "ready" && segment.storagePath && existsSync(segment.storagePath)) return;
 
-  let stage: MaterializedSegment["status"] = "resolving";
+  let stage: MaterializationStage = "resolving";
   try {
     segment = await updateMaterializedSegment(segment.id, {
       status: stage,
@@ -75,6 +86,7 @@ async function runSegment(segmentId: string, dependencies: ExecutorDependencies)
       retryable: undefined,
     });
     if (!segment) throw new MaterializationExecutionError("media_unavailable", false);
+    emit(dependencies, { type: "segment_stage", jobId, segmentId, stage, attempt: segment.attempt, elapsedMs: Date.now() - startedAt });
     const asset = dependencies.getAsset(segment.sourceAssetId);
     if (!asset) throw new MaterializationExecutionError("media_unavailable", false);
     const resolver = dependencies.registry.getResolver(asset.source);
@@ -84,15 +96,18 @@ async function runSegment(segmentId: string, dependencies: ExecutorDependencies)
     stage = "fetching";
     segment = await updateMaterializedSegment(segment.id, { status: stage });
     if (!segment) throw new MaterializationExecutionError("media_unavailable", false);
+    emit(dependencies, { type: "segment_stage", jobId, segmentId, stage, elapsedMs: Date.now() - startedAt });
     const fetched = await dependencies.fetchSegment({ media, segment });
 
     stage = "normalizing";
     await updateMaterializedSegment(segment.id, { status: stage });
+    emit(dependencies, { type: "segment_stage", jobId, segmentId, stage, elapsedMs: Date.now() - startedAt });
     const storagePath = await dependencies.normalizeSegment({ fetched, segment });
     if (!existsSync(storagePath)) throw new MaterializationExecutionError("normalize_failed", true);
 
     stage = "validating";
     await updateMaterializedSegment(segment.id, { status: stage });
+    emit(dependencies, { type: "segment_stage", jobId, segmentId, stage, elapsedMs: Date.now() - startedAt });
     const validation = await dependencies.validateSegment({ storagePath, segment });
     await updateMaterializedSegment(segment.id, {
       status: "ready",
@@ -101,6 +116,14 @@ async function runSegment(segmentId: string, dependencies: ExecutorDependencies)
       sizeBytes: validation.sizeBytes,
       finishedAt: new Date().toISOString(),
       lastAccessedAt: new Date().toISOString(),
+    });
+    emit(dependencies, {
+      type: "segment_ready",
+      jobId,
+      segmentId,
+      durationMs: validation.durationMs,
+      sizeBytes: validation.sizeBytes,
+      elapsedMs: Date.now() - startedAt,
     });
   } catch (cause) {
     const error = cause instanceof MaterializationExecutionError
@@ -118,6 +141,16 @@ async function runSegment(segmentId: string, dependencies: ExecutorDependencies)
         finishedAt: new Date().toISOString(),
       });
     }
+    emit(dependencies, {
+      type: "segment_failed",
+      jobId,
+      segmentId,
+      stage,
+      code: error.code,
+      retryable: error.retryable,
+      elapsedMs: Date.now() - startedAt,
+      diagnostic: safeMaterializationDiagnostic(cause),
+    });
     throw error;
   }
 }
@@ -126,6 +159,7 @@ export async function runMaterializationJob(
   jobId: string,
   dependencies: ExecutorDependencies,
 ) {
+  const startedAt = Date.now();
   const job = await findMaterializationJob({ id: jobId });
   if (!job) throw new Error("materialization_job_not_found");
   await updateMaterializationJob(job.id, {
@@ -137,11 +171,27 @@ export async function runMaterializationJob(
     .filter((slice) => slice.enabled)
     .map((slice) => slice.materializedSegmentId)
     .filter((id): id is string => Boolean(id)))];
+  emit(dependencies, {
+    type: "job_started",
+    jobId: job.id,
+    segmentCount: segmentIds.length,
+    attempt: job.attempt + 1,
+  });
   try {
-    for (const segmentId of segmentIds) await runSegment(segmentId, dependencies);
-    return (await updateMaterializationJob(job.id, { status: "ready" }))!;
+    for (const segmentId of segmentIds) await runSegment(job.id, segmentId, dependencies);
+    const completed = (await updateMaterializationJob(job.id, { status: "ready" }))!;
+    emit(dependencies, { type: "job_ready", jobId: job.id, elapsedMs: Date.now() - startedAt });
+    return completed;
   } catch (error) {
     await updateMaterializationJob(job.id, { status: "failed" });
+    emit(dependencies, {
+      type: "job_failed",
+      jobId: job.id,
+      code: error && typeof error === "object" && "code" in error ? String(error.code) : "materialization_failed",
+      retryable: error instanceof MaterializationExecutionError ? error.retryable : undefined,
+      elapsedMs: Date.now() - startedAt,
+      diagnostic: safeMaterializationDiagnostic(error),
+    });
     throw error;
   }
 }
