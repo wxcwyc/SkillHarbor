@@ -27,6 +27,10 @@ describe("yt-dlp runner", () => {
       "--skip-download",
       "--dump-single-json",
       "--no-warnings",
+      "--js-runtimes",
+      "node",
+      "--extractor-args",
+      "youtube:player_client=default,web_embedded",
       "https://www.youtube.com/watch?v=owned",
     ], expect.objectContaining({ timeout: 30_000 }));
   });
@@ -67,6 +71,28 @@ describe("yt-dlp runner", () => {
 
     expect(inspect.args).toEqual(expect.arrayContaining(["--cookies", cookiesPath]));
     expect(section.args).toEqual(expect.arrayContaining(["--cookies", cookiesPath]));
+  });
+
+  it("enables Node EJS and compatible YouTube clients for inspect and section download", () => {
+    const inspect = buildYtDlpInspectCommand({
+      sourceUrl: "https://www.youtube.com/watch?v=owned",
+    });
+    const section = buildYtDlpSectionCommand({
+      sourceUrl: "https://www.youtube.com/watch?v=owned",
+      outputTemplate: "/srv/materialized/tmp/segment.%(ext)s",
+      startMs: 8_000,
+      endMs: 22_000,
+      quality: "720p",
+    });
+    const runtimeArgs = [
+      "--js-runtimes",
+      "node",
+      "--extractor-args",
+      "youtube:player_client=default,web_embedded",
+    ];
+
+    expect(inspect.args).toEqual(expect.arrayContaining(runtimeArgs));
+    expect(section.args).toEqual(expect.arrayContaining(runtimeArgs));
   });
 
   it("accepts only a Netscape cookie file", () => {
