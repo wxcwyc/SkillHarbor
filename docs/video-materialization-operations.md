@@ -6,6 +6,7 @@
 
 - `ffmpeg` 与 `ffprobe`：负责精确裁剪、统一编码和产物校验。
 - `yt-dlp`：负责 YouTube 元数据解析与 `--download-sections` 区间获取。安装方式以 [yt-dlp 官方安装文档](https://github.com/yt-dlp/yt-dlp/wiki/Installation) 为准。
+- Node.js 22 或更高版本：供 yt-dlp 的 YouTube EJS challenge solver 使用。Worker 会固定启用 `--js-runtimes node`，Node 必须位于 `PATH` 中。
 
 启动前可检查：
 
@@ -40,6 +41,8 @@ chmod 600 /安全目录/youtube-cookies.txt
 该命令可能导出浏览器中其他站点的 Cookie，文件必须按凭据保管，不能放入仓库或公开静态目录。WSL 中的 Worker 不应直接读取 Windows 浏览器数据库；可以在 Windows 侧导出后，把 Netscape 文件放到 Worker 可访问的受保护路径。
 
 运行期间 yt-dlp 会从 `--cookies` 文件读取并在退出时回写 Cookie jar，因此服务可以保留服务器返回的 Cookie 更新。若 YouTube 会话彻底过期或撤销，仍需重新导出并覆盖该文件，然后重启 Worker。
+
+YouTube 探测和区间下载会统一使用 `youtube:player_client=default,web_embedded`。当前授权试点已验证 Cookie、Node EJS 和该客户端组合能够完成真实片段下载，因此暂不需要部署 PO Token Provider。
 
 ## 启动 worker
 
