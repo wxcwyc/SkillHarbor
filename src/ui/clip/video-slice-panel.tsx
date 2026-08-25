@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 import { SlicePreviewList } from "./slice-preview-list";
+import { uploadVideoAsset } from "./upload-video-asset";
 
 export type VideoSlicePanelValue = {
   id: string;
@@ -21,6 +22,28 @@ export type VideoSlicePanelValue = {
 };
 
 type SliceDraft = { startSec: string; endSec: string };
+type MaterializationJobValue = {
+  id: string;
+  sliceSetRevision: string;
+  status: "queued" | "running" | "ready" | "failed" | "cancelled";
+  slices?: Array<{
+    portraitSliceId: string;
+    materializedSegmentId?: string;
+  }>;
+};
+type MaterializedSegmentValue = {
+  id: string;
+  status: "queued" | "resolving" | "fetching" | "normalizing" | "validating" | "ready" | "failed" | "cancelled";
+  errorCode?: string;
+};
+type MaterializationResponse = {
+  status?: "required" | "not_required";
+  sliceSetRevision?: string;
+  job?: MaterializationJobValue;
+  segments?: MaterializedSegmentValue[];
+  message?: string;
+  error?: string;
+};
 
 function formatTime(ms: number) {
   const seconds = Math.floor(ms / 1000);
@@ -50,6 +73,8 @@ export function VideoSlicePanel(props: {
   onContinue?: () => void;
   onReadyChange?: (ready: boolean) => void;
   onSlicesChange?: (slices: VideoSlicePanelValue[]) => void;
+  onSourceUploaded?: () => void;
+  requiresMaterialization?: boolean;
 }) {
   const [slices, setSlices] = useState<VideoSlicePanelValue[]>(props.slices ?? []);
   const [drafts, setDrafts] = useState<Record<string, SliceDraft>>(
@@ -60,6 +85,15 @@ export function VideoSlicePanel(props: {
     props.slices === undefined && Boolean(props.jobId && props.portraitId),
   );
   const [error, setError] = useState<string | null>(null);
+  const [sliceSetRevision, setSliceSetRevision] = useState<string | null>(null);
+  const [materializationJob, setMaterializationJob] = useState<MaterializationJobValue | null>(null);
+  const [materializedSegments, setMaterializedSegments] = useState<MaterializedSegmentValue[]>([]);
+  const [materializationRestored, setMaterializationRestored] = useState(false);
+  const [pollAttempt, setPollAttempt] = useState(0);
+  const [uploadingSource, setUploadingSource] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const slicesProvidedRef = useRef(props.slices !== undefined);
 
   function setLocalSlices(next: VideoSlicePanelValue[]) {
     setSlices(next);
@@ -68,9 +102,19 @@ export function VideoSlicePanel(props: {
 
   function apply(next: VideoSlicePanelValue[]) {
     setLocalSlices(next);
-    props.onReadyChange?.(next.some((slice) => slice.enabled !== false));
     props.onSlicesChange?.(next);
   }
+
+  const materializationReady = !props.requiresMaterialization || (
+    materializationJob?.status === "ready"
+    && materializationJob.sliceSetRevision === sliceSetRevision
+  );
+
+  useEffect(() => {
+    props.onReadyChange?.(
+      slices.some((slice) => slice.enabled !== false) && materializationReady,
+    );
+  }, [materializationReady, props.onReadyChange, slices]);
 
   useEffect(() => {
     if (props.slices === undefined) return;
@@ -79,7 +123,7 @@ export function VideoSlicePanel(props: {
   }, [props.slices]);
 
   useEffect(() => {
-    if (props.slices !== undefined) return;
+    if (slicesProvidedRef.current && !props.requiresMaterialization) return;
     if (!props.jobId || !props.portraitId) {
       apply([]);
       setLoading(false);
@@ -87,14 +131,19 @@ export function VideoSlicePanel(props: {
     }
 
     let cancelled = false;
-    setSlices([]);
-    setDrafts({});
-    setLoading(true);
+    if (!slicesProvidedRef.current) {
+      setSlices([]);
+      setDrafts({});
+      setLoading(true);
+    }
     setError(null);
     void fetch(`/api/video/slices?jobId=${encodeURIComponent(props.jobId)}&portraitId=${encodeURIComponent(props.portraitId)}`)
       .then(async (response) => response.ok ? response.json() : Promise.reject(new Error("内容切片加载失败")))
-      .then((body: { slices?: VideoSlicePanelValue[] }) => {
-        if (!cancelled) apply(body.slices ?? []);
+      .then((body: { slices?: VideoSlicePanelValue[]; sliceSetRevision?: string }) => {
+        if (!cancelled) {
+          apply(body.slices ?? []);
+          setSliceSetRevision(body.sliceSetRevision ?? null);
+        }
       })
       .catch((reason) => {
         if (!cancelled) setError(reason instanceof Error ? reason.message : "内容切片加载失败");
@@ -105,7 +154,36 @@ export function VideoSlicePanel(props: {
     return () => {
       cancelled = true;
     };
-  }, [props.jobId, props.portraitId, props.slices]);
+  }, [props.jobId, props.portraitId, props.requiresMaterialization]);
+
+  useEffect(() => {
+    if (!props.requiresMaterialization || !props.portraitId || !sliceSetRevision) return;
+    let cancelled = false;
+    setMaterializationRestored(false);
+    const query = new URLSearchParams({
+      portraitId: props.portraitId,
+      sliceSetRevision,
+    });
+    void fetch(`/api/video/materializations?${query.toString()}`)
+      .then(async (response) => {
+        if (response.status === 404) return null;
+        if (!response.ok) throw new Error("在线片段状态恢复失败");
+        return response.json() as Promise<MaterializationResponse>;
+      })
+      .then((body) => {
+        if (cancelled) return;
+        setMaterializationJob(body?.job ?? null);
+        setMaterializedSegments(body?.segments ?? []);
+        setMaterializationRestored(true);
+      })
+      .catch((reason) => {
+        if (!cancelled) {
+          setError(reason instanceof Error ? reason.message : "在线片段状态恢复失败");
+          setMaterializationRestored(true);
+        }
+      });
+    return () => { cancelled = true; };
+  }, [props.portraitId, props.requiresMaterialization, sliceSetRevision]);
 
   async function generate() {
     if (!props.jobId || !props.portraitId) return;
@@ -117,9 +195,17 @@ export function VideoSlicePanel(props: {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ jobId: props.jobId, videoPortraitId: props.portraitId }),
       });
-      const body = await response.json() as { slices?: VideoSlicePanelValue[]; message?: string; error?: string };
+      const body = await response.json() as {
+        slices?: VideoSlicePanelValue[];
+        sliceSetRevision?: string;
+        message?: string;
+        error?: string;
+      };
       if (!response.ok || !body.slices) throw new Error(body.message ?? body.error ?? "内容切片生成失败");
       apply(body.slices);
+      setSliceSetRevision(body.sliceSetRevision ?? null);
+      setMaterializationJob(null);
+      setMaterializedSegments([]);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "内容切片生成失败");
     } finally {
@@ -136,13 +222,110 @@ export function VideoSlicePanel(props: {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id, ...update }),
       });
-      const body = await response.json() as { slice?: VideoSlicePanelValue; message?: string; error?: string };
+      const body = await response.json() as {
+        slice?: VideoSlicePanelValue;
+        sliceSetRevision?: string;
+        message?: string;
+        error?: string;
+      };
       if (!response.ok || !body.slice) throw new Error(body.message ?? body.error ?? "内容切片更新失败");
       apply(slices.map((slice) => slice.id === id ? body.slice! : slice));
+      setSliceSetRevision(body.sliceSetRevision ?? null);
+      setMaterializationJob(null);
+      setMaterializedSegments([]);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "内容切片更新失败");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function prepareOnlineSegments() {
+    if (!props.portraitId || !sliceSetRevision) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (materializationJob && ["queued", "running", "ready"].includes(materializationJob.status)) {
+        return;
+      }
+
+      const response = await fetch("/api/video/materializations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          portraitId: props.portraitId,
+          expectedSliceSetRevision: sliceSetRevision,
+        }),
+      });
+      const body = await response.json() as MaterializationResponse;
+      if (!response.ok || (body.status !== "not_required" && !body.job)) {
+        throw new Error(body.message ?? body.error ?? "在线片段准备失败");
+      }
+      if (body.status === "not_required") {
+        props.onContinue?.();
+        return;
+      }
+      setMaterializationJob(body.job!);
+      setMaterializedSegments(body.segments ?? []);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "在线片段准备失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!materializationJob || !["queued", "running"].includes(materializationJob.status)) return;
+    let cancelled = false;
+    const timeout = window.setTimeout(() => {
+      void fetch(`/api/video/materializations?materializationJobId=${encodeURIComponent(materializationJob.id)}`)
+        .then(async (response) => response.ok
+          ? response.json()
+          : Promise.reject(new Error("在线片段状态查询失败")))
+        .then((body: MaterializationResponse) => {
+          if (!cancelled && body.job) {
+            setError(null);
+            setMaterializationJob(body.job);
+            setMaterializedSegments(body.segments ?? []);
+          } else if (!cancelled) {
+            throw new Error("在线片段状态查询失败");
+          }
+        })
+        .catch((reason) => {
+          if (!cancelled) {
+            setError(reason instanceof Error ? reason.message : "在线片段状态查询失败");
+            setPollAttempt((current) => current + 1);
+          }
+        });
+    }, 1000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+    };
+  }, [materializationJob, pollAttempt]);
+
+  async function uploadSourceFile(file: File) {
+    const sourceAssetIds = [...new Set(slices.map((slice) => slice.sourceAssetId))];
+    if (sourceAssetIds.length !== 1) {
+      setError("当前切片包含多个源素材，无法替换原文件");
+      return;
+    }
+    setUploadingSource(true);
+    setUploadProgress(0);
+    setError(null);
+    try {
+      const upload = uploadVideoAsset(file, {
+        replacementAssetId: sourceAssetIds[0],
+        onProgress: (progress) => setUploadProgress(progress.percent),
+      });
+      await upload.promise;
+      setMaterializationJob(null);
+      setMaterializedSegments([]);
+      props.onSourceUploaded?.();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "原文件上传失败");
+    } finally {
+      setUploadingSource(false);
     }
   }
 
@@ -234,6 +417,20 @@ export function VideoSlicePanel(props: {
   const visibleLoading = props.loading ?? loading;
   const visibleError = props.loadError ?? error;
   const hasRestoreError = visibleError !== null && slices.length === 0;
+  const segmentById = new Map(materializedSegments.map((segment) => [segment.id, segment]));
+  const jobSliceById = new Map((materializationJob?.slices ?? []).map((slice) => [slice.portraitSliceId, slice]));
+  const materializationStatusLabel = (slice: VideoSlicePanelValue) => {
+    const segmentId = jobSliceById.get(slice.id)?.materializedSegmentId;
+    const status = segmentId ? segmentById.get(segmentId)?.status : undefined;
+    if (status === "resolving") return "解析源地址";
+    if (status === "fetching") return "下载中";
+    if (status === "normalizing") return "精裁中";
+    if (status === "validating") return "校验中";
+    if (status === "ready") return "已完成";
+    if (status === "failed") return "失败";
+    if (status === "cancelled") return "已取消";
+    return "排队中";
+  };
 
   return (
     <section className="videoops-slice-panel" aria-label="内容切片">
@@ -319,13 +516,55 @@ export function VideoSlicePanel(props: {
               ? `已选片段总时长约 ${formatTime(selectedSlices.reduce((sum, slice) => sum + slice.endMs - slice.startMs, 0))}`
               : "请先从备选片段中加入至少一个片段。"}
           </p>
+          {props.requiresMaterialization && materializationJob?.status === "ready" && materializationReady ? (
+            <p role="status">在线片段已准备完成</p>
+          ) : null}
+          {props.requiresMaterialization && ["queued", "running"].includes(materializationJob?.status ?? "") ? (
+            <p role="status">正在准备在线片段，请稍候...</p>
+          ) : null}
+          {props.requiresMaterialization && ["failed", "cancelled"].includes(materializationJob?.status ?? "") ? (
+            <div>
+              <p role="alert">在线片段准备失败，请重试或上传原文件。</p>
+              <button type="button" disabled={uploadingSource} onClick={() => uploadInputRef.current?.click()}>
+                {uploadingSource ? `上传中 ${uploadProgress}%` : "上传原文件"}
+              </button>
+              <input
+                ref={uploadInputRef}
+                type="file"
+                accept="video/*"
+                aria-label="选择原视频文件"
+                hidden
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void uploadSourceFile(file);
+                  event.target.value = "";
+                }}
+              />
+            </div>
+          ) : null}
+          {props.requiresMaterialization && materializationJob ? (
+            <ul aria-label="在线片段准备状态">
+              {selectedSlices.map((slice) => (
+                <li key={slice.id}>{slice.semanticSummary}：{materializationStatusLabel(slice)}</li>
+              ))}
+            </ul>
+          ) : null}
           <button
             type="button"
             className="videoops-primary-action"
-            disabled={busy || selectedSlices.length === 0}
-            onClick={props.onContinue}
+            disabled={busy || selectedSlices.length === 0 || (
+              props.requiresMaterialization === true
+              && (!materializationRestored || ["queued", "running"].includes(materializationJob?.status ?? ""))
+            )}
+            onClick={materializationReady ? props.onContinue : () => void prepareOnlineSegments()}
           >
-            确认 {selectedSlices.length} 个片段，进入运营策略
+            {materializationReady
+              ? `确认 ${selectedSlices.length} 个片段，进入运营策略`
+              : ["queued", "running"].includes(materializationJob?.status ?? "")
+                ? `正在准备 ${selectedSlices.length} 个在线片段...`
+                : materializationJob && ["failed", "cancelled"].includes(materializationJob.status)
+                  ? `重试下载 ${selectedSlices.length} 个在线片段`
+                  : `下载并确认 ${selectedSlices.length} 个在线片段`}
           </button>
         </footer>
       ) : null}

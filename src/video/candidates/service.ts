@@ -13,6 +13,7 @@ type GenerateCampaignCandidatesInput = {
   jobId: string;
   videoPortraitId: string;
   creativeBriefId: string;
+  materializedSegmentIdBySliceId?: Record<string, string>;
 };
 
 function clamp(score: number) {
@@ -49,6 +50,7 @@ function candidateFromSlice(
     creativeBriefId: brief.id,
     creativeBriefVersion: brief.version,
     portraitSliceId: slice.id,
+    materializedSegmentId: input.materializedSegmentIdBySliceId?.[slice.id],
     sourceAssetId: slice.sourceAssetId,
     portraitTimelineUnitIds: slice.portraitTimelineUnitIds,
     sourceOpportunityId: slice.sourceOpportunityId,

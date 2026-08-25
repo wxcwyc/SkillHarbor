@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { generatePortraitSlices, updatePortraitSliceSelection } from "../../../../src/video/slices/service";
 import { listPortraitSlices } from "../../../../src/video/slices/store";
+import { computeSliceSetRevision } from "../../../../src/video/materialization/revision";
 
 export const runtime = "nodejs";
 
@@ -14,7 +15,8 @@ export async function GET(request: Request) {
   const jobId = string(params.get("jobId"));
   const videoPortraitId = string(params.get("portraitId"));
   if (!jobId) return NextResponse.json({ error: "jobId is required" }, { status: 400 });
-  return NextResponse.json({ slices: listPortraitSlices({ jobId, videoPortraitId }) });
+  const slices = listPortraitSlices({ jobId, videoPortraitId });
+  return NextResponse.json({ slices, sliceSetRevision: computeSliceSetRevision(slices) });
 }
 
 export async function POST(request: Request) {
@@ -24,7 +26,7 @@ export async function POST(request: Request) {
   if (!jobId || !videoPortraitId) return NextResponse.json({ error: "jobId and videoPortraitId are required" }, { status: 400 });
   try {
     const slices = generatePortraitSlices({ jobId, videoPortraitId });
-    return NextResponse.json({ slices }, { status: 201 });
+    return NextResponse.json({ slices, sliceSetRevision: computeSliceSetRevision(slices) }, { status: 201 });
   } catch (error) {
     return NextResponse.json({ error: "slice_generation_failed", message: error instanceof Error ? error.message : "Slice generation failed" }, { status: 409 });
   }
@@ -51,7 +53,12 @@ export async function PATCH(request: Request) {
       startMs: payload.startMs as number | undefined,
       endMs: payload.endMs as number | undefined,
     });
-    return NextResponse.json({ slice });
+    if (!slice) throw new Error("Portrait slice disappeared during update");
+    const slices = listPortraitSlices({
+      jobId: slice.jobId,
+      videoPortraitId: slice.videoPortraitId,
+    });
+    return NextResponse.json({ slice, sliceSetRevision: computeSliceSetRevision(slices) });
   } catch (error) {
     return NextResponse.json({ error: "slice_update_failed", message: error instanceof Error ? error.message : "Slice update failed" }, { status: 409 });
   }

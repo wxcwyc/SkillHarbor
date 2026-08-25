@@ -6,6 +6,7 @@ export type CampaignCandidate = {
   creativeBriefId: string;
   creativeBriefVersion: number;
   portraitSliceId: string;
+  materializedSegmentId?: string;
   sourceAssetId: string;
   portraitTimelineUnitIds: string[];
   sourceOpportunityId?: string;

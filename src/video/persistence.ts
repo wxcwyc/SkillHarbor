@@ -61,6 +61,48 @@ export function writeJsonRecordFile<T>(path: string, data: Record<string, T>) {
   }
 }
 
+export function mutateJsonRecordFile<T, R>(
+  path: string,
+  mutate: (records: Record<string, T>) => { records: Record<string, T>; result: R },
+): R {
+  mkdirSync(dirname(path), { recursive: true });
+  const lockPath = `${path}.lock`;
+  const deadline = Date.now() + 5_000;
+  const temporaryPath = `${path}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
+  const waitState = new Int32Array(new SharedArrayBuffer(4));
+  let lock: number | null = null;
+  try {
+    while (lock === null) {
+      try {
+        lock = openSync(lockPath, "wx");
+      } catch (error) {
+        try {
+          if (Date.now() - statSync(lockPath).mtimeMs > 30_000) {
+            unlinkSync(lockPath);
+            continue;
+          }
+        } catch {
+          // The lock may disappear between open and stat; retry until the deadline.
+        }
+        if (Date.now() >= deadline) throw error;
+        Atomics.wait(waitState, 0, 0, 10);
+      }
+    }
+
+    const current = readJsonRecordFile<T>(path);
+    const updated = mutate(current);
+    writeFileSync(temporaryPath, JSON.stringify(updated.records, null, 2), "utf8");
+    renameSync(temporaryPath, path);
+    return updated.result;
+  } finally {
+    if (lock !== null) {
+      closeSync(lock);
+      try { unlinkSync(lockPath); } catch { /* The lock may have been cleared after a stale recovery. */ }
+    }
+    try { unlinkSync(temporaryPath); } catch { /* A successful rename removes the temporary path. */ }
+  }
+}
+
 export function removeJsonRecordFile(path: string) {
   try {
     unlinkSync(path);

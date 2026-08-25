@@ -4,12 +4,26 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, test } from "vitest";
 
-import { resolveVideoOpsDataDir, writeJsonRecordFile } from "../../src/video/persistence";
+import { mutateJsonRecordFile, readJsonRecordFile, resolveVideoOpsDataDir, writeJsonRecordFile } from "../../src/video/persistence";
 
 let directory = "";
 afterEach(async () => { if (directory) await rm(directory, { recursive: true, force: true }); });
 
 describe("video persistence", () => {
+  test("mutates records from the latest on-disk snapshot", async () => {
+    directory = await mkdtemp(join(tmpdir(), "skillharbor-persistence-mutate-"));
+    const path = join(directory, "records.json");
+    writeJsonRecordFile(path, { api: { value: 1 } });
+
+    const result = mutateJsonRecordFile(path, (records) => ({
+      records: { ...records, worker: { value: 2 } },
+      result: "saved",
+    }));
+
+    expect(result).toBe("saved");
+    expect(readJsonRecordFile(path)).toEqual({ api: { value: 1 }, worker: { value: 2 } });
+  });
+
   test("isolates Vitest workers from the production video data directory", () => {
     expect(resolveVideoOpsDataDir({
       env: { VITEST_WORKER_ID: "7" },

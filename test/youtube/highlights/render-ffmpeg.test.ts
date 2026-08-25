@@ -103,6 +103,24 @@ describe("buildFfmpegRenderPlan", () => {
     expect(renderPlan.generatedFiles?.[0]).toMatchObject({ path: "/render/subtitles.srt" });
     expect(renderPlan.generatedFiles?.[0]?.content).toContain("关键时刻");
 
+    const materializedPlan = buildOutputPlanFfmpegRenderPlan({
+      outputPlan,
+      aspectRatio: "9:16",
+      subtitleMode: "burn_in",
+      sourcePathByAssetId: {},
+      clipMediaInputByClipId: {
+        clip_a: { clipId: "clip_a", storagePath: "/segments/a.mp4", sourceOriginMs: 0, inputStartMs: 0, inputEndMs: 4_000 },
+        clip_b: { clipId: "clip_b", storagePath: "/segments/b.mp4", sourceOriginMs: 5_000, inputStartMs: 3_000, inputEndMs: 7_000 },
+      },
+      workDir: "/render-materialized",
+      outputPath: "/render-materialized/output.mp4",
+    });
+    expect(materializedPlan.available).toBe(true);
+    if (!materializedPlan.available) return;
+    expect(materializedPlan.commands[1].args).toContain("/segments/b.mp4");
+    expect(materializedPlan.commands[1].args).toContain("3");
+    expect(materializedPlan.commands[1].args).toContain("4");
+
     const horizontalPlan = buildOutputPlanFfmpegRenderPlan({
       outputPlan,
       aspectRatio: "16:9",

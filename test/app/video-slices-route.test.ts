@@ -34,9 +34,12 @@ describe("video slices API", () => {
     expect(created.status).toBe(201);
     const body = await created.json();
     expect(body.slices).toHaveLength(1);
+    expect(body.sliceSetRevision).toEqual(expect.any(String));
 
     const restored = await route.GET(new Request(`http://localhost/api/video/slices?jobId=${job.id}&portraitId=${portrait.id}`));
-    expect((await restored.json()).slices).toEqual(body.slices);
+    const restoredBody = await restored.json();
+    expect(restoredBody.slices).toEqual(body.slices);
+    expect(restoredBody.sliceSetRevision).toBe(body.sliceSetRevision);
   });
 
   test("requires scoped identifiers", async () => {
@@ -52,15 +55,20 @@ describe("video slices API", () => {
     confirmVideoPortrait(portrait.id);
     const route = await import("../../app/api/video/slices/route");
     const created = await route.POST(new Request("http://localhost/api/video/slices", { method: "POST", body: JSON.stringify({ jobId: job.id, videoPortraitId: portrait.id }) }));
-    const slice = (await created.json()).slices[0];
+    const createdBody = await created.json();
+    const slice = createdBody.slices[0];
 
     const disabled = await route.PATCH(new Request("http://localhost/api/video/slices", { method: "PATCH", body: JSON.stringify({ id: slice.id, enabled: false }) }));
     expect(disabled.status).toBe(200);
-    expect((await disabled.json()).slice.enabled).toBe(false);
+    const disabledBody = await disabled.json();
+    expect(disabledBody.slice.enabled).toBe(false);
+    expect(disabledBody.sliceSetRevision).not.toBe(createdBody.sliceSetRevision);
 
     const trimmed = await route.PATCH(new Request("http://localhost/api/video/slices", { method: "PATCH", body: JSON.stringify({ id: slice.id, startMs: 2_000, endMs: 7_000 }) }));
     expect(trimmed.status).toBe(200);
-    expect((await trimmed.json()).slice).toMatchObject({ startMs: 2_000, endMs: 7_000, enabled: false });
+    const trimmedBody = await trimmed.json();
+    expect(trimmedBody.slice).toMatchObject({ startMs: 2_000, endMs: 7_000, enabled: false });
+    expect(trimmedBody.sliceSetRevision).not.toBe(disabledBody.sliceSetRevision);
   });
 
   test("rejects immutable fields and boundaries outside source evidence", async () => {

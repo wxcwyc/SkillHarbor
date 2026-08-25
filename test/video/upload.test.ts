@@ -48,6 +48,43 @@ beforeEach(() => {
 });
 
 describe("uploadVideoFromFormData", () => {
+  test("replaces a ready online asset with a local source while preserving its asset id", async () => {
+    const online = createVideoAsset({
+      source: "youtube",
+      inputType: "url",
+      originalUrl: "https://www.youtube.com/watch?v=owned-demo",
+      platformVideoId: "owned-demo",
+      ingestStatus: "ready",
+      mediaStatus: "ready",
+      needsUpload: false,
+    });
+    const formData = makeFormData("owned-demo.mp4", "video/mp4", 64);
+    formData.set("replacementAssetId", online.id);
+
+    const result = await uploadVideoFromFormData(formData, {
+      saveFile: vi.fn().mockResolvedValue(undefined),
+      analyzeMedia: vi.fn().mockResolvedValue({
+        metadata: { durationMs: 42_000 },
+        signals: [],
+        unavailable: [],
+      }),
+      ingest: vi.fn().mockResolvedValue({
+        videoId: "local:owned-demo",
+        record: { id: "local:owned-demo", source: "local", version: 1 },
+      }),
+    });
+
+    expect(result.assetId).toBe(online.id);
+    expect(getVideoAsset(online.id)).toMatchObject({
+      id: online.id,
+      inputType: "upload",
+      storagePath: expect.stringContaining("owned-demo.mp4"),
+      ingestStatus: "ready",
+      mediaStatus: "ready",
+    });
+    expect(listVideoAssets()).toHaveLength(1);
+  });
+
   test("claims a pending asset before async work so a concurrent second request gets 409", async () => {
     const pending = makePendingAsset();
     const firstFormData = makeFormData("claimed.mp4", "video/mp4", 64);

@@ -1392,8 +1392,10 @@ describe("VideoEditor", () => {
           JSON.stringify({
             asset: {
               id: "video_asset_123",
+              inputType: "upload",
               source: "direct",
               originalUrl: "https://cdn.example.com/demo.mp4",
+              storagePath: "/tmp/demo.mp4",
               platformMetadata: { playbackUrl: "https://cdn.example.com/demo.mp4" }
             }
           }),

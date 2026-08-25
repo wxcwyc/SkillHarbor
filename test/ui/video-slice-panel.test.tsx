@@ -138,6 +138,167 @@ describe("VideoSlicePanel", () => {
     expect(screen.getByRole("button", { name: "确认 0 个片段，进入运营策略" })).toBeDisabled();
   });
 
+  test("materializes online slices before allowing the existing continue action", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        slices: [selectedSlice],
+        sliceSetRevision: "revision-1",
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        error: "materialization_job_not_found",
+      }), { status: 404 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        status: "required",
+        job: {
+          id: "materialization-1",
+          portraitId: "portrait-1",
+          sliceSetRevision: "revision-1",
+          status: "ready",
+          slices: [],
+        },
+        segments: [],
+      }), { status: 202 }));
+    const onContinue = vi.fn();
+
+    render(<VideoSlicePanel
+      jobId="job-1"
+      portraitId="portrait-1"
+      slices={[selectedSlice]}
+      requiresMaterialization
+      onContinue={onContinue}
+    />);
+
+    const prepareButton = screen.getByRole("button", { name: "下载并确认 1 个在线片段" });
+    await waitFor(() => expect(prepareButton).toBeEnabled());
+    fireEvent.click(prepareButton);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      "/api/video/materializations",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          portraitId: "portrait-1",
+          expectedSliceSetRevision: "revision-1",
+        }),
+      }),
+    ));
+    expect(onContinue).not.toHaveBeenCalled();
+    expect(await screen.findByRole("status")).toHaveTextContent("在线片段已准备完成");
+
+    fireEvent.click(screen.getByRole("button", { name: "确认 1 个片段，进入运营策略" }));
+    expect(onContinue).toHaveBeenCalledTimes(1);
+  });
+
+  test("invalidates online media readiness after a slice boundary update", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        slices: [selectedSlice],
+        sliceSetRevision: "revision-1",
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "not_found" }), { status: 404 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        status: "required",
+        job: { id: "materialization-1", sliceSetRevision: "revision-1", status: "ready", slices: [] },
+      }), { status: 202 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        slice: { ...selectedSlice, startMs: 11_000 },
+        sliceSetRevision: "revision-2",
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "not_found" }), { status: 404 }));
+
+    render(<VideoSlicePanel
+      jobId="job-1"
+      portraitId="portrait-1"
+      slices={[selectedSlice]}
+      selectedSliceId="slice_1"
+      requiresMaterialization
+    />);
+    const prepareButton = screen.getByRole("button", { name: "下载并确认 1 个在线片段" });
+    await waitFor(() => expect(prepareButton).toBeEnabled());
+    fireEvent.click(prepareButton);
+    expect(await screen.findByRole("button", { name: "确认 1 个片段，进入运营策略" })).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText("残局反杀成功 开始秒"), { target: { value: "11" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存片段范围" }));
+
+    expect(await screen.findByRole("button", { name: "下载并确认 1 个在线片段" })).toBeEnabled();
+  });
+
+  test("creates a new materialization job instead of reusing a failed one", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        slices: [selectedSlice],
+        sliceSetRevision: "revision-1",
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        job: {
+          id: "failed-job",
+          sliceSetRevision: "revision-1",
+          status: "failed",
+          slices: [{ portraitSliceId: "slice_1", materializedSegmentId: "segment-failed" }],
+        },
+        segments: [{ id: "segment-failed", status: "failed", errorCode: "section_fetch_failed" }],
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        status: "required",
+        job: { id: "retry-job", sliceSetRevision: "revision-1", status: "ready" },
+      }), { status: 202 }));
+
+    render(<VideoSlicePanel
+      jobId="job-1"
+      portraitId="portrait-1"
+      slices={[selectedSlice]}
+      requiresMaterialization
+    />);
+    const retryButton = await screen.findByRole("button", { name: "重试下载 1 个在线片段" });
+    expect(screen.getByRole("button", { name: "上传原文件" })).toBeEnabled();
+    expect(screen.getByLabelText("在线片段准备状态")).toHaveTextContent("残局反杀成功：失败");
+    await waitFor(() => expect(retryButton).toBeEnabled());
+    fireEvent.click(retryButton);
+
+    expect(await screen.findByRole("status")).toHaveTextContent("在线片段已准备完成");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/video/materializations",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  test("restores a ready materialization job when the slice page is reopened", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        slices: [selectedSlice],
+        sliceSetRevision: "revision-restored",
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        job: {
+          id: "restored-job",
+          sliceSetRevision: "revision-restored",
+          status: "ready",
+          slices: [{ portraitSliceId: "slice_1", materializedSegmentId: "segment-ready" }],
+        },
+        segments: [{ id: "segment-ready", status: "ready" }],
+      }), { status: 200 }));
+
+    render(<VideoSlicePanel
+      jobId="job-1"
+      portraitId="portrait-1"
+      slices={[selectedSlice]}
+      requiresMaterialization
+    />);
+
+    expect(await screen.findByRole("status")).toHaveTextContent("在线片段已准备完成");
+    expect(screen.getByLabelText("在线片段准备状态")).toHaveTextContent("残局反杀成功：已完成");
+    expect(screen.getByRole("button", { name: "确认 1 个片段，进入运营策略" })).toBeEnabled();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      "/api/video/materializations",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
   test("preserves millisecond precision in boundary drafts and PATCHes", async () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockImplementation(async (_input, init) => {

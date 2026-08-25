@@ -11,6 +11,8 @@
     "scheduler:once": "node ./scripts/leaderboard-scheduler-runner.js --once",
     "videoops:worker": "node --env-file-if-exists=.env.local --import tsx scripts/videoops-worker.ts",
     "videoops:worker:once": "node --env-file-if-exists=.env.local --import tsx scripts/videoops-worker.ts --once",
+    "videoops:materialization-worker": "node --env-file-if-exists=.env.local --import tsx scripts/video-materialization-worker.ts",
+    "videoops:materialization-worker:once": "node --env-file-if-exists=.env.local --import tsx scripts/video-materialization-worker.ts --once",
     "test": "vitest run",
     "test:llm-auth": "vitest run test/llm/auth"
   },

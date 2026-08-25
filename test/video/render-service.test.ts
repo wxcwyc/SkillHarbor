@@ -46,7 +46,19 @@ describe("render service", () => {
 
     const completed = getRenderJob(result.job.id)!;
     expect(completed).toMatchObject({ status: "completed", stage: "completed", progress: 1 });
-    expect(executeRender).toHaveBeenCalledWith(expect.objectContaining({ outputPlan: expect.objectContaining({ id: plan.id, revision: 1 }), aspectRatio: "9:16" }));
+    expect(executeRender).toHaveBeenCalledWith(expect.objectContaining({
+      outputPlan: expect.objectContaining({ id: plan.id, revision: 1 }),
+      aspectRatio: "9:16",
+      clipMediaInputByClipId: {
+        candidate_render: {
+          clipId: "candidate_render",
+          storagePath: "/data/input.mp4",
+          sourceOriginMs: 0,
+          inputStartMs: 1_000,
+          inputEndMs: 6_000,
+        },
+      },
+    }));
     const artifact = getRenderArtifact(completed.artifactId!)!;
     expect(artifact).toMatchObject({ renderId: completed.id, sizeBytes: 1234, width: 1080, height: 1920, outputPlanRevision: 1 });
   });
@@ -104,6 +116,84 @@ describe("render service", () => {
 
     await tasks[0]!();
     expect(getRenderJob(first.job.id)).toMatchObject({ status: "failed", stage: "ffmpeg", error: "ffmpeg failed", retryable: true });
+  });
+
+  test("fails in preparing when an online clip has no ready materialized segment", async () => {
+    const plan = arrangeOutputPlan();
+    const online = updateOutputPlan(plan.id, plan.revision, {
+      timeline: {
+        ...plan.timeline,
+        clips: [{ ...plan.timeline.clips[0]!, materializedSegmentId: "segment-missing" }],
+      },
+    })!;
+    const tasks: Array<() => Promise<void>> = [];
+    const executeRender = vi.fn();
+    const result = requestOutputPlanRender({
+      outputPlanId: online.id,
+      expectedRevision: online.revision,
+      aspectRatio: "16:9",
+      subtitleMode: "burn_in",
+    }, {
+      schedule: (task) => tasks.push(task),
+      resolveAsset: () => ({ id: "asset_render", inputType: "url" }),
+      resolveMaterializedSegment: async () => null,
+      executeRender,
+    });
+
+    await tasks[0]!();
+
+    expect(executeRender).not.toHaveBeenCalled();
+    expect(getRenderJob(result.job.id)).toMatchObject({
+      status: "failed",
+      error: "segment_not_ready",
+    });
+  });
+
+  test("fails in preparing when a ready segment file has disappeared", async () => {
+    const plan = arrangeOutputPlan();
+    const online = updateOutputPlan(plan.id, plan.revision, {
+      timeline: {
+        ...plan.timeline,
+        clips: [{ ...plan.timeline.clips[0]!, materializedSegmentId: "segment-ready" }],
+      },
+    })!;
+    const tasks: Array<() => Promise<void>> = [];
+    const executeRender = vi.fn();
+    const result = requestOutputPlanRender({
+      outputPlanId: online.id,
+      expectedRevision: online.revision,
+      aspectRatio: "16:9",
+      subtitleMode: "burn_in",
+    }, {
+      schedule: (task) => tasks.push(task),
+      resolveAsset: () => ({ id: "asset_render", inputType: "url" }),
+      resolveMaterializedSegment: async () => ({
+        id: "segment-ready",
+        sourceAssetId: "asset_render",
+        sourceRevision: "revision-1",
+        sourceStartMs: 1_000,
+        sourceEndMs: 6_000,
+        quality: "720p",
+        normalizationProfile: "mp4-h264-aac-v1",
+        resolverVersion: "youtube-yt-dlp-v1",
+        fingerprint: "fingerprint",
+        status: "ready",
+        attempt: 1,
+        storagePath: "/missing/segment.mp4",
+        createdAt: "2026-08-25T00:00:00.000Z",
+        updatedAt: "2026-08-25T00:00:00.000Z",
+      }),
+      mediaExists: () => false,
+      executeRender,
+    });
+
+    await tasks[0]!();
+
+    expect(executeRender).not.toHaveBeenCalled();
+    expect(getRenderJob(result.job.id)).toMatchObject({
+      status: "failed",
+      error: "segment_not_ready",
+    });
   });
 
   test("does not reuse a render queued by an older renderer version", () => {

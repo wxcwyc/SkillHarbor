@@ -21,6 +21,7 @@ export type CampaignNarrationVariant = {
 export type CampaignTimelineClip = {
   candidateId: string;
   sourceAssetId: string;
+  materializedSegmentId?: string;
   videoPortraitId: string;
   portraitTimelineUnitIds: string[];
   evidenceIds: string[];

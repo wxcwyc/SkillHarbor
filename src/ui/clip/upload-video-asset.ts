@@ -14,12 +14,14 @@ export function uploadVideoAsset(
   file: File,
   options: {
     pendingAssetId?: string;
+    replacementAssetId?: string;
     onProgress?: (progress: UploadProgress) => void;
   } = {},
 ) {
   const form = new FormData();
   form.append("file", file);
   if (options.pendingAssetId) form.append("pendingAssetId", options.pendingAssetId);
+  if (options.replacementAssetId) form.append("replacementAssetId", options.replacementAssetId);
 
   let request: XMLHttpRequest | null = new XMLHttpRequest();
   const promise = new Promise<VideoAssetUploadResult>((resolve, reject) => {

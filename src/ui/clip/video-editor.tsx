@@ -113,6 +113,7 @@ type AssetPreviewState = {
 };
 type VideoAssetPayload = {
   id: string;
+  inputType?: "url" | "upload";
   source?: string;
   originalUrl?: string;
   storagePath?: string;
@@ -285,6 +286,7 @@ export function VideoEditor({
   const [objective] = useState(initialObjective ?? "growth");
   const [targetPlatform] = useState(initialTargetPlatform ?? "douyin");
   const [assetPreview, setAssetPreview] = useState<AssetPreviewState | null>(null);
+  const [assetInputType, setAssetInputType] = useState<"url" | "upload" | null>(null);
   const [storedClipAssets, setStoredClipAssets] = useState<ClipAssetPayload[]>([]);
   const [storedPlans, setStoredPlans] = useState<StoredPlanPayload[]>([]);
   const [latestPlan, setLatestPlan] = useState<StoredPlanPayload | null>(null);
@@ -449,6 +451,7 @@ export function VideoEditor({
   useEffect(() => {
     if (sourceMode !== "video-asset") {
       setAssetPreview(null);
+      setAssetInputType(null);
       setStoredClipAssets([]);
       setStoredPlans([]);
       setLatestPlan(null);
@@ -460,6 +463,7 @@ export function VideoEditor({
       try {
         const response = await fetch(`/api/video/assets?assetId=${encodeURIComponent(videoId)}`);
         if (!response.ok) {
+          if (!cancelled) setAssetInputType(null);
           return;
         }
         const payload = (await response.json()) as { asset?: VideoAssetPayload };
@@ -484,6 +488,7 @@ export function VideoEditor({
               : null;
         if (!cancelled) {
           setAssetPreview(playback);
+          setAssetInputType(payload.asset?.inputType ?? null);
         }
         const clipsResponse = await fetch(`/api/video/clip-assets?assetId=${encodeURIComponent(videoId)}`);
         if (clipsResponse.ok) {
@@ -504,6 +509,7 @@ export function VideoEditor({
       } catch {
         if (!cancelled) {
           setAssetPreview(null);
+          setAssetInputType(null);
         }
       }
     })();
@@ -512,6 +518,13 @@ export function VideoEditor({
       cancelled = true;
     };
   }, [sourceMode, videoId]);
+
+  useEffect(() => {
+    if (assetInputType === null) return;
+    setSlicesReady(
+      assetInputType === "upload" && sourceSlices.some((slice) => slice.enabled !== false),
+    );
+  }, [assetInputType, sourceSlices]);
 
   useEffect(() => {
     if (!isGenericAsset || !activeAnalysisId) {
@@ -580,7 +593,7 @@ export function VideoEditor({
           if (!cancelled) {
             const restoredSlices = slicesBody.slices ?? [];
             setSourceSlices(restoredSlices);
-            setSlicesReady(restoredSlices.some((slice) => slice.enabled !== false));
+            setSlicesReady(false);
             setSliceRestoreState({ loading: false, error: null });
           }
         } catch {
@@ -2975,7 +2988,7 @@ export function VideoEditor({
                   onStatusChange={handlePortraitStatusChange}
                   onSlicesCreated={(next) => {
                     setSourceSlices(next);
-                    setSlicesReady(next.some((slice) => slice.enabled !== false));
+                    setSlicesReady(false);
                     setSliceRestoreState({ loading: false, error: null });
                   }}
                   onRequestStage={(stage) => onWorkflowStageRequest?.(stage)}
@@ -2992,6 +3005,8 @@ export function VideoEditor({
                   loading={sliceRestoreState.loading}
                   loadError={sliceRestoreState.error}
                   selectedSliceId={selectedClipId ?? undefined}
+                  requiresMaterialization={assetInputType === "url"}
+                  onSourceUploaded={() => setAssetInputType("upload")}
                   onReadyChange={setSlicesReady}
                   onSlicesChange={(next) => {
                     setSourceSlices(next);

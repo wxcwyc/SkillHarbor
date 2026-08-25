@@ -45,4 +45,34 @@ describe("uploadVideoAsset", () => {
     request.onload?.();
     await expect(upload.promise).resolves.toEqual({ assetId: "video_asset_1" });
   });
+
+  test("sends the online asset id when replacing its source with an uploaded file", async () => {
+    class MockXMLHttpRequest {
+      static latest: MockXMLHttpRequest | null = null;
+      upload = { onprogress: null as ((event: ProgressEvent) => void) | null };
+      status = 0;
+      response: unknown = null;
+      responseType = "";
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      body: Document | XMLHttpRequestBodyInit | null = null;
+      constructor() { MockXMLHttpRequest.latest = this; }
+      open() {}
+      send(body: Document | XMLHttpRequestBodyInit | null) { this.body = body; }
+      abort() { this.onabort?.(); }
+    }
+    global.XMLHttpRequest = MockXMLHttpRequest as unknown as typeof XMLHttpRequest;
+
+    const upload = uploadVideoAsset(
+      new File(["video"], "source.mp4", { type: "video/mp4" }),
+      { replacementAssetId: "video_asset_online" },
+    );
+    const request = MockXMLHttpRequest.latest!;
+    expect((request.body as FormData).get("replacementAssetId")).toBe("video_asset_online");
+    request.status = 200;
+    request.response = { assetId: "video_asset_online" };
+    request.onload?.();
+    await expect(upload.promise).resolves.toEqual({ assetId: "video_asset_online" });
+  });
 });

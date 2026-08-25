@@ -80,46 +80,50 @@ function clearNeedsUploadWarning(asset: VideoAsset) {
   return (asset.warnings ?? []).filter((warning) => warning !== asset.lastError);
 }
 
-function pendingAssetIdFromFormData(formData: FormData) {
-  const pendingAssetId = typeof formData.get("pendingAssetId") === "string"
-    ? String(formData.get("pendingAssetId")).trim() || undefined
+function assetIdFromFormData(formData: FormData, field: "pendingAssetId" | "replacementAssetId") {
+  return typeof formData.get(field) === "string"
+    ? String(formData.get(field)).trim() || undefined
     : undefined;
-
-  if (!pendingAssetId) {
-    return null;
-  }
-
-  return pendingAssetId;
 }
 
-function claimPendingAsset(formData: FormData) {
-  const pendingAssetId = pendingAssetIdFromFormData(formData);
-  if (!pendingAssetId) {
+function claimUploadAsset(formData: FormData) {
+  const pendingAssetId = assetIdFromFormData(formData, "pendingAssetId");
+  const replacementAssetId = assetIdFromFormData(formData, "replacementAssetId");
+  if (pendingAssetId && replacementAssetId) {
+    throw new UploadVideoError(400, "Only one upload asset id may be provided");
+  }
+  const assetId = pendingAssetId ?? replacementAssetId;
+  if (!assetId) {
     return null;
   }
 
   const claimed = compareAndSetVideoAsset(
-    pendingAssetId,
-    (asset) => asset.ingestStatus === "needs_upload" && asset.needsUpload,
+    assetId,
+    (asset) => pendingAssetId
+      ? asset.ingestStatus === "needs_upload" && asset.needsUpload
+      : asset.inputType === "url" && asset.ingestStatus === "ready",
     {
       ingestStatus: "pending",
       mediaStatus: "pending",
     },
   );
   if (claimed) {
-    return claimed;
+    return {
+      ...claimed,
+      kind: pendingAssetId ? "pending" as const : "replacement" as const,
+    };
   }
 
-  const pendingAsset = getVideoAsset(pendingAssetId);
+  const pendingAsset = getVideoAsset(assetId);
   if (!pendingAsset) {
-    throw new UploadVideoError(404, `Pending upload asset not found: ${pendingAssetId}`);
+    throw new UploadVideoError(404, pendingAssetId
+      ? `Pending upload asset not found: ${assetId}`
+      : `Replacement asset not found: ${assetId}`);
   }
 
-  if (pendingAsset.ingestStatus !== "needs_upload" || !pendingAsset.needsUpload) {
-    throw new UploadVideoError(409, `Pending upload asset is not waiting for upload: ${pendingAssetId}`);
-  }
-
-  throw new UploadVideoError(409, `Pending upload asset is not waiting for upload: ${pendingAssetId}`);
+  throw new UploadVideoError(409, pendingAssetId
+    ? `Pending upload asset is not waiting for upload: ${assetId}`
+    : `Asset is not available for source replacement: ${assetId}`);
 }
 
 async function defaultSaveFile(storagePath: string, file: Blob): Promise<void> {
@@ -153,7 +157,7 @@ export async function uploadVideoFromFormData(
     throw new UploadVideoError(422, `Unsupported file type: ${mimeType}. Only video files are accepted.`);
   }
 
-  const pendingAssetClaim = claimPendingAsset(formData);
+  const pendingAssetClaim = claimUploadAsset(formData);
   const filename = file instanceof File ? file.name : `upload-${Date.now()}.bin`;
   const sizeBytes = file.size;
   const saver = deps.saveFile ?? defaultSaveFile;
@@ -182,6 +186,9 @@ export async function uploadVideoFromFormData(
 
     if (pendingAssetClaim) {
       const asset = updateVideoAsset(pendingAssetClaim.previous.id, {
+        inputType: pendingAssetClaim.kind === "replacement"
+          ? "upload"
+          : pendingAssetClaim.previous.inputType,
         ingestStatus: "ready",
         mediaStatus: "ready",
         needsUpload: false,

@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { narrationCaptions } from "../../video/output-plan/captions";
 import type { OutputPlan } from "../../video/output-plan/types";
+import type { ClipMediaInput } from "../../video/materialization/types";
 import type { RenderAspectRatio, SubtitleRenderMode } from "../../video/render/types";
 import type { YoutubeCompositionPlan } from "./composer-types";
 
@@ -37,6 +38,7 @@ type BuildOutputPlanRenderInput = {
   aspectRatio: RenderAspectRatio;
   subtitleMode: SubtitleRenderMode;
   sourcePathByAssetId: Record<string, string>;
+  clipMediaInputByClipId?: Record<string, ClipMediaInput>;
   workDir: string;
   outputPath: string;
   ffmpegPath?: string;
@@ -187,14 +189,17 @@ export function buildOutputPlanFfmpegRenderPlan(input: BuildOutputPlanRenderInpu
   const originalVolume = input.outputPlan.timeline.audio.originalVolume;
 
   for (const [index, clip] of clips.entries()) {
-    const sourcePath = input.sourcePathByAssetId[clip.sourceAssetId];
+    const mediaInput = input.clipMediaInputByClipId?.[clip.id];
+    const sourcePath = mediaInput?.storagePath ?? input.sourcePathByAssetId[clip.sourceAssetId];
     if (!sourcePath) return { available: false, reason: `Missing source path for ${clip.sourceAssetId}` };
     if (clip.endMs <= clip.startMs) continue;
+    const inputStartMs = mediaInput?.inputStartMs ?? clip.startMs;
+    const inputEndMs = mediaInput?.inputEndMs ?? clip.endMs;
     const clipPath = join(input.workDir, `clip-${String(index + 1).padStart(4, "0")}.mp4`);
     clipPaths.push(clipPath);
     commands.push({
       file: ffmpeg,
-      args: ["-i", sourcePath, "-ss", seconds(clip.startMs), "-t", seconds(clip.endMs - clip.startMs),
+      args: ["-i", sourcePath, "-ss", seconds(inputStartMs), "-t", seconds(inputEndMs - inputStartMs),
         "-vf", videoFilter, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30",
         "-af", `volume=${originalVolume},aresample=48000,asetpts=PTS-STARTPTS`,
         "-c:a", "aac", "-ar", "48000", "-ac", "2", "-y", clipPath],

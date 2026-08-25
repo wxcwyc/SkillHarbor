@@ -7,6 +7,7 @@ export type OutputTimelineClip = {
   id: string;
   candidateId: string;
   sourceAssetId: string;
+  materializedSegmentId?: string;
   videoPortraitId: string;
   portraitTimelineUnitIds: string[];
   evidenceIds: string[];

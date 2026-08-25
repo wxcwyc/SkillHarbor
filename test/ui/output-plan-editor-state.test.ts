@@ -18,7 +18,7 @@ function timeline(): OutputTimelineV1 {
   return {
     schemaVersion: 1,
     clips: [
-      { id: "clip_1", candidateId: "candidate_1", sourceAssetId: "asset_1", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_1"], evidenceIds: [], startMs: 1_000, endMs: 8_000, role: "hook", title: "片段1", reason: "", riskFlags: [], enabled: true },
+      { id: "clip_1", candidateId: "candidate_1", sourceAssetId: "asset_1", materializedSegmentId: "segment-1", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_1"], evidenceIds: [], startMs: 1_000, endMs: 8_000, role: "hook", title: "片段1", reason: "", riskFlags: [], enabled: true },
       { id: "clip_2", candidateId: "candidate_2", sourceAssetId: "asset_1", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_2"], evidenceIds: [], startMs: 8_000, endMs: 16_000, role: "proof", title: "片段2", reason: "", riskFlags: [], enabled: true },
     ],
     subtitles: [],
@@ -68,8 +68,8 @@ describe("output plan editor state", () => {
     const next = splitClip(timeline(), "clip_1", 4_000);
     expect(next.clips).toHaveLength(3);
     expect(next.clips.slice(0, 2)).toEqual([
-      expect.objectContaining({ startMs: 1_000, endMs: 4_000, sourceAssetId: "asset_1", candidateId: "candidate_1" }),
-      expect.objectContaining({ startMs: 4_000, endMs: 8_000, sourceAssetId: "asset_1", candidateId: "candidate_1" }),
+      expect.objectContaining({ startMs: 1_000, endMs: 4_000, sourceAssetId: "asset_1", candidateId: "candidate_1", materializedSegmentId: "segment-1" }),
+      expect.objectContaining({ startMs: 4_000, endMs: 8_000, sourceAssetId: "asset_1", candidateId: "candidate_1", materializedSegmentId: "segment-1" }),
     ]);
     expect(() => splitClip(timeline(), "clip_1", 1_200)).toThrow(/split point/i);
   });

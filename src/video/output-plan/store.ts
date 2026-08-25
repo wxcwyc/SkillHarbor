@@ -355,6 +355,9 @@ export function migrateOutputPlan(value: unknown): OutputPlan {
       id: String(clip.id ?? candidateId),
       candidateId,
       sourceAssetId: String(clip.sourceAssetId ?? ""),
+      materializedSegmentId: typeof clip.materializedSegmentId === "string"
+        ? clip.materializedSegmentId
+        : undefined,
       videoPortraitId: String(clip.videoPortraitId ?? ""),
       portraitTimelineUnitIds: Array.isArray(clip.portraitTimelineUnitIds) ? clip.portraitTimelineUnitIds.filter((id): id is string => typeof id === "string") : [],
       evidenceIds: Array.isArray(clip.evidenceIds) ? clip.evidenceIds.filter((id): id is string => typeof id === "string") : [],

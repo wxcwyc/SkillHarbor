@@ -107,6 +107,15 @@ function arrangeWithoutResultEvidence() {
 }
 
 describe("campaign planner", () => {
+  test("blocks online campaign planning until the current slice revision is materialized", async () => {
+    const { job, portrait, brief } = arrange(1);
+
+    await expect(planCampaign(
+      { jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id },
+      { resolveAssetInputType: () => "url" },
+    )).rejects.toThrow("segment_not_ready");
+  });
+
   test("generates publication packaging from the completed output narration", async () => {
     const { job, portrait, brief } = arrange(1);
     const campaign = await planCampaign(

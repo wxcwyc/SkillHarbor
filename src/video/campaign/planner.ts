@@ -1,4 +1,5 @@
 import { requestProviderStructuredJson } from "../../llm/provider";
+import { getVideoAsset } from "../asset-store";
 import { channelOperationStrategy, creativeFocusLabel, objectiveLabel, platformLabel } from "../brief/presentation";
 import { refreshCreativeBriefStaleness } from "../brief/service";
 import type { CreativeBrief } from "../brief/types";
@@ -7,7 +8,11 @@ import type { CampaignCandidate } from "../candidates/types";
 import { resolveContentProfile } from "../content-profiles";
 import { listEvidenceRecords } from "../evidence/store";
 import { getVideoOpsJob } from "../job-store";
+import { findMaterializationJob } from "../materialization/store";
+import { computeSliceSetRevision } from "../materialization/revision";
 import { getVideoPortrait } from "../portrait/store";
+import { generatePortraitSlices } from "../slices/service";
+import { listPortraitSlices } from "../slices/store";
 import type { VideoPortrait } from "../portrait/types";
 import type { VideoSource } from "../types";
 import { createCampaignPlan } from "./store";
@@ -63,6 +68,7 @@ type CampaignPlannerDependencies = {
   strategize?: (input: CampaignStrategyInput) => Promise<CampaignStrategyResult | null>;
   narrate?: CampaignNarrationWriter;
   publish?: PublicationWriter;
+  resolveAssetInputType?: (assetId: string) => "url" | "upload" | undefined;
 };
 
 function configuredStrategist(): CampaignPlannerDependencies["strategize"] {
@@ -334,6 +340,7 @@ function toTimeline(candidate: CampaignCandidate): CampaignTimelineClip {
   return {
     candidateId: candidate.id,
     sourceAssetId: candidate.sourceAssetId,
+    materializedSegmentId: candidate.materializedSegmentId,
     videoPortraitId: candidate.videoPortraitId,
     portraitTimelineUnitIds: [...candidate.portraitTimelineUnitIds],
     evidenceIds: [...candidate.evidenceIds],
@@ -554,7 +561,32 @@ export async function planCampaign(
   if (!brief || brief.status !== "confirmed" || brief.videoPortraitId !== portrait.id || brief.videoPortraitVersion !== portrait.version) {
     throw new Error("A confirmed, current brief for this portrait is required");
   }
-  const candidates = generateCampaignCandidates(input);
+  let slices = listPortraitSlices({ jobId: job.id, videoPortraitId: portrait.id });
+  if (slices.length === 0) {
+    slices = generatePortraitSlices({ jobId: job.id, videoPortraitId: portrait.id });
+  }
+  const sliceSetRevision = computeSliceSetRevision(slices);
+  const materializationJob = await findMaterializationJob({
+    portraitId: portrait.id,
+    sliceSetRevision,
+  });
+  const materializedSegmentIdBySliceId = materializationJob?.status === "ready"
+    ? Object.fromEntries(materializationJob.slices
+      .filter((slice) => slice.materializedSegmentId)
+      .map((slice) => [slice.portraitSliceId, slice.materializedSegmentId!]))
+    : undefined;
+  const resolveAssetInputType = dependencies.resolveAssetInputType
+    ?? ((assetId: string) => getVideoAsset(assetId)?.inputType);
+  const onlineSlices = slices.filter((slice) => (
+    slice.enabled !== false && resolveAssetInputType(slice.sourceAssetId) === "url"
+  ));
+  if (onlineSlices.some((slice) => !materializedSegmentIdBySliceId?.[slice.id])) {
+    throw new Error("segment_not_ready");
+  }
+  const candidates = generateCampaignCandidates({
+    ...input,
+    materializedSegmentIdBySliceId,
+  });
   logCampaign("info", "planning.started", {
     jobId: job.id,
     portraitId: portrait.id,

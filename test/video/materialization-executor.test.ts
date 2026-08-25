@@ -1,0 +1,137 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import {
+  MaterializationExecutionError,
+  runMaterializationJob,
+} from "../../src/video/materialization/executor";
+import { createOnlineMediaResolverRegistry } from "../../src/video/materialization/registry";
+import { computeSliceSetRevision } from "../../src/video/materialization/revision";
+import { prepareSliceMaterialization } from "../../src/video/materialization/service";
+import {
+  __resetMaterializationStoreForTests,
+  findMaterializationJob,
+  listMaterializedSegments,
+} from "../../src/video/materialization/store";
+import type { OnlineMediaResolver } from "../../src/video/materialization/types";
+
+const slice = {
+  id: "slice-1",
+  sourceAssetId: "asset-1",
+  startMs: 10_000,
+  endMs: 20_000,
+  enabled: true,
+};
+
+const resolver: OnlineMediaResolver = {
+  source: "youtube",
+  version: "youtube-v1",
+  async resolve(asset) {
+    return {
+      source: "youtube",
+      sourceUrl: asset.originalUrl,
+      protocol: "progressive",
+      durationMs: 60_000,
+      videoStreams: [{ url: "https://media.example/video" }],
+      audioStreams: [{ url: "https://media.example/audio" }],
+    };
+  },
+};
+
+beforeEach(async () => {
+  await __resetMaterializationStoreForTests();
+});
+
+async function queuedJob() {
+  const result = await prepareSliceMaterialization({
+    videoOpsJobId: "videoops-1",
+    portraitId: "portrait-1",
+    expectedSliceSetRevision: computeSliceSetRevision([slice]),
+    slices: [slice],
+    assets: [{ id: "asset-1", inputType: "url", updatedAt: "source-v1" }],
+    quality: "720p",
+    normalizationProfile: "mp4-h264-aac-v1",
+    resolverVersion: "youtube-v1",
+  });
+  if (result.status !== "required") throw new Error("expected job");
+  return result.job;
+}
+
+describe("materialization executor", () => {
+  it("selects online media resolvers by platform", () => {
+    const registry = createOnlineMediaResolverRegistry([resolver]);
+
+    expect(registry.getResolver("youtube")).toBe(resolver);
+    expect(registry.getResolver("bilibili")).toBeNull();
+  });
+
+  it("moves a queued job and segment to ready", async () => {
+    const job = await queuedJob();
+    const directory = mkdtempSync(join(tmpdir(), "skillharbor-executor-"));
+    const normalizedPath = join(directory, "segment.mp4");
+    const stages: string[] = [];
+
+    const completed = await runMaterializationJob(job.id, {
+      registry: createOnlineMediaResolverRegistry([resolver]),
+      getAsset: (id) => id === "asset-1" ? {
+        id,
+        source: "youtube",
+        originalUrl: "https://youtube.com/watch?v=owned",
+      } : null,
+      fetchSegment: async ({ segment }) => {
+        stages.push("fetch");
+        return { inputPath: "/tmp/coarse.mp4", inputStartMs: 0, inputEndMs: segment.sourceEndMs - segment.sourceStartMs };
+      },
+      normalizeSegment: async () => {
+        stages.push("normalize");
+        writeFileSync(normalizedPath, "media");
+        return normalizedPath;
+      },
+      validateSegment: async () => {
+        stages.push("validate");
+        return { durationMs: 10_000, sizeBytes: 5 };
+      },
+    });
+
+    expect(completed.status).toBe("ready");
+    expect(stages).toEqual(["fetch", "normalize", "validate"]);
+    expect(await listMaterializedSegments()).toEqual([
+      expect.objectContaining({
+        status: "ready",
+        attempt: 1,
+        storagePath: normalizedPath,
+        durationMs: 10_000,
+        sizeBytes: 5,
+      }),
+    ]);
+  });
+
+  it("persists stable failure details on the job and segment", async () => {
+    const job = await queuedJob();
+
+    await expect(runMaterializationJob(job.id, {
+      registry: createOnlineMediaResolverRegistry([resolver]),
+      getAsset: () => ({
+        id: "asset-1",
+        source: "youtube",
+        originalUrl: "https://youtube.com/watch?v=owned",
+      }),
+      fetchSegment: async () => {
+        throw new MaterializationExecutionError("section_fetch_failed", true);
+      },
+      normalizeSegment: async () => "/unused.mp4",
+      validateSegment: async () => ({ durationMs: 0, sizeBytes: 0 }),
+    })).rejects.toThrow("section_fetch_failed");
+
+    expect(await findMaterializationJob({ id: job.id })).toMatchObject({ status: "failed" });
+    expect(await listMaterializedSegments()).toEqual([
+      expect.objectContaining({
+        status: "failed",
+        errorCode: "section_fetch_failed",
+        retryable: true,
+      }),
+    ]);
+  });
+});

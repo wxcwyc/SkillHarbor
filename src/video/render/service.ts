@@ -1,4 +1,5 @@
 import { execFile as nodeExecFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -6,6 +7,9 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { getVideoAsset } from "../asset-store";
+import { resolveClipMediaInput } from "../materialization/clip-media-input";
+import { getMaterializedSegment } from "../materialization/store";
+import type { ClipMediaInput, MaterializedSegment } from "../materialization/types";
 import { narrationCaptions } from "../output-plan/captions";
 import { getOutputPlan } from "../output-plan/store";
 import type { OutputPlan } from "../output-plan/types";
@@ -25,6 +29,7 @@ export type RenderExecutionInput = {
   aspectRatio: RenderAspectRatio;
   subtitleMode: SubtitleRenderMode;
   sourcePathByAssetId: Record<string, string>;
+  clipMediaInputByClipId: Record<string, ClipMediaInput>;
   workDir: string;
   outputPath: string;
   signal: AbortSignal;
@@ -34,6 +39,9 @@ type ArtifactInfo = { sizeBytes: number; durationMs: number; width: number; heig
 type RenderServiceDeps = {
   schedule?: (task: () => Promise<void>) => void;
   resolveSourcePath?: (assetId: string) => string | undefined;
+  resolveAsset?: (assetId: string) => { id: string; inputType: "url" | "upload"; storagePath?: string } | null;
+  resolveMaterializedSegment?: (segmentId: string) => Promise<MaterializedSegment | null>;
+  mediaExists?: (storagePath: string) => boolean;
   executeRender?: (input: RenderExecutionInput) => Promise<{ outputPath: string }>;
   inspectArtifact?: (path: string) => Promise<ArtifactInfo>;
   voiceoverAdapter?: VoiceoverAdapter;
@@ -41,7 +49,7 @@ type RenderServiceDeps = {
 
 const execFile = promisify(nodeExecFile);
 const activeRenders = new Map<string, AbortController>();
-export const RENDER_PIPELINE_VERSION = "subtitle-safe-area-v3";
+export const RENDER_PIPELINE_VERSION = "clip-media-input-v1";
 
 function isPrivateAddress(address: string) {
   if (isIP(address) === 4) {
@@ -125,11 +133,36 @@ async function executeJob(renderId: string, deps: RenderServiceDeps) {
   try {
     updateRenderJob(renderId, { status: "running", stage: "preparing", progress: 0.1, retryable: false });
     const resolveSourcePath = deps.resolveSourcePath ?? ((assetId: string) => getVideoAsset(assetId)?.storagePath);
+    const resolveAsset = deps.resolveAsset ?? getVideoAsset;
+    const resolveMaterializedSegment = deps.resolveMaterializedSegment ?? getMaterializedSegment;
+    const mediaExists = deps.mediaExists ?? existsSync;
     const sourcePathByAssetId: Record<string, string> = {};
-    for (const assetId of outputPlan.sourceAssetIds) {
-      const sourcePath = resolveSourcePath(assetId);
-      if (!sourcePath) throw new Error(`Missing source path for ${assetId}`);
-      sourcePathByAssetId[assetId] = sourcePath;
+    const clipMediaInputByClipId: Record<string, ClipMediaInput> = {};
+    for (const clip of outputPlan.timeline.clips.filter((item) => item.enabled)) {
+      const storedAsset = resolveAsset(clip.sourceAssetId);
+      const isOnline = storedAsset?.inputType === "url" || Boolean(clip.materializedSegmentId);
+      if (isOnline) {
+        const segment = clip.materializedSegmentId
+          ? await resolveMaterializedSegment(clip.materializedSegmentId)
+          : null;
+        if (segment?.storagePath && !mediaExists(segment.storagePath)) {
+          throw new Error("segment_not_ready");
+        }
+        clipMediaInputByClipId[clip.id] = resolveClipMediaInput({
+          clip,
+          asset: { id: clip.sourceAssetId, inputType: "url" },
+          segment: segment ?? undefined,
+        });
+        continue;
+      }
+
+      const sourcePath = resolveSourcePath(clip.sourceAssetId) ?? storedAsset?.storagePath;
+      if (!sourcePath) throw new Error(`Missing source path for ${clip.sourceAssetId}`);
+      sourcePathByAssetId[clip.sourceAssetId] = sourcePath;
+      clipMediaInputByClipId[clip.id] = resolveClipMediaInput({
+        clip,
+        asset: { id: clip.sourceAssetId, inputType: "upload", storagePath: sourcePath },
+      });
     }
     const workDir = videoOpsStorePath(join("media", "renders", renderId));
     const outputPath = join(workDir, "output.mp4");
@@ -158,7 +191,7 @@ async function executeJob(renderId: string, deps: RenderServiceDeps) {
       });
     }
     updateRenderJob(renderId, { stage: "ffmpeg", progress: 0.25 });
-    const rendered = await (deps.executeRender ?? defaultExecuteRender)({ renderId, outputPlan: renderOutputPlan, aspectRatio: job.aspectRatio, subtitleMode: job.subtitleMode, sourcePathByAssetId, workDir, outputPath, signal: controller.signal });
+    const rendered = await (deps.executeRender ?? defaultExecuteRender)({ renderId, outputPlan: renderOutputPlan, aspectRatio: job.aspectRatio, subtitleMode: job.subtitleMode, sourcePathByAssetId, clipMediaInputByClipId, workDir, outputPath, signal: controller.signal });
     if (getRenderJob(renderId)?.status === "cancelled") return;
     updateRenderJob(renderId, { stage: "inspect", progress: 0.9 });
     const info = await (deps.inspectArtifact ?? defaultInspectArtifact)(rendered.outputPath);

@@ -58,7 +58,12 @@ function arrange(sourceAssetId = "video_asset_1") {
 describe("campaign candidate service", () => {
   test("persists evidence-bound candidates from portrait opportunities", () => {
     const { job, portrait, brief, slices } = arrange();
-    const candidates = generateCampaignCandidates({ jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id });
+    const candidates = generateCampaignCandidates({
+      jobId: job.id,
+      videoPortraitId: portrait.id,
+      creativeBriefId: brief.id,
+      materializedSegmentIdBySliceId: { [slices[0]!.id]: "segment-1" },
+    });
 
     expect(candidates).toHaveLength(1);
     expect(candidates[0]).toMatchObject({
@@ -71,6 +76,7 @@ describe("campaign candidate service", () => {
       portraitTimelineUnitIds: ["unit_1"],
       sourceOpportunityId: "opportunity_1",
       portraitSliceId: slices[0]!.id,
+      materializedSegmentId: "segment-1",
       startMs: 10_000,
       endMs: 22_000,
       role: "hook",

@@ -384,7 +384,7 @@ describe("output plan store", () => {
     const migrated = migrateOutputPlan({
       id: "legacy_output", campaignId: "campaign_old", jobId: "job_old", targetPlatform: "douyin",
       timeline: {
-        clips: [{ candidateId: "candidate_old", sourceAssetId: "asset_old", videoPortraitId: "portrait_old", portraitTimelineUnitIds: [], evidenceIds: [], startMs: 0, endMs: 5_000, role: "hook", title: "旧片段", reason: "旧数据", riskFlags: [] }],
+        clips: [{ candidateId: "candidate_old", sourceAssetId: "asset_old", materializedSegmentId: "segment_old", videoPortraitId: "portrait_old", portraitTimelineUnitIds: [], evidenceIds: [], startMs: 0, endMs: 5_000, role: "hook", title: "旧片段", reason: "旧数据", riskFlags: [] }],
         narration: [{
           id: "legacy_narration",
           startMs: 0,
@@ -414,7 +414,7 @@ describe("output plan store", () => {
       schemaVersion: 1,
       revision: 1,
       timeline: {
-        clips: [{ id: "candidate_old", enabled: true }],
+        clips: [{ id: "candidate_old", materializedSegmentId: "segment_old", enabled: true }],
         subtitleStyle: {
           fontSize: 46,
           effect: "outline",
