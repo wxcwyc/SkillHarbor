@@ -288,6 +288,7 @@ describe("voiceover generation", () => {
   test("marks the owned generation failed when the adapter throws", async () => {
     const plan = createOutputPlansForCampaign(campaign())[0]!;
     const scheduled: Array<() => Promise<void> | void> = [];
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     queueOutputPlanVoiceovers(
       { outputPlanId: plan.id, expectedRevision: plan.revision },
@@ -306,6 +307,8 @@ describe("voiceover generation", () => {
       status: "failed",
       reason: "provider_timeout",
     });
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('"reason":"tts_generation_failed"'));
+    log.mockRestore();
   });
 
   test("rejects unsafe narration ids before creating a voiceover path", () => {

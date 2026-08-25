@@ -73,7 +73,7 @@ describe("campaign generation trace", () => {
     const traces = listCampaignGenerationTraces({ briefId: "brief_1" });
     expect(traces).toHaveLength(3);
     expect(traces[0]).toMatchObject({
-      promptVersion: "narration-v7",
+      promptVersion: "narration-v8",
       channel: "抖音",
       operationGoal: "提高目标受众的完播率和关注转化",
       renderedPrompt: "prompt without secrets",

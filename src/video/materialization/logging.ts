@@ -93,3 +93,7 @@ export function formatMaterializationLog(event: MaterializationLogEvent, debug: 
   }
   return `${event.type} ${entries.map(([key, value]) => `${key}=${String(value)}`).join(" ")}`;
 }
+
+export function shouldLogMaterializationEvent(event: MaterializationLogEvent, debug: boolean) {
+  return debug || event.type === "segment_failed" || event.type === "job_failed" || event.type === "job_ready";
+}

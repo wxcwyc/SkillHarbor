@@ -88,6 +88,28 @@ export function fitVoiceoverToNarrationWindow(durationMs: number, startMs: numbe
   };
 }
 
+function logVoiceoverFailure(details: {
+  jobId: string;
+  outputPlanId: string;
+  narrationId: string;
+  adapterId: string;
+  reason: string;
+  targetDurationMs?: number;
+  actualDurationMs?: number;
+  requiredPlaybackRate?: number;
+  httpStatus?: number;
+}) {
+  console.error(`[VideoOps][Voiceover] generation.failed ${JSON.stringify(details)}`);
+}
+
+function safeVoiceoverError(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  const status = message.match(/^TTS request failed \((\d{3})\)/)?.[1];
+  if (status) return { reason: "tts_request_failed", httpStatus: Number(status) };
+  if (/^tts_[a-z_]+$/.test(message)) return { reason: message };
+  return { reason: "tts_generation_failed" };
+}
+
 function normalizeVoiceSettings(voice?: Partial<VoiceSettings> | null): VoiceSettings {
   const language = voice?.language;
   const voiceName = voice?.voice;
@@ -210,6 +232,17 @@ export async function synthesizeNarrationVoiceover(input: Input, adapter?: Voice
       });
       const timing = fitVoiceoverToNarrationWindow(generated.durationMs, item.startMs, item.endMs);
       if (timing.status === "failed") {
+        const targetDurationMs = Math.max(500, item.endMs - item.startMs - VOICEOVER_HEAD_MS - VOICEOVER_TAIL_MS);
+        logVoiceoverFailure({
+          jobId: input.outputPlan.jobId,
+          outputPlanId: input.outputPlan.id,
+          narrationId: item.id,
+          adapterId: adapter.id ?? "configured",
+          reason: timing.reason,
+          targetDurationMs,
+          actualDurationMs: generated.durationMs,
+          requiredPlaybackRate: Math.round((generated.durationMs / targetDurationMs) * 1_000) / 1_000,
+        });
         items.push({ ...structuredClone(item), voiceover: timing });
         continue;
       }
@@ -231,6 +264,13 @@ export async function synthesizeNarrationVoiceover(input: Input, adapter?: Voice
         },
       });
     } catch (error) {
+      logVoiceoverFailure({
+        jobId: input.outputPlan.jobId,
+        outputPlanId: input.outputPlan.id,
+        narrationId: item.id,
+        adapterId: adapter.id ?? "configured",
+        ...safeVoiceoverError(error),
+      });
       items.push({
         ...structuredClone(item),
         voiceover: { status: "failed", reason: error instanceof Error ? error.message : "tts_generation_failed" },

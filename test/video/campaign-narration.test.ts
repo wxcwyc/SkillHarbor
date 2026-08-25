@@ -329,9 +329,14 @@ describe("campaign narration", () => {
 
   test("precomputes an explicit voiceover character range for every clip", () => {
     expect(narrationCharacterRange({ startMs: 0, endMs: 6_000 })).toEqual({
-      minimumVoiceoverChars: 20,
-      maximumVoiceoverChars: 48,
+      minimumVoiceoverChars: 13,
+      maximumVoiceoverChars: 26,
     });
+  });
+
+  test("caps Chinese narration using the measured TTS-compatible rate", () => {
+    expect(narrationCharacterBudget({ startMs: 0, endMs: 22_080 })).toBe(97);
+    expect(narrationCharacterBudget({ startMs: 0, endMs: 19_800 })).toBe(87);
   });
 
   test("aligns one complete narration to clip timings without creating independent scripts", () => {
@@ -503,8 +508,8 @@ describe("campaign narration", () => {
       expect.objectContaining({ code: expect.any(String) }),
     ]));
     expect(write.mock.calls[0]![0].clipBudgets[0]).toMatchObject({
-      minimumVoiceoverChars: 20,
-      maximumVoiceoverChars: 48,
+      minimumVoiceoverChars: 13,
+      maximumVoiceoverChars: 26,
     });
     expect(result.mode).toBe("llm");
     expect(result.narration.at(-1)?.text).toContain(brief.cta);
@@ -566,7 +571,7 @@ describe("campaign narration", () => {
     }, write);
 
     expect(write).toHaveBeenCalledTimes(2);
-    expect(write.mock.calls[1]![0].correctionReasons[0]).toMatch(/^第 1 段允许 20-48 字，实际 \d+ 字$/);
+    expect(write.mock.calls[1]![0].correctionReasons[0]).toMatch(/^第 1 段允许 13-26 字，实际 \d+ 字$/);
     expect(result.mode).toBe("llm");
     expect(result.narration[0]!.text).toContain("木制坡道");
     expect(result.narration[0]!.text).not.toContain("这个短暂入口已经把中世纪据点");

@@ -11,7 +11,8 @@ import type { VideoSource } from "../types";
 import { recordCampaignGenerationTrace } from "./generation-trace-store";
 import { campaignTextPreview, logCampaign } from "./log";
 
-export const CAMPAIGN_NARRATION_PROMPT_VERSION = "narration-v7";
+export const CAMPAIGN_NARRATION_PROMPT_VERSION = "narration-v8";
+const MAX_CHINESE_VOICEOVER_CHARS_PER_SECOND = 4.4;
 
 export type CampaignNarrationItem = {
   candidateId: string;
@@ -195,7 +196,7 @@ function repeatedLongPhrase(values: string[]) {
 
 export function narrationCharacterBudget(candidate: Pick<CampaignCandidate, "startMs" | "endMs">) {
   const durationSeconds = Math.max(1, (candidate.endMs - candidate.startMs) / 1_000);
-  return Math.max(20, Math.floor(durationSeconds * 8));
+  return Math.max(20, Math.floor(durationSeconds * MAX_CHINESE_VOICEOVER_CHARS_PER_SECOND));
 }
 
 export function narrationCharacterRange(candidate: Pick<CampaignCandidate, "startMs" | "endMs">) {

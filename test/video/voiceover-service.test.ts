@@ -90,6 +90,47 @@ describe("voiceover service", () => {
     });
   });
 
+  test("logs a redacted timing failure with actionable duration metrics", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const item = {
+      ...narration(),
+      endMs: 22_080,
+      text: "secret narration text that must not be logged",
+    };
+    const synthesize = vi.fn().mockResolvedValue({
+      storagePath: "/tmp/voiceover/narration_1.mp3",
+      mimeType: "audio/mpeg",
+      sizeBytes: 609_792,
+      durationMs: 38_112,
+    });
+
+    const result = await synthesizeNarrationVoiceover(
+      { outputPlan: plan, narration: [item], workDir: "/tmp/voiceover" },
+      { id: "test-tts", synthesize },
+    );
+
+    expect(result.items[0]?.voiceover).toEqual({
+      status: "failed",
+      reason: "tts_duration_mismatch_long",
+    });
+    expect(log).toHaveBeenCalledTimes(1);
+    const message = String(log.mock.calls[0]?.[0]);
+    const prefix = "[VideoOps][Voiceover] generation.failed ";
+    expect(message.startsWith(prefix)).toBe(true);
+    expect(JSON.parse(message.slice(prefix.length))).toMatchObject({
+      jobId: "job_1",
+      outputPlanId: "output_1",
+      narrationId: "narration_1",
+      adapterId: "test-tts",
+      reason: "tts_duration_mismatch_long",
+      targetDurationMs: 21_180,
+      actualDurationMs: 38_112,
+      requiredPlaybackRate: 1.799,
+    });
+    expect(message).not.toContain(item.text);
+    log.mockRestore();
+  });
+
   test("reads generated audio duration from ffprobe output", async () => {
     const run = vi.fn().mockResolvedValue({ stdout: "17.842000\n" });
 

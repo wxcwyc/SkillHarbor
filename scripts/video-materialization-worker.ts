@@ -8,7 +8,10 @@ import {
   checkYtDlpHealth,
   validateYtDlpCookiesFile,
 } from "../src/video/materialization/yt-dlp-runner";
-import { formatMaterializationLog } from "../src/video/materialization/logging";
+import {
+  formatMaterializationLog,
+  shouldLogMaterializationEvent,
+} from "../src/video/materialization/logging";
 
 const POLL_INTERVAL_MS = 1_000;
 
@@ -35,6 +38,7 @@ async function main() {
       ytDlpPath,
       ytDlpCookiesPath,
       onEvent(event) {
+        if (!shouldLogMaterializationEvent(event, debug)) return;
         const message = `[video-materialization-worker] ${formatMaterializationLog(event, debug)}`;
         if (event.type === "segment_failed" || event.type === "job_failed") console.error(message);
         else console.info(message);
