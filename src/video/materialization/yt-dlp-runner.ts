@@ -8,6 +8,10 @@ import type { MaterializationQuality } from "./types";
 const execFileAsync = promisify(execFileCallback);
 const DEFAULT_MAX_BYTES = 512 * 1024 * 1024;
 const MAX_SECTION_DURATION_MS = 10 * 60 * 1000;
+const YOUTUBE_RUNTIME_ARGS = [
+  "--js-runtimes", "node",
+  "--extractor-args", "youtube:player_client=default,web_embedded",
+] as const;
 
 type RunCommand = (
   file: string,
@@ -135,6 +139,7 @@ export function buildYtDlpInspectCommand(input: {
       "--skip-download",
       "--dump-single-json",
       "--no-warnings",
+      ...YOUTUBE_RUNTIME_ARGS,
       ...cookieArgs(input.cookiesPath),
       input.sourceUrl,
     ],
@@ -190,6 +195,7 @@ export function buildYtDlpSectionCommand(input: SectionInput) {
       "--max-filesize", String(input.maxBytes ?? DEFAULT_MAX_BYTES),
       "--output", input.outputTemplate,
       "--print", "after_move:filepath",
+      ...YOUTUBE_RUNTIME_ARGS,
       ...cookieArgs(input.cookiesPath),
       input.sourceUrl,
     ],
