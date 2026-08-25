@@ -134,4 +134,36 @@ describe("materialization executor", () => {
       }),
     ]);
   });
+
+  it("preserves a classified YouTube authentication failure", async () => {
+    const job = await queuedJob();
+    const authRequiredResolver: OnlineMediaResolver = {
+      ...resolver,
+      async resolve() {
+        throw Object.assign(new Error("youtube_auth_required"), {
+          code: "youtube_auth_required",
+        });
+      },
+    };
+
+    await expect(runMaterializationJob(job.id, {
+      registry: createOnlineMediaResolverRegistry([authRequiredResolver]),
+      getAsset: () => ({
+        id: "asset-1",
+        source: "youtube",
+        originalUrl: "https://youtube.com/watch?v=owned",
+      }),
+      fetchSegment: async () => ({ inputPath: "/unused", inputStartMs: 0, inputEndMs: 1 }),
+      normalizeSegment: async () => "/unused.mp4",
+      validateSegment: async () => ({ durationMs: 0, sizeBytes: 0 }),
+    })).rejects.toMatchObject({ code: "youtube_auth_required" });
+
+    expect(await listMaterializedSegments()).toEqual([
+      expect.objectContaining({
+        status: "failed",
+        errorCode: "youtube_auth_required",
+        retryable: true,
+      }),
+    ]);
+  });
 });

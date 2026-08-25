@@ -4,7 +4,10 @@ import {
   recoverInterruptedMaterializationJobs,
   runMaterializationWorkerOnce,
 } from "../src/video/materialization/worker";
-import { checkYtDlpHealth } from "../src/video/materialization/yt-dlp-runner";
+import {
+  checkYtDlpHealth,
+  validateYtDlpCookiesFile,
+} from "../src/video/materialization/yt-dlp-runner";
 
 const POLL_INTERVAL_MS = 1_000;
 
@@ -20,9 +23,16 @@ async function main() {
   try {
     const once = process.argv.includes("--once");
     const ytDlpPath = process.env.YT_DLP_PATH?.trim() || undefined;
+    const ytDlpCookiesPath = process.env.YT_DLP_COOKIES_PATH?.trim() || undefined;
+    if (ytDlpCookiesPath) validateYtDlpCookiesFile(ytDlpCookiesPath);
     const health = await checkYtDlpHealth({ binaryPath: ytDlpPath });
-    console.info(`[video-materialization-worker] yt-dlp ${health.version}; mode=${once ? "once" : "continuous"}`);
-    const dependencies = createMaterializationExecutorDependencies({ ytDlpPath });
+    console.info(
+      `[video-materialization-worker] yt-dlp ${health.version}; cookies=${ytDlpCookiesPath ? "configured" : "disabled"}; mode=${once ? "once" : "continuous"}`,
+    );
+    const dependencies = createMaterializationExecutorDependencies({
+      ytDlpPath,
+      ytDlpCookiesPath,
+    });
     await recoverInterruptedMaterializationJobs();
 
     do {

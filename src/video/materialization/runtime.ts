@@ -27,6 +27,7 @@ type DownloadSection = (input: {
   endMs: number;
   quality: MaterializationQuality;
   binaryPath?: string;
+  cookiesPath?: string;
 }) => Promise<{ inputPath: string; inputStartMs: number; inputEndMs: number }>;
 
 type ProbeResult = {
@@ -66,6 +67,7 @@ async function defaultProbeSegment(storagePath: string): Promise<ProbeResult> {
 export function createMaterializationExecutorDependencies(options: {
   mediaRoot?: string;
   ytDlpPath?: string;
+  ytDlpCookiesPath?: string;
   downloadSection?: DownloadSection;
   normalize?: typeof normalizeMaterializedSegment;
   probeSegment?: (storagePath: string) => Promise<ProbeResult>;
@@ -73,6 +75,8 @@ export function createMaterializationExecutorDependencies(options: {
   const mediaRoot = options.mediaRoot ?? videoOpsStorePath("media/materialized");
   const temporaryRoot = join(mediaRoot, "tmp");
   const ytDlpPath = options.ytDlpPath ?? (process.env.YT_DLP_PATH?.trim() || undefined);
+  const ytDlpCookiesPath = options.ytDlpCookiesPath
+    ?? (process.env.YT_DLP_COOKIES_PATH?.trim() || undefined);
   const downloadSection = options.downloadSection ?? ((input) => downloadSectionWithYtDlp(input));
   const normalize = options.normalize ?? normalizeMaterializedSegment;
   const probeSegment = options.probeSegment ?? defaultProbeSegment;
@@ -96,6 +100,7 @@ export function createMaterializationExecutorDependencies(options: {
         endMs: paddedEndMs,
         quality: segment.quality,
         binaryPath: ytDlpPath,
+        cookiesPath: ytDlpCookiesPath,
       });
       return {
         inputPath: fetched.inputPath,
@@ -147,10 +152,14 @@ export function createMaterializationExecutorDependencies(options: {
 
 export function createDefaultOnlineMediaResolverRegistry(options: {
   ytDlpPath?: string;
+  ytDlpCookiesPath?: string;
 } = {}) {
   return createOnlineMediaResolverRegistry([
     createYouTubeMediaResolver({
-      inspect: (sourceUrl) => inspectWithYtDlp(sourceUrl, { binaryPath: options.ytDlpPath }),
+      inspect: (sourceUrl) => inspectWithYtDlp(sourceUrl, {
+        binaryPath: options.ytDlpPath,
+        cookiesPath: options.ytDlpCookiesPath,
+      }),
     }),
   ]);
 }

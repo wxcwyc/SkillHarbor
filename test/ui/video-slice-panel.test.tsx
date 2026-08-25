@@ -266,6 +266,40 @@ describe("VideoSlicePanel", () => {
     );
   });
 
+  test("explains when YouTube cookies are missing or expired", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        slices: [selectedSlice],
+        sliceSetRevision: "revision-1",
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        job: {
+          id: "failed-job",
+          sliceSetRevision: "revision-1",
+          status: "failed",
+          slices: [{ portraitSliceId: "slice_1", materializedSegmentId: "segment-failed" }],
+        },
+        segments: [{
+          id: "segment-failed",
+          status: "failed",
+          errorCode: "youtube_auth_required",
+        }],
+      }), { status: 200 }));
+
+    render(<VideoSlicePanel
+      jobId="job-1"
+      portraitId="portrait-1"
+      slices={[selectedSlice]}
+      requiresMaterialization
+    />);
+
+    expect(await screen.findByText("需要配置或更新 YouTube Cookie 后重试。")).toBeInTheDocument();
+    expect(screen.getByLabelText("在线片段准备状态"))
+      .toHaveTextContent("残局反杀成功：Cookie 缺失或失效");
+    expect(screen.getByRole("button", { name: "重试下载 1 个在线片段" })).toBeEnabled();
+  });
+
   test("restores a ready materialization job when the slice page is reopened", async () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock

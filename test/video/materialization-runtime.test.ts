@@ -56,6 +56,25 @@ describe("materialization runtime", () => {
     }));
   });
 
+  it("passes the configured cookie file to section downloads", async () => {
+    const downloadSection = vi.fn().mockResolvedValue({
+      inputPath: "/tmp/coarse.mp4",
+      inputStartMs: 0,
+      inputEndMs: 14_000,
+    });
+    const dependencies = createMaterializationExecutorDependencies({
+      mediaRoot: join(process.cwd(), ".data", "materialization-runtime-cookie-test"),
+      ytDlpCookiesPath: "/run/secrets/youtube-cookies.txt",
+      downloadSection,
+    });
+
+    await dependencies.fetchSegment({ media, segment });
+
+    expect(downloadSection).toHaveBeenCalledWith(expect.objectContaining({
+      cookiesPath: "/run/secrets/youtube-cookies.txt",
+    }));
+  });
+
   it("normalizes into the materialized root and deletes only the coarse file", async () => {
     const mediaRoot = join(process.cwd(), ".data", "materialization-runtime-normalize-test");
     const coarsePath = join(mediaRoot, "tmp", "segment-1.coarse.mp4");

@@ -13,6 +13,8 @@ export type MaterializedSegmentStatus =
   | "cancelled";
 
 export type MaterializationErrorCode =
+  | "youtube_auth_required"
+  | "cookie_file_unavailable"
   | "resolver_failed"
   | "media_unavailable"
   | "section_fetch_failed"

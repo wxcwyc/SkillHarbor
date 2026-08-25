@@ -1,5 +1,5 @@
 import { execFile as execFileCallback } from "node:child_process";
-import { existsSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -38,7 +38,19 @@ type SectionInput = {
   quality: MaterializationQuality;
   maxBytes?: number;
   binaryPath?: string;
+  cookiesPath?: string;
 };
+
+type YtDlpErrorCode = "youtube_auth_required";
+
+export class YtDlpExecutionError extends Error {
+  constructor(
+    public readonly code: YtDlpErrorCode,
+    options?: ErrorOptions,
+  ) {
+    super(code, options);
+  }
+}
 
 function seconds(milliseconds: number) {
   return String(milliseconds / 1_000);
@@ -82,7 +94,39 @@ function isChildPath(path: string, root: string) {
   return Boolean(fromRoot) && !fromRoot.startsWith("..") && !isAbsolute(fromRoot);
 }
 
-export function buildYtDlpInspectCommand(input: { sourceUrl: string; binaryPath?: string }) {
+function cookieArgs(cookiesPath?: string) {
+  return cookiesPath ? ["--cookies", cookiesPath] : [];
+}
+
+function classifyYtDlpError(cause: unknown) {
+  if (!cause || typeof cause !== "object") return cause;
+  const message = cause instanceof Error ? cause.message : "";
+  const stderr = "stderr" in cause && typeof cause.stderr === "string" ? cause.stderr : "";
+  if (/sign in to confirm you(?:'|’)?re not a bot|use --cookies(?:-from-browser)? or --cookies for (?:the )?authentication/i
+    .test(`${message}\n${stderr}`)) {
+    return new YtDlpExecutionError("youtube_auth_required", { cause });
+  }
+  return cause;
+}
+
+export function validateYtDlpCookiesFile(cookiesPath: string) {
+  try {
+    if (!statSync(cookiesPath).isFile()) throw new Error("not_file");
+    accessSync(cookiesPath, constants.R_OK | constants.W_OK);
+    const firstLine = readFileSync(cookiesPath, "utf8").split(/\r?\n/, 1)[0];
+    if (firstLine !== "# Netscape HTTP Cookie File" && firstLine !== "# HTTP Cookie File") {
+      throw new Error("invalid_header");
+    }
+  } catch (cause) {
+    throw new Error("cookie_file_unavailable", { cause });
+  }
+}
+
+export function buildYtDlpInspectCommand(input: {
+  sourceUrl: string;
+  binaryPath?: string;
+  cookiesPath?: string;
+}) {
   return {
     file: input.binaryPath ?? "yt-dlp",
     args: [
@@ -91,6 +135,7 @@ export function buildYtDlpInspectCommand(input: { sourceUrl: string; binaryPath?
       "--skip-download",
       "--dump-single-json",
       "--no-warnings",
+      ...cookieArgs(input.cookiesPath),
       input.sourceUrl,
     ],
   };
@@ -98,14 +143,28 @@ export function buildYtDlpInspectCommand(input: { sourceUrl: string; binaryPath?
 
 export async function inspectWithYtDlp(
   sourceUrl: string,
-  options: { binaryPath?: string; run?: RunCommand; timeoutMs?: number } = {},
+  options: {
+    binaryPath?: string;
+    cookiesPath?: string;
+    run?: RunCommand;
+    timeoutMs?: number;
+  } = {},
 ) {
-  const command = buildYtDlpInspectCommand({ sourceUrl, binaryPath: options.binaryPath });
-  const result = await (options.run ?? execFileAsync)(command.file, command.args, {
-    timeout: options.timeoutMs ?? 30_000,
-    maxBuffer: 4_000_000,
-    windowsHide: true,
+  const command = buildYtDlpInspectCommand({
+    sourceUrl,
+    binaryPath: options.binaryPath,
+    cookiesPath: options.cookiesPath,
   });
+  let result: { stdout: string; stderr: string };
+  try {
+    result = await (options.run ?? execFileAsync)(command.file, command.args, {
+      timeout: options.timeoutMs ?? 30_000,
+      maxBuffer: 4_000_000,
+      windowsHide: true,
+    });
+  } catch (cause) {
+    throw classifyYtDlpError(cause);
+  }
   try {
     return JSON.parse(result.stdout) as InspectMetadata;
   } catch (cause) {
@@ -131,6 +190,7 @@ export function buildYtDlpSectionCommand(input: SectionInput) {
       "--max-filesize", String(input.maxBytes ?? DEFAULT_MAX_BYTES),
       "--output", input.outputTemplate,
       "--print", "after_move:filepath",
+      ...cookieArgs(input.cookiesPath),
       input.sourceUrl,
     ],
   };
@@ -182,6 +242,6 @@ export async function downloadSectionWithYtDlp(
     };
   } catch (error) {
     cleanupGeneratedOutputs(input.outputTemplate, allowedOutputDir);
-    throw error;
+    throw classifyYtDlpError(error);
   }
 }

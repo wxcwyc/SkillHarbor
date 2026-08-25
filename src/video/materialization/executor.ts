@@ -54,6 +54,11 @@ function defaultErrorForStage(stage: MaterializedSegment["status"]): Materializa
   return "content_alignment_failed";
 }
 
+function classifiedErrorCode(cause: unknown): MaterializationErrorCode | null {
+  if (!cause || typeof cause !== "object" || !("code" in cause)) return null;
+  return cause.code === "youtube_auth_required" ? cause.code : null;
+}
+
 async function runSegment(segmentId: string, dependencies: ExecutorDependencies) {
   let segment = await getMaterializedSegment(segmentId);
   if (!segment) throw new MaterializationExecutionError("media_unavailable", false);
@@ -100,7 +105,11 @@ async function runSegment(segmentId: string, dependencies: ExecutorDependencies)
   } catch (cause) {
     const error = cause instanceof MaterializationExecutionError
       ? cause
-      : new MaterializationExecutionError(defaultErrorForStage(stage), true, { cause });
+      : new MaterializationExecutionError(
+        classifiedErrorCode(cause) ?? defaultErrorForStage(stage),
+        true,
+        { cause },
+      );
     if (segment) {
       await updateMaterializedSegment(segment.id, {
         status: "failed",

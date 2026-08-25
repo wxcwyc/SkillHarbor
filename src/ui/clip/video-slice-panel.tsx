@@ -419,14 +419,21 @@ export function VideoSlicePanel(props: {
   const hasRestoreError = visibleError !== null && slices.length === 0;
   const segmentById = new Map(materializedSegments.map((segment) => [segment.id, segment]));
   const jobSliceById = new Map((materializationJob?.slices ?? []).map((slice) => [slice.portraitSliceId, slice]));
+  const youtubeAuthRequired = materializedSegments.some((segment) => (
+    segment.status === "failed" && segment.errorCode === "youtube_auth_required"
+  ));
   const materializationStatusLabel = (slice: VideoSlicePanelValue) => {
     const segmentId = jobSliceById.get(slice.id)?.materializedSegmentId;
-    const status = segmentId ? segmentById.get(segmentId)?.status : undefined;
+    const segment = segmentId ? segmentById.get(segmentId) : undefined;
+    const status = segment?.status;
     if (status === "resolving") return "解析源地址";
     if (status === "fetching") return "下载中";
     if (status === "normalizing") return "精裁中";
     if (status === "validating") return "校验中";
     if (status === "ready") return "已完成";
+    if (status === "failed" && segment?.errorCode === "youtube_auth_required") {
+      return "Cookie 缺失或失效";
+    }
     if (status === "failed") return "失败";
     if (status === "cancelled") return "已取消";
     return "排队中";
@@ -524,7 +531,11 @@ export function VideoSlicePanel(props: {
           ) : null}
           {props.requiresMaterialization && ["failed", "cancelled"].includes(materializationJob?.status ?? "") ? (
             <div>
-              <p role="alert">在线片段准备失败，请重试或上传原文件。</p>
+              <p role="alert">
+                {youtubeAuthRequired
+                  ? "需要配置或更新 YouTube Cookie 后重试。"
+                  : "在线片段准备失败，请重试或上传原文件。"}
+              </p>
               <button type="button" disabled={uploadingSource} onClick={() => uploadInputRef.current?.click()}>
                 {uploadingSource ? `上传中 ${uploadProgress}%` : "上传原文件"}
               </button>

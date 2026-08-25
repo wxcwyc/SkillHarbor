@@ -1,4 +1,5 @@
-import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
@@ -8,6 +9,7 @@ import {
   checkYtDlpHealth,
   downloadSectionWithYtDlp,
   inspectWithYtDlp,
+  validateYtDlpCookiesFile,
 } from "../../src/video/materialization/yt-dlp-runner";
 
 describe("yt-dlp runner", () => {
@@ -46,6 +48,51 @@ describe("yt-dlp runner", () => {
     expect(command.args).toContain("bv*[height<=720]+ba/b[height<=720]");
     expect(command.args).toContain("536870912");
     expect(command.args.at(-1)).toBe("https://www.youtube.com/watch?v=owned");
+  });
+
+  it("passes the configured cookie file to inspect and section download commands", () => {
+    const cookiesPath = "/run/secrets/youtube-cookies.txt";
+    const inspect = buildYtDlpInspectCommand({
+      sourceUrl: "https://www.youtube.com/watch?v=owned",
+      cookiesPath,
+    });
+    const section = buildYtDlpSectionCommand({
+      sourceUrl: "https://www.youtube.com/watch?v=owned",
+      outputTemplate: "/srv/materialized/tmp/segment.%(ext)s",
+      startMs: 8_000,
+      endMs: 22_000,
+      quality: "720p",
+      cookiesPath,
+    });
+
+    expect(inspect.args).toEqual(expect.arrayContaining(["--cookies", cookiesPath]));
+    expect(section.args).toEqual(expect.arrayContaining(["--cookies", cookiesPath]));
+  });
+
+  it("accepts only a Netscape cookie file", () => {
+    const directory = mkdtempSync(join(tmpdir(), "skillharbor-youtube-cookies-"));
+    const validPath = join(directory, "valid.txt");
+    const invalidPath = join(directory, "invalid.txt");
+    writeFileSync(validPath, "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tsecret\n");
+    writeFileSync(invalidPath, "not a cookie jar\n");
+
+    expect(() => validateYtDlpCookiesFile(validPath)).not.toThrow();
+    expect(() => validateYtDlpCookiesFile(invalidPath)).toThrow("cookie_file_unavailable");
+    expect(() => validateYtDlpCookiesFile(join(directory, "missing.txt")))
+      .toThrow("cookie_file_unavailable");
+  });
+
+  it("classifies YouTube login verification without exposing extractor details", async () => {
+    const extractorError = Object.assign(new Error("Command failed"), {
+      stderr: "ERROR: Sign in to confirm you’re not a bot. Use --cookies for authentication. SID=secret",
+    });
+
+    await expect(inspectWithYtDlp("https://www.youtube.com/watch?v=owned", {
+      run: vi.fn().mockRejectedValue(extractorError),
+    })).rejects.toMatchObject({
+      code: "youtube_auth_required",
+      message: "youtube_auth_required",
+    });
   });
 
   it("returns only a generated file inside the allowed directory", async () => {
