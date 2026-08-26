@@ -48,6 +48,7 @@ const VOICEOVER_HEAD_MS = 250;
 const VOICEOVER_TAIL_MS = 650;
 const MIN_PLAYBACK_RATE = 0.9;
 const MAX_PLAYBACK_RATE = 1.1;
+const MIN_NARRATION_WINDOW_COVERAGE = 0.8;
 
 type ProbeRunner = (
   file: string,
@@ -74,16 +75,17 @@ export function fitVoiceoverToNarrationWindow(durationMs: number, startMs: numbe
   }
   const targetDurationMs = Math.max(500, endMs - startMs - VOICEOVER_HEAD_MS - VOICEOVER_TAIL_MS);
   const rawRate = durationMs / targetDurationMs;
-  if (rawRate < MIN_PLAYBACK_RATE) {
-    return { status: "failed" as const, reason: "tts_duration_mismatch_short" };
-  }
   if (rawRate > MAX_PLAYBACK_RATE) {
     return { status: "failed" as const, reason: "tts_duration_mismatch_long" };
+  }
+  const playbackRate = Math.max(MIN_PLAYBACK_RATE, rawRate);
+  if (durationMs / playbackRate / targetDurationMs < MIN_NARRATION_WINDOW_COVERAGE) {
+    return { status: "failed" as const, reason: "tts_duration_mismatch_short" };
   }
   return {
     status: "ready" as const,
     durationMs,
-    playbackRate: Math.round(rawRate * 1_000) / 1_000,
+    playbackRate: Math.round(playbackRate * 1_000) / 1_000,
     startOffsetMs: VOICEOVER_HEAD_MS,
   };
 }

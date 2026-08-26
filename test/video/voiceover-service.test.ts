@@ -83,7 +83,22 @@ describe("voiceover service", () => {
     });
   });
 
-  test("rejects audio that cannot fit with a natural playback-rate correction", () => {
+  test("keeps a mildly short voiceover natural and leaves the remaining timeline silent", () => {
+    expect(fitVoiceoverToNarrationWindow(17_376, 0, 22_875)).toEqual({
+      status: "ready",
+      durationMs: 17_376,
+      playbackRate: 0.9,
+      startOffsetMs: 250,
+    });
+    expect(fitVoiceoverToNarrationWindow(18_528, 0, 22_875)).toEqual({
+      status: "ready",
+      durationMs: 18_528,
+      playbackRate: 0.9,
+      startOffsetMs: 250,
+    });
+  });
+
+  test("rejects a severely short voiceover that cannot cover the narration window", () => {
     expect(fitVoiceoverToNarrationWindow(10_000, 0, 19_378)).toEqual({
       status: "failed",
       reason: "tts_duration_mismatch_short",
