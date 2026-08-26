@@ -7,7 +7,11 @@ import { SourceSliceTimeline } from "./source-slice-timeline";
 import { VideoPreview } from "./video-preview";
 import { AnalysisConfirmationPanel } from "./analysis-confirmation-panel";
 import { SourceContextPanel } from "./source-context-panel";
-import { VideoSlicePanel, type VideoSlicePanelValue } from "./video-slice-panel";
+import {
+  VideoSlicePanel,
+  type MaterializedSlicePreview,
+  type VideoSlicePanelValue,
+} from "./video-slice-panel";
 import { VideoPortraitPanel, type VideoPortraitPanelValue } from "./video-portrait-panel";
 import { BriefPanel, type BriefPanelValue } from "./brief-panel";
 import { VideoAnalysisProgress, type VideoAnalysisState } from "./video-analysis-progress";
@@ -286,6 +290,7 @@ export function VideoEditor({
   const [objective] = useState(initialObjective ?? "growth");
   const [targetPlatform] = useState(initialTargetPlatform ?? "douyin");
   const [assetPreview, setAssetPreview] = useState<AssetPreviewState | null>(null);
+  const [selectedMaterializedPreview, setSelectedMaterializedPreview] = useState<MaterializedSlicePreview | null>(null);
   const [assetInputType, setAssetInputType] = useState<"url" | "upload" | null>(null);
   const [storedClipAssets, setStoredClipAssets] = useState<ClipAssetPayload[]>([]);
   const [storedPlans, setStoredPlans] = useState<StoredPlanPayload[]>([]);
@@ -356,6 +361,21 @@ export function VideoEditor({
     [activeOutputPlan?.timeline.clips],
   );
   const compositionDurationMs = compositionSegments.at(-1)?.outputEndMs ?? 0;
+
+  useEffect(() => {
+    if (!selectedMaterializedPreview) return;
+    activeVideoSlotRef.current = 0;
+    setActiveVideoSlot(0);
+    const video = videoRef.current;
+    if (!video) return;
+    video.currentTime = 0;
+    video.muted = false;
+    void video.play().catch(() => {});
+  }, [selectedMaterializedPreview]);
+
+  useEffect(() => {
+    if (workflowStage !== "slices") setSelectedMaterializedPreview(null);
+  }, [workflowStage]);
 
   // Load YouTube IFrame API
   useEffect(() => {
@@ -2608,6 +2628,26 @@ export function VideoEditor({
                   <p>生成最终成片后，可在这里检查画面、字幕、配音和 BGM。</p>
                 </div>
               )
+            ) : selectedMaterializedPreview ? (
+              <VideoPreview
+                src={selectedMaterializedPreview.playbackUrl}
+                label="在线切片预览"
+                title={sourceSlices.find((slice) => slice.id === selectedClipId)?.semanticSummary ?? "已下载片段"}
+                hint={`源视频 ${fmtMs(selectedMaterializedPreview.sourceStartMs)}-${fmtMs(selectedMaterializedPreview.sourceEndMs)}`}
+                videoRef={videoRef}
+                standbyVideoRef={standbyVideoRef}
+                activeVideoSlot={activeVideoSlot}
+                onTimeUpdate={(localMs) => {
+                  const boundedLocalMs = Math.min(localMs, selectedMaterializedPreview.durationMs);
+                  setCurrentMs(Math.min(
+                    selectedMaterializedPreview.sourceEndMs,
+                    selectedMaterializedPreview.sourceStartMs + boundedLocalMs,
+                  ));
+                  if (localMs >= selectedMaterializedPreview.durationMs) {
+                    videoRef.current?.pause();
+                  }
+                }}
+              />
             ) : isYoutubeSource ? (
               <div ref={containerRef} style={s.playerContainer} />
             ) : assetPreview ? (
@@ -3012,9 +3052,26 @@ export function VideoEditor({
                     setSourceSlices(next);
                     setSliceRestoreState({ loading: false, error: null });
                   }}
-                  onSelectSlice={(sliceId) => {
+                  onSelectSlice={(sliceId, preview) => {
                     const clip = sourceTimelineClips.find((candidate) => candidate.id === sliceId);
-                    if (clip) handleSelectClip(clip);
+                    if (!clip) return;
+                    if (preview) {
+                      compositionPlaybackRef.current = null;
+                      setCompositionPlaying(false);
+                      playerRef.current?.pauseVideo();
+                      videoRef.current?.pause();
+                      standbyVideoRef.current?.pause();
+                      if (clipStopRef.current) {
+                        clearInterval(clipStopRef.current);
+                        clipStopRef.current = null;
+                      }
+                      setSelectedClipId(clip.id);
+                      setCurrentMs(preview.sourceStartMs);
+                      setSelectedMaterializedPreview(preview);
+                      return;
+                    }
+                    setSelectedMaterializedPreview(null);
+                    handleSelectClip(clip);
                   }}
                   onContinue={() => onWorkflowStageRequest?.("campaign")}
                   onSelectRange={(range) => {

@@ -1229,6 +1229,11 @@ describe("VideoEditor", () => {
     expect(screen.queryByText("暂无背景音乐")).not.toBeInTheDocument();
     expect(screen.getByText(/1 个启用片段/)).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("button", { name: "城堡探索 0:10-0:22" }));
+    await waitFor(() => {
+      expect(screen.getByLabelText("视频预览")).toHaveProperty("currentTime", 10);
+    });
+
     fireEvent.click(screen.getByRole("button", { name: "确认 1 个片段，进入运营策略" }));
     expect(onWorkflowStageRequest).toHaveBeenCalledWith("campaign");
   });
@@ -1349,6 +1354,127 @@ describe("VideoEditor", () => {
     expect(preview.tagName).toBe("IFRAME");
     expect(preview).toHaveAttribute("src", "https://www.youtube.com/embed/abc123");
     expect(screen.queryByLabelText("视频预览")).not.toBeInTheDocument();
+  });
+
+  test("plays a ready online slice from its local zero point", async () => {
+    const fetchMock = vi.mocked(fetch);
+    const slice = {
+      id: "slice_online",
+      sourceAssetId: "video_asset_online",
+      portraitTimelineUnitIds: ["unit_online"],
+      startMs: 10_000,
+      endMs: 22_000,
+      role: "context",
+      semanticSummary: "在线教学步骤",
+      evidenceIds: ["visual_online"],
+      valueDimensions: ["clarity"],
+      suggestedUses: ["context"],
+      enabled: true,
+      integrityRisk: { constraints: [], riskFlags: [], avoidReasons: [] },
+    };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url === "/api/video/assets?assetId=video_asset_online") {
+        return new Response(JSON.stringify({ asset: {
+          id: "video_asset_online",
+          inputType: "url",
+          source: "youtube",
+          originalUrl: "https://www.youtube.com/watch?v=online",
+          platformMetadata: {
+            playbackUrl: "https://www.youtube.com/embed/online",
+            playbackKind: "iframe",
+          },
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/clip-assets?assetId=video_asset_online") {
+        return new Response(JSON.stringify({ clipAssets: [] }), { status: 200 });
+      }
+      if (url === "/api/video/plans?assetId=video_asset_online") {
+        return new Response(JSON.stringify({ plans: [] }), { status: 200 });
+      }
+      if (url === "/api/video/analyses/analysis_online") {
+        return new Response(JSON.stringify({ bundle: {
+          id: "analysis_online",
+          assetId: "video_asset_online",
+          metadata: { durationMs: 60_000, source: "youtube" },
+          signals: [],
+          classification: { contentType: "tutorial", confidence: 0.95, reasons: [] },
+          riskSignals: [],
+          createdAt: "2026-08-26T00:00:00.000Z",
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/analyses/analysis_online/confirmation") {
+        return new Response(JSON.stringify({ confirmation: {
+          entity: { label: "教学视频" },
+          reuseScope: "same_source",
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/portraits?jobId=job_online") {
+        return new Response(JSON.stringify({ portraits: [{
+          id: "portrait_online",
+          version: 1,
+          status: "confirmed",
+          summary: "已确认画像",
+          structure: [],
+          timelineUnits: [],
+          valueMap: [],
+          integrityConstraints: [],
+          risks: [],
+          quality: { score: 0.9, completeness: 0.9, timedEvidenceCoverage: 0.9 },
+          degradedReasons: [],
+          generation: { mode: "llm" },
+        }] }), { status: 200 });
+      }
+      if (url === "/api/video/slices?jobId=job_online&portraitId=portrait_online") {
+        return new Response(JSON.stringify({
+          slices: [slice],
+          sliceSetRevision: "revision-online",
+        }), { status: 200 });
+      }
+      if (url === "/api/video/briefs?jobId=job_online") {
+        return new Response(JSON.stringify({ briefs: [] }), { status: 200 });
+      }
+      if (url === "/api/video/campaigns?jobId=job_online") {
+        return new Response(JSON.stringify({ campaigns: [] }), { status: 200 });
+      }
+      if (url === "/api/video/materializations?portraitId=portrait_online&sliceSetRevision=revision-online") {
+        return new Response(JSON.stringify({
+          job: {
+            id: "materialization-online",
+            sliceSetRevision: "revision-online",
+            status: "ready",
+            slices: [{ portraitSliceId: "slice_online", materializedSegmentId: "segment_online" }],
+          },
+          segments: [{
+            id: "segment_online",
+            status: "ready",
+            durationMs: 12_000,
+            playbackUrl: "/api/video/materialized-segments/segment_online",
+            thumbnailUrl: "/api/video/slice-thumbnail?segmentId=segment_online",
+          }],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+    });
+
+    render(<VideoEditor
+      videoId="video_asset_online"
+      initialJobId="job_online"
+      initialAnalysisId="analysis_online"
+      workflowStage="slices"
+    />);
+
+    expect(await screen.findByRole("status")).toHaveTextContent("在线片段已准备完成");
+    fireEvent.click(screen.getByRole("button", { name: "在线教学步骤 0:10-0:22" }));
+
+    const preview = await screen.findByLabelText("在线切片预览");
+    expect(preview).toHaveAttribute("src", "/api/video/materialized-segments/segment_online");
+    expect(preview).toHaveProperty("currentTime", 0);
+    expect(screen.getByText("源视频 0:10-0:22")).toBeInTheDocument();
+
+    Object.defineProperty(preview, "currentTime", { configurable: true, writable: true, value: 12 });
+    fireEvent.timeUpdate(preview);
+    expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled();
   });
 
   test("routes generic video assets through VideoOps APIs instead of YouTube highlight APIs", async () => {
