@@ -128,6 +128,10 @@ describe("video materializations API", () => {
     expect(restored.status).toBe(200);
     const restoredBody = await restored.json();
     expect(restoredBody.job.id).toBe(body.job.id);
+    expect(restoredBody.segments[0]).toMatchObject({
+      playbackUrl: `/api/video/materialized-segments/${segment!.id}`,
+      thumbnailUrl: `/api/video/slice-thumbnail?segmentId=${segment!.id}`,
+    });
     expect(restoredBody.segments[0]).not.toHaveProperty("storagePath");
 
     const restoredByRevision = await route.GET(new Request(

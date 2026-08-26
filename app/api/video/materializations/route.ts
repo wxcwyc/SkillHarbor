@@ -41,6 +41,10 @@ async function jobResponse(job: NonNullable<Awaited<ReturnType<typeof findMateri
       retryable: segment.retryable,
       createdAt: segment.createdAt,
       updatedAt: segment.updatedAt,
+      ...(segment.status === "ready" ? {
+        playbackUrl: `/api/video/materialized-segments/${encodeURIComponent(segment.id)}`,
+        thumbnailUrl: `/api/video/slice-thumbnail?segmentId=${encodeURIComponent(segment.id)}`,
+      } : {}),
     }));
   return { job, segments };
 }
