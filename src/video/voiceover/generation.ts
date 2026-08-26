@@ -159,6 +159,9 @@ export function queueOutputPlanVoiceovers(request: QueueRequest, deps: QueueDepe
     throw new Error(`Output plan revision conflict: expected ${request.expectedRevision}, current ${outputPlan.revision}`);
   }
   if (outputPlan.status !== "active") throw new Error("Only active output plans can be voiced");
+  if (outputPlan.timeline.audio.voiceoverMode === "original") {
+    return { outputPlan, queuedNarrationIds: [] };
+  }
 
   const explicitNarrationIds = normalizeNarrationIds(outputPlan, request.narrationIds);
   const adapter = deps.adapter ?? configuredVoiceoverAdapter();

@@ -258,13 +258,18 @@ function projectVariant(
     cursorMs += Math.max(0, clip.endMs - clip.startMs);
     clipBounds.set(clip.id, { startMs, endMs: cursorMs });
   }
+  const continuousNarrationEndMs = timeline.audio.voiceoverMode === "commentary"
+    ? Math.round(cursorMs * 0.65)
+    : cursorMs;
   const subtitles = variant.subtitles.map((item) => {
     const bounds = item.clipId ? clipBounds.get(item.clipId) : undefined;
     return bounds ? { ...clone(item), ...bounds } : clone(item);
   });
   const narration = variant.narration.map((item) => {
     const bounds = item.clipId ? clipBounds.get(item.clipId) : undefined;
-    const nextBounds = bounds ?? (variant.narration.length === 1 ? { startMs: 0, endMs: cursorMs } : null);
+    const nextBounds = bounds ?? (variant.narration.length === 1
+      ? { startMs: 0, endMs: continuousNarrationEndMs }
+      : null);
     if (!nextBounds) return clone(item);
     const timingChanged = item.startMs !== nextBounds.startMs || item.endMs !== nextBounds.endMs;
     return {
@@ -613,7 +618,7 @@ export function createOutputPlansForCampaign(campaign: CampaignPlan) {
     const clips = output.timeline.map((clip): OutputTimelineClip => ({
       ...clone(clip), id: clip.candidateId, enabled: true,
     }));
-    const narrationCues = output.narration ?? [];
+    const narrationCues = output.voiceoverMode === "original" ? [] : output.narration ?? [];
     const draftByCandidate = new Map(narrationCues.map((item) => [item.candidateId, item.text.trim()]));
     const narrationFailed = output.narrationGeneration?.status === "failed";
     let outputCursorMs = 0;

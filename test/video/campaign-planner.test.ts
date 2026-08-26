@@ -70,12 +70,19 @@ beforeEach(() => {
   __resetEvidenceStoreForTests();
 });
 
-function arrange(outputCount: 1 | 2 | 3 = 2, outputLanguage: "zh-CN" | "en-US" = "zh-CN") {
+function arrange(
+  outputCount: 1 | 2 | 3 = 2,
+  outputLanguage: "zh-CN" | "en-US" = "zh-CN",
+  contentType: CreateVideoPortraitInput["contentIdentity"]["contentType"] = "game",
+  objective: "growth" | "education" = "growth",
+) {
   const job = createVideoOpsJob({ sourceAssetIds: ["video_asset_1"] });
-  const portrait = createVideoPortrait(portraitInput(job.id));
+  const input = portraitInput(job.id);
+  input.contentIdentity.contentType = contentType;
+  const portrait = createVideoPortrait(input);
   confirmVideoPortrait(portrait.id);
   const brief = createCreativeBrief({
-    jobId: job.id, videoPortraitId: portrait.id, objective: "growth", targetPlatforms: ["douyin", "tiktok"],
+    jobId: job.id, videoPortraitId: portrait.id, objective, targetPlatforms: ["douyin", "tiktok"],
     outputLanguage,
     outputCount, focusPoints: ["emotion", "skill"], durationRangeMs: { min: 8_000, max: 30_000 }, maxCrossOutputOverlap: 0.65,
     audience: "想提升残局判断的竞技玩家", tone: "有悬念、紧凑、可信", cta: "关注后继续学习残局思路",
@@ -311,7 +318,6 @@ describe("campaign planner", () => {
 
     for (const output of campaign.outputs) {
       const script = output.narration!.map((item) => item.text).join("");
-      expect(script).toContain(brief.cta);
       expect(script).toContain("Valorant");
       expect(script).not.toMatch(/关键价值|完成承接|自然承接|价值推进|支撑表达|眼前变化/);
       for (const clip of output.timeline) {
@@ -322,7 +328,7 @@ describe("campaign planner", () => {
         expect(clip.sourceAssetId).toBe("video_asset_1");
       }
       expect(output.narration!.map((item) => item.candidateId)).toEqual(
-        output.timeline.map((clip) => clip.candidateId),
+        [output.timeline[0]!.candidateId],
       );
     }
     expect(campaign.outputs[0]!.narration).not.toEqual(campaign.outputs[1]!.narration);
@@ -400,7 +406,7 @@ describe("campaign planner", () => {
         },
       });
       expect(output.timeline.length).toBeGreaterThan(0);
-      expect(output.narration).toHaveLength(output.timeline.length);
+      expect(output.narration).toHaveLength(1);
       expect(output.narration!.every((item) => output.timeline.some((clip) => clip.candidateId === item.candidateId))).toBe(true);
       expect(output.narration!.every((item) => /[\u4e00-\u9fff]/.test(item.text))).toBe(true);
       expect(output.timeline[0]).toMatchObject({
@@ -413,6 +419,27 @@ describe("campaign planner", () => {
     expect(campaign.degradedReasons).toContain("llm_unavailable_deterministic_campaign");
     expect(getCampaignPlan(campaign.id)?.outputs).toHaveLength(2);
     expect(listCampaignPlans({ jobId: job.id })[0]?.id).toBe(campaign.id);
+  });
+
+  test("keeps trusted knowledge audio original without generating narration", async () => {
+    const { job, portrait, brief } = arrange(1, "zh-CN", "knowledge", "education");
+    const narrate = vi.fn();
+
+    const campaign = await planCampaign(
+      { jobId: job.id, videoPortraitId: portrait.id, creativeBriefId: brief.id },
+      { strategize: async () => null, narrate },
+    );
+
+    expect(campaign.status).toBe("ready");
+    expect(campaign.outputs[0]).toMatchObject({
+      voiceoverMode: "original",
+      narration: [],
+      fullNarration: "",
+      originalVolume: 1,
+      voiceoverVolume: 0,
+    });
+    expect(narrate).not.toHaveBeenCalled();
+    expect(listOutputPlans({ campaignId: campaign.id })[0]?.timeline.narration).toEqual([]);
   });
 
   test("uses the operating brief language for narration and the default voice", async () => {
@@ -463,7 +490,6 @@ describe("campaign planner", () => {
     expect(campaign.outputs[0]).toMatchObject({ angle: "残局决策拆解", caption: "残局不是只看枪法" });
     expect(campaign.outputs[0]!.narration).toEqual([
       { candidateId: campaign.outputs[0]!.timeline[0]!.candidateId, text: "先看残局里的这次判断，如何改变后续操作空间。" },
-      { candidateId: campaign.outputs[0]!.timeline[1]!.candidateId, text: `随后的操作把判断落实为可复盘的过程。${brief.cta}。` },
     ]);
     expect(campaign.outputs[0]!.timeline[0]!.sourceAssetId).toBe("video_asset_1");
   });
@@ -563,9 +589,8 @@ describe("campaign planner", () => {
 
     expect(output.timeline.every((clip) => clip.role !== "proof" && clip.role !== "payoff")).toBe(true);
     expect(output.narration!.map((item) => item.candidateId)).toEqual(
-      output.timeline.map((clip) => clip.candidateId),
+      [output.timeline[0]!.candidateId],
     );
-    expect(output.narration!.at(-1)!.text).toContain(brief.cta);
     expect(script).not.toMatch(/证明|回应|结果已验证|得到验证|可验证的结果|关键价值|完成承接|自然承接/);
   });
 

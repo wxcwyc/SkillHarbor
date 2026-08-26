@@ -104,6 +104,7 @@ function fingerprint(request: RenderRequest, voiceoverKey: string) {
 }
 
 function renderVoiceoverKey(outputPlan: OutputPlan, adapter?: VoiceoverAdapter) {
+  if (outputPlan.timeline.audio.voiceoverMode === "original") return "none";
   const ready = outputPlan.timeline.narration
     .filter((item) => item.voiceover?.status === "ready" && item.voiceover.storagePath)
     .map((item) => ({
@@ -168,9 +169,14 @@ async function executeJob(renderId: string, deps: RenderServiceDeps) {
     const outputPath = join(workDir, "output.mp4");
     if (outputPlan.timeline.audio.bgm) await assertSafeBgmSource(outputPlan.timeline.audio.bgm.url);
     let voiceoverArtifacts: VoiceoverArtifact[] = [];
-    let renderOutputPlan = outputPlan;
+    const originalAudioOnly = outputPlan.timeline.audio.voiceoverMode === "original";
+    let renderOutputPlan = originalAudioOnly
+      ? { ...outputPlan, timeline: { ...outputPlan.timeline, narration: [], subtitles: [] } }
+      : outputPlan;
     const enabledClipIds = new Set(outputPlan.timeline.clips.filter((clip) => clip.enabled).map((clip) => clip.id));
-    const activeNarration = outputPlan.timeline.narration.filter((item) => !item.clipId || enabledClipIds.has(item.clipId));
+    const activeNarration = originalAudioOnly
+      ? []
+      : outputPlan.timeline.narration.filter((item) => !item.clipId || enabledClipIds.has(item.clipId));
     if (activeNarration.length > 0) {
       const missingNarration = activeNarration.filter((item) => item.voiceover?.status !== "ready" || !item.voiceover.storagePath);
       let degradedReason: string | undefined;

@@ -214,11 +214,13 @@ export function buildOutputPlanFfmpegRenderPlan(input: BuildOutputPlanRenderInpu
   const subtitles = narrationCaptions(input.outputPlan).filter((item) => !item.clipId || enabledClipIds.has(item.clipId));
   const hasSubtitles = subtitles.length > 0;
   const bgm = input.outputPlan.timeline.audio.bgm;
-  const voiceovers = input.outputPlan.timeline.narration.filter((item) =>
+  const voiceovers = input.outputPlan.timeline.audio.voiceoverMode === "original"
+    ? []
+    : input.outputPlan.timeline.narration.filter((item) =>
     (!item.clipId || enabledClipIds.has(item.clipId)) &&
     item.voiceover?.status === "ready" &&
     item.voiceover.storagePath
-  );
+    );
   const needsPostProcess = Boolean(bgm || voiceovers.length || (hasSubtitles && input.subtitleMode === "burn_in"));
   const joinedPath = needsPostProcess ? join(input.workDir, "joined.mp4") : input.outputPath;
   commands.push({

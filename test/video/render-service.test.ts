@@ -30,6 +30,39 @@ beforeEach(() => {
 });
 
 describe("render service", () => {
+  test("renders original-audio mode without invoking or mixing AI voiceover", async () => {
+    const plan = arrangeOutputPlan();
+    const original = updateOutputPlan(plan.id, plan.revision, {
+      timeline: {
+        ...plan.timeline,
+        audio: { ...plan.timeline.audio, voiceoverMode: "original", originalVolume: 1, voiceoverVolume: 0 },
+      },
+    })!;
+    const tasks: Array<() => Promise<void>> = [];
+    const synthesize = vi.fn();
+    const executeRender = vi.fn().mockResolvedValue({ outputPath: "/data/original.mp4" });
+
+    const result = requestOutputPlanRender(
+      { outputPlanId: original.id, expectedRevision: original.revision, aspectRatio: "16:9", subtitleMode: "burn_in" },
+      {
+        schedule: (task) => tasks.push(task),
+        resolveSourcePath: () => "/data/input.mp4",
+        voiceoverAdapter: { id: "test-tts", synthesize },
+        executeRender,
+        inspectArtifact: async () => ({ sizeBytes: 1234, durationMs: 5_000, width: 1920, height: 1080 }),
+      },
+    );
+    await tasks[0]!();
+
+    expect(synthesize).not.toHaveBeenCalled();
+    expect(executeRender).toHaveBeenCalledWith(expect.objectContaining({
+      outputPlan: expect.objectContaining({
+        timeline: expect.objectContaining({ narration: [], subtitles: [] }),
+      }),
+    }));
+    expect(getRenderJob(result.job.id)).toMatchObject({ status: "completed" });
+  });
+
   test("renders the exact output plan revision and persists a downloadable artifact", async () => {
     const plan = arrangeOutputPlan();
     let scheduled: (() => Promise<void>) | undefined;

@@ -489,6 +489,21 @@ async function attachNarration(
         objective: brief.objective,
         language: outputLanguage,
       });
+      if (policy.mode === "original") {
+        return {
+          language: outputLanguage,
+          narration: [],
+          fullNarration: "",
+          narrationGeneration: {
+            status: "succeeded",
+            mode: "deterministic",
+            promptVersion: CAMPAIGN_NARRATION_PROMPT_VERSION,
+            attemptCount: 0,
+            validationErrors: [],
+          },
+          voice: policy.voice,
+        };
+      }
       const supplied = outputLanguage === brief.outputLanguage ? output.narration ?? [] : [];
       const suppliedValidation = validateCampaignNarration({
         narration: supplied,
@@ -499,10 +514,13 @@ async function attachNarration(
         outputLanguage,
       });
       if (suppliedValidation.ok) {
+        const narration = policy.mode === "commentary" ? supplied.slice(0, 1) : supplied;
         return {
           language: outputLanguage,
-          narration: supplied,
-          fullNarration: output.fullNarration?.trim() || supplied.map((item) => item.text.trim()).join(""),
+          narration,
+          fullNarration: policy.mode === "commentary"
+            ? narration[0]?.text.trim() ?? ""
+            : output.fullNarration?.trim() || narration.map((item) => item.text.trim()).join(""),
           narrationGeneration: output.narrationGeneration ?? {
             status: "succeeded",
             mode: "llm",
@@ -522,10 +540,15 @@ async function attachNarration(
         outputLanguage,
       }, writer);
       if (generated.degradedReason) degradedReasons.push(generated.degradedReason);
+      const narration = policy.mode === "commentary"
+        ? generated.narration.slice(0, 1)
+        : generated.narration;
       return {
         language: outputLanguage,
-        narration: generated.narration,
-        fullNarration: generated.fullNarration,
+        narration,
+        fullNarration: policy.mode === "commentary"
+          ? narration[0]?.text.trim() ?? ""
+          : generated.fullNarration,
         narrationGeneration: {
           status: generated.mode === "failed"
             ? "failed"

@@ -178,6 +178,7 @@ describe("output plan store", () => {
         objective: "growth",
       },
     });
+    expect(plan?.timeline.narration[0]).toMatchObject({ startMs: 0, endMs: 6_500 });
   });
 
   test("persists both narration languages and projects the primary language onto the timeline", () => {

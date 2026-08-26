@@ -69,6 +69,26 @@ beforeEach(() => {
 });
 
 describe("voiceover generation", () => {
+  test("does not queue or synthesize voiceover for original-audio plans", () => {
+    const input = campaign();
+    input.outputs[0]!.voiceoverMode = "original";
+    input.outputs[0]!.originalVolume = 1;
+    input.outputs[0]!.voiceoverVolume = 0;
+    const plan = createOutputPlansForCampaign(input)[0]!;
+    const schedule = vi.fn();
+    const synthesize = vi.fn();
+
+    const queued = queueOutputPlanVoiceovers(
+      { outputPlanId: plan.id, expectedRevision: plan.revision },
+      { schedule, adapter: { id: "test-tts", synthesize } },
+    );
+
+    expect(plan.timeline.narration).toEqual([]);
+    expect(queued.queuedNarrationIds).toEqual([]);
+    expect(schedule).not.toHaveBeenCalled();
+    expect(synthesize).not.toHaveBeenCalled();
+  });
+
   test("synthesizes one continuous voiceover for a composed output with multiple clips", async () => {
     const input = campaign();
     input.outputs[0]!.timeline.push({

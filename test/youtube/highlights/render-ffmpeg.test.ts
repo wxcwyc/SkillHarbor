@@ -143,4 +143,21 @@ describe("buildFfmpegRenderPlan", () => {
     expect(horizontalAss?.content).toContain("PlayResY: 1080");
     expect(horizontalAss?.content).toContain("Style: Default,Arial,42,&H0066E0FF");
   });
+
+  it("ignores persisted voiceover artifacts when the plan uses original audio", () => {
+    const outputPlan = {
+      id: "output_original", campaignId: "campaign_1", campaignVersion: 1, jobId: "job_1", revision: 1, schemaVersion: 1, status: "active",
+      sourceAssetIds: ["asset_a"], angle: "教学", hypothesis: "保留讲解", targetPlatform: "youtube", hook: "", storyline: [], caption: "", cta: "", riskNotes: [], diversityNotes: [],
+      activeLanguage: "zh-CN", narrationVariants: {},
+      timeline: { schemaVersion: 1, clips: [{ id: "clip_a", candidateId: "candidate_a", sourceAssetId: "asset_a", videoPortraitId: "portrait_1", portraitTimelineUnitIds: ["unit_a"], evidenceIds: ["evidence_a"], startMs: 0, endMs: 4_000, role: "proof", title: "教学", reason: "", riskFlags: [], enabled: true }], subtitles: [], narration: [{ id: "narration_1", startMs: 0, endMs: 4_000, text: "不应混入", evidenceIds: ["evidence_a"], voiceover: { status: "ready", artifactId: "voice_1", storagePath: "/voice.mp3" } }], audio: { originalVolume: 1, voiceoverVolume: 0, voiceoverMode: "original", bgm: null } },
+      delivery: { title: "教学", description: "", tags: [], aspectRatio: "16:9", subtitleMode: "burn_in", publicationChecklist: [] },
+      createdAt: "2026-07-16T00:00:00.000Z", updatedAt: "2026-07-16T00:00:00.000Z",
+    } satisfies OutputPlan;
+
+    const renderPlan = buildOutputPlanFfmpegRenderPlan({ outputPlan, aspectRatio: "16:9", subtitleMode: "burn_in", sourcePathByAssetId: { asset_a: "/a.mp4" }, workDir: "/render-original", outputPath: "/render-original/output.mp4" });
+
+    expect(renderPlan.available).toBe(true);
+    if (!renderPlan.available) return;
+    expect(renderPlan.commands.flatMap((command) => command.args)).not.toContain("/voice.mp3");
+  });
 });
