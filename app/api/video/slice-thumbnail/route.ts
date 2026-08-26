@@ -1,19 +1,25 @@
 import { readFile } from "node:fs/promises";
 import { NextResponse } from "next/server";
 
-import { resolveSliceThumbnail } from "../../../../src/video/slice-thumbnail";
+import {
+  resolveMaterializedSegmentThumbnail,
+  resolveSliceThumbnail,
+} from "../../../../src/video/slice-thumbnail";
 
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
+  const segmentId = searchParams.get("segmentId")?.trim();
   const assetId = searchParams.get("assetId")?.trim();
   const timestampMs = Number(searchParams.get("timestampMs"));
-  if (!assetId || !Number.isFinite(timestampMs) || timestampMs < 0) {
+  if (!segmentId && (!assetId || !Number.isFinite(timestampMs) || timestampMs < 0)) {
     return NextResponse.json({ error: "Invalid slice thumbnail request" }, { status: 400 });
   }
 
-  const thumbnail = await resolveSliceThumbnail(assetId, timestampMs);
+  const thumbnail = segmentId
+    ? await resolveMaterializedSegmentThumbnail(segmentId)
+    : await resolveSliceThumbnail(assetId!, timestampMs);
   if (!thumbnail) {
     return NextResponse.json({ error: "Slice thumbnail unavailable" }, { status: 404 });
   }
