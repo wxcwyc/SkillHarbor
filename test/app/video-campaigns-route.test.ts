@@ -55,7 +55,7 @@ describe("video campaigns API", () => {
     expect((await listed.json()).campaigns[0].id).toBe(created.campaign.id);
   });
 
-  test("returns 201 even when TTS is unavailable and persists degraded output-plan voiceovers", async () => {
+  test("returns 201 without queueing TTS when trusted knowledge keeps its original audio", async () => {
     const { job, portrait, brief } = arrange();
     const route = await import("../../app/api/video/campaigns/route");
     const response = await route.POST(new Request("http://localhost/api/video/campaigns", {
@@ -68,9 +68,9 @@ describe("video campaigns API", () => {
 
     const outputPlanId = created.campaign.outputs[0].id;
     expect(response.status).toBe(201);
-    expect(getOutputPlan(outputPlanId)?.timeline.narration[0]?.voiceover).toEqual({
-      status: "degraded",
-      reason: "tts_provider_unavailable",
+    expect(getOutputPlan(outputPlanId)?.timeline).toMatchObject({
+      narration: [],
+      audio: { voiceoverMode: "original", originalVolume: 1, voiceoverVolume: 0 },
     });
   });
 });
