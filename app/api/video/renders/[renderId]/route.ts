@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { NextResponse } from "next/server";
 
 import { getRenderArtifact, getRenderJob } from "../../../../../src/video/render/store";
@@ -26,7 +27,7 @@ export async function GET(_request: Request, context: Context) {
   });
   const artifacts = (job.artifactIds ?? (job.artifactId ? [job.artifactId] : []))
     .map(getRenderArtifact)
-    .filter((item): item is NonNullable<typeof item> => Boolean(item))
+    .filter((item): item is NonNullable<typeof item> => Boolean(item?.storagePath && existsSync(item.storagePath)))
     .map(publicArtifact);
   const artifact = artifacts.find((item) => item.id === job.artifactId) ?? null;
   return NextResponse.json({ job, artifact, artifacts });

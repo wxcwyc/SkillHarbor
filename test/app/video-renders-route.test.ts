@@ -11,16 +11,21 @@ afterEach(() => rm(fixtureDir, { recursive: true, force: true }));
 
 describe("video renders API", () => {
   test("returns render status without exposing the server path", async () => {
+    await mkdir(fixtureDir, { recursive: true });
+    const outputPath = join(fixtureDir, "output.mp4");
+    const subtitlePath = join(fixtureDir, "subtitles.srt");
+    await writeFile(outputPath, "video");
+    await writeFile(subtitlePath, "subtitle");
     const job = createRenderJob({ outputPlanId: "output_api", outputPlanRevision: 3, jobId: "job_api", fingerprint: "fingerprint", aspectRatio: "9:16", subtitleMode: "burn_in", status: "completed", stage: "completed", progress: 1, retryable: false });
-    const artifact = createRenderArtifact({ kind: "video", renderId: job.id, outputPlanId: "output_api", outputPlanRevision: 3, storagePath: "/secret/output.mp4", mimeType: "video/mp4", sizeBytes: 42, durationMs: 3_000, width: 1080, height: 1920 });
-    const subtitle = createRenderArtifact({ kind: "subtitle", renderId: job.id, outputPlanId: "output_api", outputPlanRevision: 3, storagePath: "/secret/subtitles.srt", mimeType: "application/x-subrip", sizeBytes: 12, durationMs: 3_000, width: 0, height: 0 });
+    const artifact = createRenderArtifact({ kind: "video", renderId: job.id, outputPlanId: "output_api", outputPlanRevision: 3, storagePath: outputPath, mimeType: "video/mp4", sizeBytes: 42, durationMs: 3_000, width: 1080, height: 1920 });
+    const subtitle = createRenderArtifact({ kind: "subtitle", renderId: job.id, outputPlanId: "output_api", outputPlanRevision: 3, storagePath: subtitlePath, mimeType: "application/x-subrip", sizeBytes: 12, durationMs: 3_000, width: 0, height: 0 });
     updateRenderJob(job.id, { artifactId: artifact.id, artifactIds: [artifact.id, subtitle.id] });
     const route = await import("../../app/api/video/renders/[renderId]/route");
     const response = await route.GET(new Request("http://localhost"), { params: Promise.resolve({ renderId: job.id }) });
     const body = await response.json();
     expect(body).toMatchObject({ job: { id: job.id, status: "completed" }, artifact: { id: artifact.id, kind: "video", downloadUrl: `/api/video/artifacts/${artifact.id}` } });
     expect(body.artifacts).toEqual(expect.arrayContaining([expect.objectContaining({ id: subtitle.id, kind: "subtitle", downloadUrl: `/api/video/artifacts/${subtitle.id}` })]));
-    expect(JSON.stringify(body)).not.toContain("/secret/output.mp4");
+    expect(JSON.stringify(body)).not.toContain(outputPath);
   });
 
   test("serves artifact byte ranges", async () => {
@@ -47,6 +52,20 @@ describe("video renders API", () => {
 
     expect(response.status).toBe(410);
     expect(getRenderJob(job.id)).toMatchObject({ status: "failed", stage: "failed", retryable: true, error: "media_missing" });
+  });
+
+  test("does not advertise missing files as previewable render artifacts", async () => {
+    const job = createRenderJob({ outputPlanId: "output_restore_missing", outputPlanRevision: 2, jobId: "job_api", fingerprint: "restore-missing", aspectRatio: "9:16", subtitleMode: "burn_in", status: "completed", stage: "completed", progress: 1, retryable: false });
+    const artifact = createRenderArtifact({ kind: "video", renderId: job.id, outputPlanId: "output_restore_missing", outputPlanRevision: 2, storagePath: join(fixtureDir, "missing-preview.mp4"), mimeType: "video/mp4", sizeBytes: 10, durationMs: 1_000, width: 1080, height: 1920 });
+    updateRenderJob(job.id, { artifactId: artifact.id, artifactIds: [artifact.id] });
+    const route = await import("../../app/api/video/renders/[renderId]/route");
+
+    const response = await route.GET(new Request("http://localhost"), {
+      params: Promise.resolve({ renderId: job.id }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ artifact: null, artifacts: [] });
   });
 
   test("cancels a queued render through the status endpoint", async () => {
