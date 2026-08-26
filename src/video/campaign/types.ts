@@ -1,4 +1,5 @@
 import type { VideoSource } from "../types";
+import type { VoiceoverMode, VoiceoverStrategy } from "../output-plan/types";
 import type { CampaignNarrationGeneration } from "./narration";
 
 export type CampaignNarrationLanguage = "zh-CN" | "en-US";
@@ -54,6 +55,10 @@ export type CampaignOutputPlan = {
     voice: string;
     speed: number;
   };
+  voiceoverMode?: VoiceoverMode;
+  voiceoverStrategy?: VoiceoverStrategy;
+  originalVolume?: number;
+  voiceoverVolume?: number;
   caption: string;
   cta: string;
   riskNotes: string[];

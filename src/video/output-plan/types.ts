@@ -1,4 +1,4 @@
-import type { VideoSource } from "../types";
+import type { VideoContentType, VideoObjective, VideoSource } from "../types";
 import type { CampaignNarrationGeneration } from "../campaign/narration";
 
 export type OutputLanguage = "zh-CN" | "en-US";
@@ -52,9 +52,21 @@ export type NarrationItem = {
   voiceover?: NarrationVoiceover;
 };
 
+export type VoiceoverMode = "original" | "commentary" | "replacement";
+
+export type VoiceoverStrategy = {
+  source: "system" | "user_override";
+  version: string;
+  contentType: VideoContentType;
+  objective: VideoObjective;
+  reason: string;
+};
+
 export type OutputAudioSettings = {
   originalVolume: number;
   voiceoverVolume: number;
+  voiceoverMode?: VoiceoverMode;
+  voiceoverStrategy?: VoiceoverStrategy;
   voice?: {
     language: "zh-CN" | "en-US";
     voice: string;
