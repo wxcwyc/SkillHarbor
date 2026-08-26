@@ -11,6 +11,7 @@ import {
   trimClip,
   updateAudio,
   updateNarration,
+  updateVoiceoverMode,
 } from "../../src/ui/clip/output-plan-editor-state";
 import type { OutputTimelineV1 } from "../../src/video/output-plan/types";
 
@@ -77,8 +78,11 @@ describe("output plan editor state", () => {
   test("adds editable subtitles and persists bounded audio controls", () => {
     let next = addSubtitle(timeline(), { startMs: 1_000, endMs: 4_000, text: "关键操作", stylePreset: "emphasis" });
     expect(next.subtitles[0]).toMatchObject({ text: "关键操作", stylePreset: "emphasis" });
+    next.audio.voiceoverMode = "commentary";
+    next.audio.voiceoverStrategy = { source: "system", version: "voiceover-policy-v1", contentType: "game", objective: "growth", reason: "游戏短评" };
     next = updateAudio(next, { originalVolume: 0.7, bgm: { url: "https://cdn.example.com/bgm.mp3", volume: 0.3, startMs: 0, endMs: 16_000, fadeInMs: 500, fadeOutMs: 800 } });
     expect(next.audio).toMatchObject({ originalVolume: 0.7, bgm: { volume: 0.3, fadeOutMs: 800 } });
+    expect(next.audio).toMatchObject({ voiceoverMode: "commentary", voiceoverStrategy: { source: "system" } });
   });
 
   test("adds and edits evidence-backed narration without losing provenance", () => {
@@ -88,6 +92,25 @@ describe("output plan editor state", () => {
     next = updateNarration(next, id, { text: "关键操作完成反转" });
     expect(next.narration[0]?.text).toBe("关键操作完成反转");
     expect(deleteNarration(next, id).narration).toEqual([]);
+  });
+
+  test("marks manual voiceover mode changes as user overrides with safe mix defaults", () => {
+    const value = timeline();
+    value.audio.voiceoverStrategy = { source: "system", version: "voiceover-policy-v1", contentType: "game", objective: "growth", reason: "系统推荐" };
+    value.narration = [{ id: "narration_1", startMs: 0, endMs: 5_000, text: "短评", evidenceIds: ["evidence_1"] }];
+
+    const commentary = updateVoiceoverMode(value, "commentary");
+    expect(commentary.audio).toMatchObject({
+      voiceoverMode: "commentary",
+      originalVolume: 0.8,
+      voiceoverVolume: 0.9,
+      voiceoverStrategy: { source: "user_override", contentType: "game", objective: "growth" },
+    });
+
+    const original = updateVoiceoverMode(value, "original");
+    expect(original.audio).toMatchObject({ voiceoverMode: "original", originalVolume: 1, voiceoverVolume: 0 });
+    expect(original.narration).toEqual([]);
+    expect(original.subtitles).toEqual([]);
   });
 
   test("keeps one continuous narration across the composed duration and realigns subtitle cues after editing", () => {

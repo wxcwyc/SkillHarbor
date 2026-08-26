@@ -49,6 +49,7 @@ import {
   updateAudio,
   updateNarration,
   updateSubtitle,
+  updateVoiceoverMode,
 } from "./output-plan-editor-state";
 
 declare global {
@@ -1841,6 +1842,13 @@ export function VideoEditor({
     }
   }, [persistOutputPlan, requestVoiceoverGeneration, syncOutputPlanState]);
 
+  const changeVoiceoverMode = useCallback((mode: OutputPlan["timeline"]["audio"]["voiceoverMode"]) => {
+    const current = outputPlanRef.current;
+    if (!current || !mode) return;
+    applyOutputTimeline(updateVoiceoverMode(current.timeline, mode));
+    if (mode !== "original") queueMicrotask(() => void rewriteNarration());
+  }, [applyOutputTimeline, rewriteNarration]);
+
   const regeneratePublication = useCallback(async () => {
     setPublicationGenerationBusy(true);
     setGenerateError(null);
@@ -2772,6 +2780,7 @@ export function VideoEditor({
             )}
             onDeleteNarration={(id) => applyOutputTimeline(deleteNarration(outputPlanRef.current!.timeline, id))}
             onVoiceoverVolumeChange={(value) => applyOutputTimeline(updateAudio(outputPlanRef.current!.timeline, { voiceoverVolume: value }))}
+            onVoiceoverModeChange={changeVoiceoverMode}
             onLanguageChange={(value) => void switchOutputLanguage(value)}
             languageSwitchBusy={languageSwitchBusy}
             onVoiceSettingsChange={(value) => {

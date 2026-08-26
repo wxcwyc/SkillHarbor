@@ -91,6 +91,7 @@ function props(tab: "AI 配音" | "解说字幕" | "BGM" | "画面") {
     onUpdateNarration: vi.fn(),
     onDeleteNarration: vi.fn(),
     onVoiceoverVolumeChange: vi.fn(),
+    onVoiceoverModeChange: vi.fn(),
     onLanguageChange: vi.fn(),
     languageSwitchBusy: false,
     onVoiceSettingsChange: vi.fn(),
@@ -174,6 +175,44 @@ describe("VideoEditorOutputPanel", () => {
     expect(value.onVoiceSettingsChange).toHaveBeenCalledWith(expect.objectContaining({ speed: 1.25 }));
     expect(screen.getByRole("option", { name: "Marin（官方推荐）" })).toHaveValue("marin");
     expect(screen.getByRole("option", { name: "Cedar（官方推荐）" })).toHaveValue("cedar");
+  });
+
+  test("shows the recommended voiceover strategy and allows a manual mode override", () => {
+    const value = props("AI 配音");
+    value.plan.timeline.audio.voiceoverMode = "commentary";
+    value.plan.timeline.audio.voiceoverStrategy = {
+      source: "system",
+      version: "voiceover-policy-v1",
+      contentType: "game",
+      objective: "growth",
+      reason: "根据 game 内容类型推荐",
+    };
+    render(<VideoEditorOutputPanel {...value} />);
+
+    expect(screen.getByText("系统推荐")).toBeInTheDocument();
+    expect(screen.getByText("根据 game 内容类型推荐")).toBeInTheDocument();
+    expect(screen.getByText("短评配音会在前半段结束，其余部分保留原声。")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("配音方式"), { target: { value: "replacement" } });
+    expect(value.onVoiceoverModeChange).toHaveBeenCalledWith("replacement");
+  });
+
+  test("disables AI-only controls when the plan keeps original audio", () => {
+    const value = props("AI 配音");
+    value.plan.timeline.audio.voiceoverMode = "original";
+    value.plan.timeline.audio.voiceoverStrategy = {
+      source: "user_override",
+      version: "voiceover-policy-v1",
+      contentType: "knowledge",
+      objective: "education",
+      reason: "用户选择保留原声",
+    };
+    render(<VideoEditorOutputPanel {...value} />);
+
+    expect(screen.getByText("人工设置")).toBeInTheDocument();
+    expect(screen.getByText("当前保留素材原声，不会调用 AI 配音服务。")).toBeInTheDocument();
+    expect(screen.getByLabelText("配音音色")).toBeDisabled();
+    expect(screen.getByLabelText("配音速度")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "重新生成全部" })).not.toBeInTheDocument();
   });
 
   test("disables a narration language whose generation failed", () => {

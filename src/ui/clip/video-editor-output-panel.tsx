@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 
-import type { NarrationItem, OutputLanguage, OutputPlan } from "../../video/output-plan/types";
+import type { NarrationItem, OutputLanguage, OutputPlan, VoiceoverMode } from "../../video/output-plan/types";
 import type { InspectorPanelTab } from "./video-editor-inspector";
 
 type Props = {
@@ -25,6 +25,7 @@ type Props = {
   onUpdateNarration: (id: string, text: string) => void;
   onDeleteNarration: (id: string) => void;
   onVoiceoverVolumeChange: (value: number) => void;
+  onVoiceoverModeChange: (value: VoiceoverMode) => void;
   onLanguageChange: (value: OutputLanguage) => void;
   languageSwitchBusy: boolean;
   onVoiceSettingsChange: (value: NonNullable<OutputPlan["timeline"]["audio"]["voice"]>) => void;
@@ -263,22 +264,41 @@ export function VideoEditorOutputPanel(props: Props) {
 
   if (props.tab === "AI 配音") {
     const voice = plan.timeline.audio.voice ?? { language: "zh-CN" as const, voice: "alloy", speed: 1 };
+    const voiceoverMode = plan.timeline.audio.voiceoverMode
+      ?? (plan.timeline.narration.length || Object.values(plan.narrationVariants ?? {}).some(Boolean)
+        ? "replacement"
+        : "original");
+    const voiceoverDisabled = voiceoverMode === "original";
+    const strategy = plan.timeline.audio.voiceoverStrategy;
     const activeLanguage = plan.activeLanguage ?? voice.language;
     const narrationVariants = plan.narrationVariants ?? { [activeLanguage]: { language: activeLanguage } };
     return (
       <section className="videoops-property-panel" aria-label="AI 配音设置">
         <div className="videoops-property-heading">
           <span>语音合成</span>
-          <strong>AI 配音</strong>
-          <small>整条成片只生成一条连续配音</small>
+          <strong>{strategy?.source === "user_override" ? "人工设置" : "系统推荐"}</strong>
+          <small>{strategy?.reason ?? "根据旁白轨状态选择配音方式"}</small>
         </div>
+        <label>
+          配音方式
+          <select aria-label="配音方式" value={voiceoverMode} onChange={(event) => props.onVoiceoverModeChange(event.target.value as VoiceoverMode)}>
+            <option value="original">保留原声</option>
+            <option value="commentary">短评配音</option>
+            <option value="replacement">连续配音</option>
+          </select>
+        </label>
+        <p>{voiceoverMode === "original"
+          ? "当前保留素材原声，不会调用 AI 配音服务。"
+          : voiceoverMode === "commentary"
+            ? "短评配音会在前半段结束，其余部分保留原声。"
+            : "连续配音覆盖主要成片时长，素材原声作为背景。"}</p>
         <div className="videoops-property-row">
           <label>
             配音语言
             <select
               aria-label="配音语言"
               value={activeLanguage}
-              disabled={props.languageSwitchBusy}
+              disabled={voiceoverDisabled || props.languageSwitchBusy}
               onChange={(event) => props.onLanguageChange(event.target.value as OutputLanguage)}
             >
               <option value="zh-CN" disabled={!narrationVariantAvailable(narrationVariants["zh-CN"])}>中文</option>
@@ -287,7 +307,7 @@ export function VideoEditorOutputPanel(props: Props) {
           </label>
           <label>
             配音音色
-            <select aria-label="配音音色" value={voice.voice} onChange={(event) => props.onVoiceSettingsChange({ ...voice, voice: event.target.value })}>
+            <select aria-label="配音音色" disabled={voiceoverDisabled} value={voice.voice} onChange={(event) => props.onVoiceSettingsChange({ ...voice, voice: event.target.value })}>
               <option value="marin">Marin（官方推荐）</option>
               <option value="cedar">Cedar（官方推荐）</option>
               <option value="alloy">Alloy</option>
@@ -300,13 +320,13 @@ export function VideoEditorOutputPanel(props: Props) {
         </div>
         <label>
           配音速度 {voice.speed.toFixed(2)}x
-          <input aria-label="配音速度" type="range" min={0.5} max={2} step={0.05} value={voice.speed} onChange={(event) => props.onVoiceSettingsChange({ ...voice, speed: Number(event.target.value) })} />
+          <input aria-label="配音速度" disabled={voiceoverDisabled} type="range" min={0.5} max={2} step={0.05} value={voice.speed} onChange={(event) => props.onVoiceSettingsChange({ ...voice, speed: Number(event.target.value) })} />
         </label>
         <label>
           配音音量 {Math.round(plan.timeline.audio.voiceoverVolume * 100)}%
-          <input aria-label="配音音量" type="range" min={0} max={1} step={0.05} value={plan.timeline.audio.voiceoverVolume} onChange={(event) => props.onVoiceoverVolumeChange(Number(event.target.value))} />
+          <input aria-label="配音音量" disabled={voiceoverDisabled} type="range" min={0} max={1} step={0.05} value={plan.timeline.audio.voiceoverVolume} onChange={(event) => props.onVoiceoverVolumeChange(Number(event.target.value))} />
         </label>
-        {plan.timeline.narration.length ? (
+        {!voiceoverDisabled && plan.timeline.narration.length ? (
           <>
             <div className="videoops-property-actions">
               <button type="button" onClick={props.onRetryAllVoiceovers}>重新生成全部</button>
@@ -343,7 +363,7 @@ export function VideoEditorOutputPanel(props: Props) {
               );
             })}
           </>
-        ) : <p>请先生成或添加解说字幕。</p>}
+        ) : !voiceoverDisabled ? <p>正在生成当前配音方式所需的解说字幕。</p> : null}
         {previewUrl ? <audio aria-label="AI 配音试听" controls autoPlay src={previewUrl} /> : null}
         {previewState === "error" ? <p>试听生成失败，请检查 TTS 配置后重试。</p> : null}
       </section>

@@ -1,4 +1,4 @@
-import type { NarrationItem, OutputAudioSettings, OutputSubtitle, OutputTimelineV1 } from "../../video/output-plan/types";
+import type { NarrationItem, OutputAudioSettings, OutputSubtitle, OutputTimelineV1, VoiceoverMode } from "../../video/output-plan/types";
 
 function clone(timeline: OutputTimelineV1) {
   return structuredClone(timeline);
@@ -171,8 +171,38 @@ export function updateAudio(timeline: OutputTimelineV1, update: Partial<OutputAu
   next.audio = {
     originalVolume: update.originalVolume ?? next.audio.originalVolume,
     voiceoverVolume: update.voiceoverVolume ?? next.audio.voiceoverVolume,
+    voiceoverMode: update.voiceoverMode ?? next.audio.voiceoverMode,
+    voiceoverStrategy: update.voiceoverStrategy === undefined
+      ? next.audio.voiceoverStrategy
+      : structuredClone(update.voiceoverStrategy),
     voice: update.voice === undefined ? next.audio.voice : structuredClone(update.voice),
     bgm: update.bgm === undefined ? next.audio.bgm : structuredClone(update.bgm),
   };
+  return next;
+}
+
+export function updateVoiceoverMode(timeline: OutputTimelineV1, mode: VoiceoverMode) {
+  const next = clone(timeline);
+  const currentStrategy = next.audio.voiceoverStrategy;
+  next.audio.voiceoverMode = mode;
+  next.audio.voiceoverStrategy = {
+    source: "user_override",
+    version: currentStrategy?.version ?? "voiceover-policy-v1",
+    contentType: currentStrategy?.contentType ?? "unknown",
+    objective: currentStrategy?.objective ?? "growth",
+    reason: `用户在成片编辑中选择${mode === "original" ? "保留原声" : mode === "commentary" ? "短评配音" : "连续配音"}`,
+  };
+  if (mode === "original") {
+    next.audio.originalVolume = 1;
+    next.audio.voiceoverVolume = 0;
+    next.subtitles = [];
+    next.narration = [];
+  } else if (mode === "commentary") {
+    next.audio.originalVolume = 0.8;
+    next.audio.voiceoverVolume = 0.9;
+  } else {
+    next.audio.originalVolume = 0.2;
+    next.audio.voiceoverVolume = 1;
+  }
   return next;
 }

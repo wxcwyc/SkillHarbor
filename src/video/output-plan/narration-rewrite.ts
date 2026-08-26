@@ -79,6 +79,20 @@ export async function rewriteOutputPlanNarration(
     throw new Error("Switch the output language before rewriting narration");
   }
   const language = outputPlan.activeLanguage;
+  const voiceoverMode = outputPlan.timeline.audio.voiceoverMode
+    ?? (outputPlan.timeline.narration.length ? "replacement" : "original");
+
+  if (voiceoverMode === "original") {
+    const updated = updateOutputPlan(outputPlan.id, expectedRevision, {
+      timeline: { ...outputPlan.timeline, subtitles: [], narration: [] },
+    });
+    if (!updated) throw new Error("Output plan not found");
+    return {
+      outputPlan: updated,
+      mode: "deterministic" as const,
+      validationErrors: [],
+    };
+  }
 
   const result = await generateCampaignNarration({
     candidates,
@@ -111,10 +125,16 @@ export async function rewriteOutputPlanNarration(
     };
   }
 
+  const narrationDraft = voiceoverMode === "commentary"
+    ? result.narration.slice(0, 1)
+    : result.narration;
+  const narrationCandidates = voiceoverMode === "commentary"
+    ? candidates.slice(0, 1)
+    : candidates;
   let cursorMs = 0;
   const languageKey = language.replace("-", "_");
-  const subtitles = result.narration.map((item, index) => {
-    const candidate = candidates[index]!;
+  const subtitles = narrationDraft.map((item, index) => {
+    const candidate = narrationCandidates[index]!;
     const durationMs = candidate.endMs - candidate.startMs;
     const startMs = cursorMs;
     const endMs = startMs + durationMs;
@@ -128,12 +148,22 @@ export async function rewriteOutputPlanNarration(
       stylePreset: outputPlan.timeline.subtitleStyle?.preset ?? "clean" as const,
     };
   });
+  const totalDurationMs = candidates.reduce(
+    (sum, candidate) => sum + candidate.endMs - candidate.startMs,
+    0,
+  );
+  const narrationEndMs = voiceoverMode === "commentary"
+    ? Math.round(totalDurationMs * 0.65)
+    : cursorMs;
+  const fullNarration = voiceoverMode === "commentary"
+    ? narrationDraft[0]?.text.trim() ?? ""
+    : result.fullNarration;
   const narration = [{
     id: `narration_full_${outputPlan.id}_${languageKey}`,
     startMs: 0,
-    endMs: cursorMs,
-    text: result.fullNarration,
-    evidenceIds: [...new Set(candidates.flatMap((candidate) => candidate.evidenceIds))],
+    endMs: narrationEndMs,
+    text: fullNarration,
+    evidenceIds: [...new Set(narrationCandidates.flatMap((candidate) => candidate.evidenceIds))],
     voiceover: { status: "queued" as const },
   }];
 
