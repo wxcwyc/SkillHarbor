@@ -39,4 +39,27 @@ describe("SlicePreviewList", () => {
 
     expect(onSelect).toHaveBeenCalledWith(item);
   });
+
+  test("uses the materialized thumbnail and returns its local preview", () => {
+    const onSelect = vi.fn();
+    const materializedItem = {
+      ...item,
+      thumbnailUrl: "/api/video/slice-thumbnail?segmentId=segment_1",
+      materializationStatusLabel: "已完成",
+      materializedPreview: {
+        segmentId: "segment_1",
+        playbackUrl: "/api/video/materialized-segments/segment_1",
+        thumbnailUrl: "/api/video/slice-thumbnail?segmentId=segment_1",
+        sourceStartMs: item.startMs,
+        sourceEndMs: item.endMs,
+        durationMs: item.endMs - item.startMs,
+      },
+    };
+    render(<SlicePreviewList items={[materializedItem]} onSelect={onSelect} />);
+
+    expect(screen.getByRole("presentation")).toHaveAttribute("src", materializedItem.thumbnailUrl);
+    expect(screen.getByText("已完成")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /残局反杀成功/ }));
+    expect(onSelect).toHaveBeenCalledWith(materializedItem);
+  });
 });

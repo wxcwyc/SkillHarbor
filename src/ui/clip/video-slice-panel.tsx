@@ -2,8 +2,14 @@
 
 import React, { useEffect, useRef, useState } from "react";
 
-import { SlicePreviewList } from "./slice-preview-list";
+import {
+  SlicePreviewList,
+  type MaterializedSlicePreview,
+  type SlicePreviewItem,
+} from "./slice-preview-list";
 import { uploadVideoAsset } from "./upload-video-asset";
+
+export type { MaterializedSlicePreview } from "./slice-preview-list";
 
 export type VideoSlicePanelValue = {
   id: string;
@@ -34,6 +40,9 @@ type MaterializationJobValue = {
 type MaterializedSegmentValue = {
   id: string;
   status: "queued" | "resolving" | "fetching" | "normalizing" | "validating" | "ready" | "failed" | "cancelled";
+  durationMs?: number;
+  playbackUrl?: string;
+  thumbnailUrl?: string;
   errorCode?: string;
 };
 type MaterializationResponse = {
@@ -69,7 +78,7 @@ export function VideoSlicePanel(props: {
   loadError?: string | null;
   selectedSliceId?: string;
   onSelectRange?: (range: { sourceAssetId: string; startMs: number; endMs: number }) => void;
-  onSelectSlice?: (sliceId: string) => void;
+  onSelectSlice?: (sliceId: string, preview?: MaterializedSlicePreview) => void;
   onContinue?: () => void;
   onReadyChange?: (ready: boolean) => void;
   onSlicesChange?: (slices: VideoSlicePanelValue[]) => void;
@@ -329,13 +338,14 @@ export function VideoSlicePanel(props: {
     }
   }
 
-  function selectSlice(slice: VideoSlicePanelValue) {
+  function selectSlice(slice: VideoSlicePanelValue, preview?: MaterializedSlicePreview) {
     props.onSelectRange?.({
       sourceAssetId: slice.sourceAssetId,
       startMs: slice.startMs,
       endMs: slice.endMs,
     });
-    props.onSelectSlice?.(slice.id);
+    if (preview) props.onSelectSlice?.(slice.id, preview);
+    else props.onSelectSlice?.(slice.id);
   }
 
   function renderSliceActions(slice: VideoSlicePanelValue, backup: boolean) {
@@ -438,6 +448,31 @@ export function VideoSlicePanel(props: {
     if (status === "cancelled") return "已取消";
     return "排队中";
   };
+  const previewItem = (slice: VideoSlicePanelValue): SlicePreviewItem => {
+    const segmentId = jobSliceById.get(slice.id)?.materializedSegmentId;
+    const segment = segmentId ? segmentById.get(segmentId) : undefined;
+    const materializedPreview = segmentId
+      && segment?.status === "ready"
+      && segment.playbackUrl
+      && segment.thumbnailUrl
+      ? {
+          segmentId,
+          playbackUrl: segment.playbackUrl,
+          thumbnailUrl: segment.thumbnailUrl,
+          sourceStartMs: slice.startMs,
+          sourceEndMs: slice.endMs,
+          durationMs: segment.durationMs ?? Math.max(0, slice.endMs - slice.startMs),
+        }
+      : undefined;
+    return {
+      ...slice,
+      ...(materializedPreview ? {
+        thumbnailUrl: materializedPreview.thumbnailUrl,
+        materializedPreview,
+      } : {}),
+      ...(segmentId ? { materializationStatusLabel: materializationStatusLabel(slice) } : {}),
+    };
+  };
 
   return (
     <section className="videoops-slice-panel" aria-label="内容切片">
@@ -475,11 +510,11 @@ export function VideoSlicePanel(props: {
               <p>当前没有已选片段。</p>
             ) : (
               <SlicePreviewList
-                items={selectedSlices}
+                items={selectedSlices.map(previewItem)}
                 selectedId={props.selectedSliceId}
                 onSelect={(item) => {
                   const slice = selectedSlices.find((candidate) => candidate.id === item.id);
-                  if (slice) selectSlice(slice);
+                  if (slice) selectSlice(slice, item.materializedPreview);
                 }}
                 renderActions={(item) => {
                   const slice = selectedSlices.find((candidate) => candidate.id === item.id);
@@ -498,12 +533,12 @@ export function VideoSlicePanel(props: {
               <p>当前没有备选片段。</p>
             ) : (
               <SlicePreviewList
-                items={backupSlices}
+                items={backupSlices.map(previewItem)}
                 selectedId={props.selectedSliceId}
                 itemClassName={() => "is-disabled"}
                 onSelect={(item) => {
                   const slice = backupSlices.find((candidate) => candidate.id === item.id);
-                  if (slice) selectSlice(slice);
+                  if (slice) selectSlice(slice, item.materializedPreview);
                 }}
                 renderActions={(item) => {
                   const slice = backupSlices.find((candidate) => candidate.id === item.id);

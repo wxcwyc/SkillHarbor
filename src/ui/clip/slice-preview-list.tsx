@@ -4,6 +4,15 @@ import React, { type ReactNode } from "react";
 
 import { creativeFocusLabel } from "../../video/brief/presentation";
 
+export type MaterializedSlicePreview = {
+  segmentId: string;
+  playbackUrl: string;
+  thumbnailUrl: string;
+  sourceStartMs: number;
+  sourceEndMs: number;
+  durationMs: number;
+};
+
 export type SlicePreviewItem = {
   id: string;
   sourceAssetId: string;
@@ -14,6 +23,9 @@ export type SlicePreviewItem = {
   valueDimensions?: string[];
   suggestedUses?: string[];
   enabled?: boolean;
+  thumbnailUrl?: string;
+  materializationStatusLabel?: string;
+  materializedPreview?: MaterializedSlicePreview;
 };
 
 function formatTime(ms: number) {
@@ -52,10 +64,15 @@ export function SlicePreviewList(props: {
                 <img
                   alt=""
                   loading="lazy"
-                  src={`/api/video/slice-thumbnail?assetId=${encodeURIComponent(item.sourceAssetId)}&timestampMs=${item.startMs}`}
+                  src={item.thumbnailUrl ?? `/api/video/slice-thumbnail?assetId=${encodeURIComponent(item.sourceAssetId)}&timestampMs=${item.startMs}`}
                   onError={(event) => { event.currentTarget.hidden = true; }}
                 />
                 <span>{formatTime(item.startMs)}-{formatTime(item.endMs)}</span>
+                {item.materializationStatusLabel ? (
+                  <span className="videoops-slice-materialization-status">
+                    {item.materializationStatusLabel}
+                  </span>
+                ) : null}
               </span>
               <span className="videoops-slice-preview-copy">
                 <span>{creativeFocusLabel(item.role)}</span>

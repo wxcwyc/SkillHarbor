@@ -314,18 +314,39 @@ describe("VideoSlicePanel", () => {
           status: "ready",
           slices: [{ portraitSliceId: "slice_1", materializedSegmentId: "segment-ready" }],
         },
-        segments: [{ id: "segment-ready", status: "ready" }],
+        segments: [{
+          id: "segment-ready",
+          status: "ready",
+          durationMs: 12_750,
+          playbackUrl: "/api/video/materialized-segments/segment-ready",
+          thumbnailUrl: "/api/video/slice-thumbnail?segmentId=segment-ready",
+        }],
       }), { status: 200 }));
+    const onSelectSlice = vi.fn();
 
     render(<VideoSlicePanel
       jobId="job-1"
       portraitId="portrait-1"
       slices={[selectedSlice]}
       requiresMaterialization
+      onSelectSlice={onSelectSlice}
     />);
 
     expect(await screen.findByRole("status")).toHaveTextContent("在线片段已准备完成");
     expect(screen.getByLabelText("在线片段准备状态")).toHaveTextContent("残局反杀成功：已完成");
+    expect(screen.getByRole("presentation")).toHaveAttribute(
+      "src",
+      "/api/video/slice-thumbnail?segmentId=segment-ready",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /残局反杀成功/ }));
+    expect(onSelectSlice).toHaveBeenCalledWith("slice_1", {
+      segmentId: "segment-ready",
+      playbackUrl: "/api/video/materialized-segments/segment-ready",
+      thumbnailUrl: "/api/video/slice-thumbnail?segmentId=segment-ready",
+      sourceStartMs: 10_125,
+      sourceEndMs: 22_875,
+      durationMs: 12_750,
+    });
     expect(screen.getByRole("button", { name: "确认 1 个片段，进入运营策略" })).toBeEnabled();
     expect(fetchMock).not.toHaveBeenCalledWith(
       "/api/video/materializations",
