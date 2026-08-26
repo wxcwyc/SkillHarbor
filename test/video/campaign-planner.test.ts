@@ -387,7 +387,18 @@ describe("campaign planner", () => {
     expect(campaign.outputs[0]?.hook).not.toBe(campaign.outputs[1]?.hook);
     expect(campaign.outputs[0]?.timeline[0]?.candidateId).not.toBe(campaign.outputs[1]?.timeline[0]?.candidateId);
     for (const output of campaign.outputs) {
-      expect(output.voice).toEqual({ language: "zh-CN", voice: "coral", speed: 1.08 });
+      expect(output.voice).toEqual({ language: "zh-CN", voice: "coral", speed: 1.05 });
+      expect(output).toMatchObject({
+        voiceoverMode: "commentary",
+        originalVolume: 0.85,
+        voiceoverVolume: 0.9,
+        voiceoverStrategy: {
+          source: "system",
+          version: "voiceover-policy-v1",
+          contentType: "game",
+          objective: "growth",
+        },
+      });
       expect(output.timeline.length).toBeGreaterThan(0);
       expect(output.narration).toHaveLength(output.timeline.length);
       expect(output.narration!.every((item) => output.timeline.some((clip) => clip.candidateId === item.candidateId))).toBe(true);
@@ -411,7 +422,7 @@ describe("campaign planner", () => {
       { strategize: async () => null },
     );
 
-    expect(campaign.outputs[0]?.voice).toEqual({ language: "en-US", voice: "coral", speed: 1.08 });
+    expect(campaign.outputs[0]?.voice).toEqual({ language: "en-US", voice: "coral", speed: 1.05 });
     expect(campaign.outputs[0]?.fullNarration).toMatch(/[A-Za-z]{8}/);
     expect(campaign.outputs[0]?.fullNarration).not.toMatch(/[\u3400-\u9fff]/);
   });

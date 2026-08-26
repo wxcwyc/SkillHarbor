@@ -148,6 +148,38 @@ describe("output plan store", () => {
     ]);
   });
 
+  test("persists the campaign voiceover policy into the editable audio settings", () => {
+    const value = campaign();
+    Object.assign(value.outputs[0]!, {
+      voiceoverMode: "commentary",
+      voiceoverStrategy: {
+        source: "system",
+        version: "voiceover-policy-v1",
+        contentType: "game",
+        objective: "growth",
+        reason: "游戏内容采用短评式配音",
+      },
+      originalVolume: 0.85,
+      voiceoverVolume: 0.9,
+      voice: { language: "zh-CN", voice: "coral", speed: 1.05 },
+    });
+
+    const [plan] = createOutputPlansForCampaign(value);
+
+    expect(plan?.timeline.audio).toMatchObject({
+      voiceoverMode: "commentary",
+      originalVolume: 0.85,
+      voiceoverVolume: 0.9,
+      voice: { language: "zh-CN", voice: "coral", speed: 1.05 },
+      voiceoverStrategy: {
+        source: "system",
+        version: "voiceover-policy-v1",
+        contentType: "game",
+        objective: "growth",
+      },
+    });
+  });
+
   test("persists both narration languages and projects the primary language onto the timeline", () => {
     const [plan] = createOutputPlansForCampaign(bilingualCampaign());
 
@@ -431,7 +463,24 @@ describe("output plan store", () => {
           id: "legacy_pending",
           voiceover: { status: "queued" },
         }],
+        audio: {
+          voiceoverMode: "replacement",
+          voiceoverStrategy: { source: "system", version: "voiceover-policy-legacy" },
+        },
       },
+    });
+
+    const withoutNarration = migrateOutputPlan({
+      id: "legacy_original",
+      campaignId: "campaign_old",
+      jobId: "job_old",
+      targetPlatform: "youtube",
+      timeline: { clips: [] },
+    });
+    expect(withoutNarration.timeline.audio).toMatchObject({
+      voiceoverMode: "original",
+      originalVolume: 1,
+      voiceoverVolume: 0,
     });
   });
 

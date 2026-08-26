@@ -19,6 +19,8 @@ import type {
   OutputTimelineV1,
   UpdateOutputPlanInput,
   UpdateOutputPlanVoiceoversInput,
+  VoiceoverMode,
+  VoiceoverStrategy,
 } from "./types";
 
 const STORE_PATH = videoOpsStorePath("output-plans.json");
@@ -28,6 +30,7 @@ const versions = new Map<string, OutputPlanVersion>();
 let loaded = false;
 const DEFAULT_VOICE = { language: "zh-CN" as const, voice: "alloy", speed: 1 };
 const VOICEOVER_STATUSES = new Set(["queued", "generating", "ready", "failed", "degraded"]);
+const VOICEOVER_MODES = new Set<VoiceoverMode>(["original", "commentary", "replacement"]);
 
 function clone<T>(value: T): T {
   return structuredClone(value);
@@ -54,6 +57,35 @@ function normalizeVoice(voice?: Partial<OutputPlan["timeline"]["audio"]["voice"]
     voice: typeof voiceName === "string" && voiceName.trim() ? voiceName.trim() : DEFAULT_VOICE.voice,
     speed: Number.isFinite(speed) ? Number(speed) : DEFAULT_VOICE.speed,
   };
+}
+
+function legacyVoiceoverStrategy(): VoiceoverStrategy {
+  return {
+    source: "system",
+    version: "voiceover-policy-legacy",
+    contentType: "unknown",
+    objective: "growth",
+    reason: "根据旧工程是否包含解说轨推断配音模式",
+  };
+}
+
+function normalizeVoiceoverStrategy(value: unknown): VoiceoverStrategy {
+  if (!value || typeof value !== "object") return legacyVoiceoverStrategy();
+  const strategy = value as Partial<VoiceoverStrategy>;
+  if (
+    (strategy.source !== "system" && strategy.source !== "user_override")
+    || typeof strategy.version !== "string"
+    || typeof strategy.contentType !== "string"
+    || typeof strategy.objective !== "string"
+    || typeof strategy.reason !== "string"
+  ) return legacyVoiceoverStrategy();
+  return clone(strategy as VoiceoverStrategy);
+}
+
+function normalizeVoiceoverMode(value: unknown, hasNarration: boolean): VoiceoverMode {
+  return typeof value === "string" && VOICEOVER_MODES.has(value as VoiceoverMode)
+    ? value as VoiceoverMode
+    : hasNarration ? "replacement" : "original";
 }
 
 function voiceSettingsKey(voice?: Partial<OutputPlan["timeline"]["audio"]["voice"]> | null) {
@@ -397,14 +429,24 @@ export function migrateOutputPlan(value: unknown): OutputPlan {
     audio: timelineRecord.audio && typeof timelineRecord.audio === "object"
       ? (() => {
         const rawAudio = clone(timelineRecord.audio) as Partial<OutputPlan["timeline"]["audio"]>;
+        const voiceoverMode = normalizeVoiceoverMode(rawAudio.voiceoverMode, narration.length > 0);
         return {
           originalVolume: rawAudio.originalVolume ?? 1,
-          voiceoverVolume: rawAudio.voiceoverVolume ?? 1,
+          voiceoverVolume: rawAudio.voiceoverVolume ?? (voiceoverMode === "original" ? 0 : 1),
+          voiceoverMode,
+          voiceoverStrategy: normalizeVoiceoverStrategy(rawAudio.voiceoverStrategy),
           voice: normalizeVoice(rawAudio.voice),
           bgm: rawAudio.bgm ?? null,
         };
       })()
-      : { originalVolume: 1, voiceoverVolume: 1, voice: { language: "zh-CN", voice: "alloy", speed: 1 }, bgm: null },
+      : {
+        originalVolume: 1,
+        voiceoverVolume: narration.length > 0 ? 1 : 0,
+        voiceoverMode: narration.length > 0 ? "replacement" : "original",
+        voiceoverStrategy: legacyVoiceoverStrategy(),
+        voice: { language: "zh-CN", voice: "alloy", speed: 1 },
+        bgm: null,
+      },
     subtitleStyle: subtitleStyleRecord
       ? {
         preset: subtitleStyleRecord.preset === "emphasis" || subtitleStyleRecord.preset === "minimal"
@@ -607,6 +649,13 @@ export function createOutputPlansForCampaign(campaign: CampaignPlan) {
     timeline.narration = narration;
     timeline.subtitles = narrationFailed ? [] : subtitles;
     timeline.audio.voice = output.voice ?? timeline.audio.voice;
+    timeline.audio.voiceoverMode = output.voiceoverMode ?? (narration.length > 0 ? "replacement" : "original");
+    timeline.audio.voiceoverStrategy = output.voiceoverStrategy
+      ? clone(output.voiceoverStrategy)
+      : legacyVoiceoverStrategy();
+    timeline.audio.originalVolume = output.originalVolume ?? 1;
+    timeline.audio.voiceoverVolume = output.voiceoverVolume
+      ?? (timeline.audio.voiceoverMode === "original" ? 0 : 1);
     const activeLanguage: OutputLanguage = output.voice?.language === "en-US" ? "en-US" : "zh-CN";
     const narrationVariants: OutputPlan["narrationVariants"] = {};
     for (const language of ["zh-CN", "en-US"] as const) {

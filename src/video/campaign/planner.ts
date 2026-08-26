@@ -35,6 +35,7 @@ import {
   type CampaignNarrationWriter,
 } from "./narration";
 import { campaignTextPreview, logCampaign } from "./log";
+import { recommendVoiceoverPolicy } from "../voiceover/policy";
 
 export type CampaignStrategyOutput = {
   angle: string;
@@ -482,6 +483,12 @@ async function attachNarration(
     const selected = output.timeline.map((clip) => byId.get(clip.candidateId)).filter((item): item is CampaignCandidate => Boolean(item));
     const languages: CampaignNarrationLanguage[] = ["zh-CN", "en-US"];
     const variants = await Promise.all(languages.map(async (outputLanguage): Promise<CampaignNarrationVariant> => {
+      const policy = recommendVoiceoverPolicy({
+        contentType: portrait.contentIdentity.contentType,
+        confidence: portrait.contentIdentity.confidence,
+        objective: brief.objective,
+        language: outputLanguage,
+      });
       const supplied = outputLanguage === brief.outputLanguage ? output.narration ?? [] : [];
       const suppliedValidation = validateCampaignNarration({
         narration: supplied,
@@ -503,7 +510,7 @@ async function attachNarration(
             attemptCount: 1,
             validationErrors: [],
           },
-          voice: recommendedVoice(brief, outputLanguage),
+          voice: policy.voice,
         };
       }
       const generated = await generateCampaignNarration({
@@ -530,13 +537,19 @@ async function attachNarration(
           attemptCount: generated.attemptCount,
           validationErrors: generated.validationErrors,
         },
-        voice: recommendedVoice(brief, outputLanguage),
+        voice: policy.voice,
       };
     }));
     const narrationVariants = Object.fromEntries(
       variants.map((variant) => [variant.language, variant]),
     ) as CampaignOutputPlan["narrationVariants"];
     const active = narrationVariants?.[brief.outputLanguage]!;
+    const policy = recommendVoiceoverPolicy({
+      contentType: portrait.contentIdentity.contentType,
+      confidence: portrait.contentIdentity.confidence,
+      objective: brief.objective,
+      language: brief.outputLanguage,
+    });
     return {
       ...output,
       narration: active.narration,
@@ -544,6 +557,10 @@ async function attachNarration(
       narrationGeneration: active.narrationGeneration,
       narrationVariants,
       voice: active.voice,
+      voiceoverMode: policy.mode,
+      voiceoverStrategy: policy.strategy,
+      originalVolume: policy.originalVolume,
+      voiceoverVolume: policy.voiceoverVolume,
     };
   }));
   return { outputs: narrated, degradedReasons: unique(degradedReasons) };
