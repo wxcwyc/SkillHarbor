@@ -292,6 +292,7 @@ export function VideoEditor({
   const [targetPlatform] = useState(initialTargetPlatform ?? "douyin");
   const [assetPreview, setAssetPreview] = useState<AssetPreviewState | null>(null);
   const [selectedMaterializedPreview, setSelectedMaterializedPreview] = useState<MaterializedSlicePreview | null>(null);
+  const [materializedSlicePreviews, setMaterializedSlicePreviews] = useState<Record<string, MaterializedSlicePreview>>({});
   const [assetInputType, setAssetInputType] = useState<"url" | "upload" | null>(null);
   const [storedClipAssets, setStoredClipAssets] = useState<ClipAssetPayload[]>([]);
   const [storedPlans, setStoredPlans] = useState<StoredPlanPayload[]>([]);
@@ -1592,6 +1593,26 @@ export function VideoEditor({
       }, 160);
     }
   }, []);
+
+  const handleSelectSourceClip = useCallback((clip: TimelineClip, preview?: MaterializedSlicePreview) => {
+    if (!preview) {
+      setSelectedMaterializedPreview(null);
+      handleSelectClip(clip);
+      return;
+    }
+    compositionPlaybackRef.current = null;
+    setCompositionPlaying(false);
+    playerRef.current?.pauseVideo();
+    videoRef.current?.pause();
+    standbyVideoRef.current?.pause();
+    if (clipStopRef.current) {
+      clearInterval(clipStopRef.current);
+      clipStopRef.current = null;
+    }
+    setSelectedClipId(clip.id);
+    setCurrentMs(preview.sourceStartMs);
+    setSelectedMaterializedPreview(preview);
+  }, [handleSelectClip]);
 
   const toggleClip = useCallback((id: string) => {
     if (outputPlanRef.current) {
@@ -3037,6 +3058,7 @@ export function VideoEditor({
                   onStatusChange={handlePortraitStatusChange}
                   onSlicesCreated={(next) => {
                     setSourceSlices(next);
+                    setMaterializedSlicePreviews({});
                     setSlicesReady(false);
                     setSliceRestoreState({ loading: false, error: null });
                   }}
@@ -3061,26 +3083,11 @@ export function VideoEditor({
                     setSourceSlices(next);
                     setSliceRestoreState({ loading: false, error: null });
                   }}
+                  onMaterializedPreviewsChange={setMaterializedSlicePreviews}
                   onSelectSlice={(sliceId, preview) => {
                     const clip = sourceTimelineClips.find((candidate) => candidate.id === sliceId);
                     if (!clip) return;
-                    if (preview) {
-                      compositionPlaybackRef.current = null;
-                      setCompositionPlaying(false);
-                      playerRef.current?.pauseVideo();
-                      videoRef.current?.pause();
-                      standbyVideoRef.current?.pause();
-                      if (clipStopRef.current) {
-                        clearInterval(clipStopRef.current);
-                        clipStopRef.current = null;
-                      }
-                      setSelectedClipId(clip.id);
-                      setCurrentMs(preview.sourceStartMs);
-                      setSelectedMaterializedPreview(preview);
-                      return;
-                    }
-                    setSelectedMaterializedPreview(null);
-                    handleSelectClip(clip);
+                    handleSelectSourceClip(clip, preview);
                   }}
                   onContinue={() => onWorkflowStageRequest?.("campaign")}
                   onSelectRange={(range) => {
@@ -3099,11 +3106,20 @@ export function VideoEditor({
                     selectedDurationMs={sourceSlices
                       .filter((slice) => slice.enabled !== false)
                       .reduce((sum, slice) => sum + Math.max(0, slice.endMs - slice.startMs), 0)}
-                    slices={sourceSlices.filter((slice) => slice.enabled !== false)}
+                    slices={sourceSlices
+                      .filter((slice) => slice.enabled !== false)
+                      .map((slice) => {
+                        const preview = materializedSlicePreviews[slice.id];
+                        return preview ? {
+                          ...slice,
+                          thumbnailUrl: preview.thumbnailUrl,
+                          materializedPreview: preview,
+                        } : slice;
+                      })}
                     selectedSliceId={selectedClipId ?? undefined}
                     onSelectSlice={(slice) => {
                       const clip = sourceTimelineClips.find((candidate) => candidate.id === slice.id);
-                      if (clip) handleSelectClip(clip);
+                      if (clip) handleSelectSourceClip(clip, slice.materializedPreview);
                     }}
                     onStatusChange={handleBriefStatusChange}
                     onGeneratePlan={generateConfirmedCampaign}

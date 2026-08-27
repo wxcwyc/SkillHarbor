@@ -54,6 +54,26 @@ type MaterializationResponse = {
   error?: string;
 };
 
+function materializedPreviewForSlice(
+  slice: VideoSlicePanelValue,
+  job: MaterializationJobValue | null,
+  segments: MaterializedSegmentValue[],
+): MaterializedSlicePreview | undefined {
+  const segmentId = job?.slices?.find((item) => item.portraitSliceId === slice.id)?.materializedSegmentId;
+  const segment = segmentId ? segments.find((item) => item.id === segmentId) : undefined;
+  if (!segmentId || segment?.status !== "ready" || !segment.playbackUrl || !segment.thumbnailUrl) {
+    return undefined;
+  }
+  return {
+    segmentId,
+    playbackUrl: segment.playbackUrl,
+    thumbnailUrl: segment.thumbnailUrl,
+    sourceStartMs: slice.startMs,
+    sourceEndMs: slice.endMs,
+    durationMs: segment.durationMs ?? Math.max(0, slice.endMs - slice.startMs),
+  };
+}
+
 function formatTime(ms: number) {
   const seconds = Math.floor(ms / 1000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -82,6 +102,7 @@ export function VideoSlicePanel(props: {
   onContinue?: () => void;
   onReadyChange?: (ready: boolean) => void;
   onSlicesChange?: (slices: VideoSlicePanelValue[]) => void;
+  onMaterializedPreviewsChange?: (previews: Record<string, MaterializedSlicePreview>) => void;
   onSourceUploaded?: () => void;
   requiresMaterialization?: boolean;
 }) {
@@ -124,6 +145,15 @@ export function VideoSlicePanel(props: {
       slices.some((slice) => slice.enabled !== false) && materializationReady,
     );
   }, [materializationReady, props.onReadyChange, slices]);
+
+  useEffect(() => {
+    props.onMaterializedPreviewsChange?.(Object.fromEntries(
+      slices.flatMap((slice) => {
+        const preview = materializedPreviewForSlice(slice, materializationJob, materializedSegments);
+        return preview ? [[slice.id, preview]] : [];
+      }),
+    ));
+  }, [materializationJob, materializedSegments, props.onMaterializedPreviewsChange, slices]);
 
   useEffect(() => {
     if (props.slices === undefined) return;
@@ -450,20 +480,7 @@ export function VideoSlicePanel(props: {
   };
   const previewItem = (slice: VideoSlicePanelValue): SlicePreviewItem => {
     const segmentId = jobSliceById.get(slice.id)?.materializedSegmentId;
-    const segment = segmentId ? segmentById.get(segmentId) : undefined;
-    const materializedPreview = segmentId
-      && segment?.status === "ready"
-      && segment.playbackUrl
-      && segment.thumbnailUrl
-      ? {
-          segmentId,
-          playbackUrl: segment.playbackUrl,
-          thumbnailUrl: segment.thumbnailUrl,
-          sourceStartMs: slice.startMs,
-          sourceEndMs: slice.endMs,
-          durationMs: segment.durationMs ?? Math.max(0, slice.endMs - slice.startMs),
-        }
-      : undefined;
+    const materializedPreview = materializedPreviewForSlice(slice, materializationJob, materializedSegments);
     return {
       ...slice,
       ...(materializedPreview ? {

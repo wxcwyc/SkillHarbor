@@ -1,5 +1,5 @@
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { VideoEditor } from "../../src/ui/clip/video-editor";
@@ -1457,7 +1457,7 @@ describe("VideoEditor", () => {
       return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
     });
 
-    render(<VideoEditor
+    const view = render(<VideoEditor
       videoId="video_asset_online"
       initialJobId="job_online"
       initialAnalysisId="analysis_online"
@@ -1475,6 +1475,25 @@ describe("VideoEditor", () => {
     Object.defineProperty(preview, "currentTime", { configurable: true, writable: true, value: 12 });
     fireEvent.timeUpdate(preview);
     expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled();
+
+    view.rerender(<VideoEditor
+      videoId="video_asset_online"
+      initialJobId="job_online"
+      initialAnalysisId="analysis_online"
+      workflowStage="campaign"
+    />);
+
+    const campaignMaterial = await screen.findByRole("region", { name: "本次使用素材" });
+    expect(within(campaignMaterial).getByRole("presentation")).toHaveAttribute(
+      "src",
+      "/api/video/slice-thumbnail?segmentId=segment_online",
+    );
+
+    fireEvent.click(within(campaignMaterial).getByRole("button", { name: "在线教学步骤 0:10-0:22" }));
+    expect(await screen.findByLabelText("在线切片预览")).toHaveAttribute(
+      "src",
+      "/api/video/materialized-segments/segment_online",
+    );
   });
 
   test("routes generic video assets through VideoOps APIs instead of YouTube highlight APIs", async () => {
