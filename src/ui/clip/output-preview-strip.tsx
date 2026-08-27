@@ -11,6 +11,7 @@ export type OutputPreviewItem = {
   clipCount: number;
   sourceAssetId: string;
   thumbnailMs: number;
+  thumbnailUrl?: string;
   videoUrl?: string;
 };
 
@@ -53,7 +54,7 @@ export function OutputPreviewStrip(props: {
                 <img
                   alt={`${item.title}缩略图`}
                   loading="lazy"
-                  src={`/api/video/slice-thumbnail?assetId=${encodeURIComponent(item.sourceAssetId)}&timestampMs=${item.thumbnailMs}`}
+                  src={item.thumbnailUrl ?? `/api/video/slice-thumbnail?assetId=${encodeURIComponent(item.sourceAssetId)}&timestampMs=${item.thumbnailMs}`}
                   onError={(event) => { event.currentTarget.hidden = true; }}
                 />
                 <span>{renderMode ? "已生成" : active && props.playing ? "正在播放" : item.label}</span>

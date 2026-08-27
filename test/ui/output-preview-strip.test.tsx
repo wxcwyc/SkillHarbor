@@ -22,6 +22,7 @@ describe("OutputPreviewStrip", () => {
             clipCount: 2,
             sourceAssetId: "video_asset_1",
             thumbnailMs: 4_000,
+            thumbnailUrl: "/api/video/slice-thumbnail?segmentId=segment_1",
           },
           {
             id: "output_2",
@@ -42,7 +43,11 @@ describe("OutputPreviewStrip", () => {
     expect(screen.getByRole("button", { name: "预览方案 决策视角" })).toHaveAttribute("aria-current", "true");
     expect(screen.getByAltText("操作视角缩略图")).toHaveAttribute(
       "src",
-      "/api/video/slice-thumbnail?assetId=video_asset_1&timestampMs=4000",
+      "/api/video/slice-thumbnail?segmentId=segment_1",
+    );
+    expect(screen.getByAltText("决策视角缩略图")).toHaveAttribute(
+      "src",
+      "/api/video/slice-thumbnail?assetId=video_asset_1&timestampMs=15000",
     );
     expect(screen.getByText("18 秒 · 2 个片段")).toBeInTheDocument();
 
@@ -67,6 +72,7 @@ describe("OutputPreviewStrip", () => {
             clipCount: 2,
             sourceAssetId: "video_asset_1",
             thumbnailMs: 4_000,
+            thumbnailUrl: "/api/video/slice-thumbnail?segmentId=segment_render_1",
             videoUrl: "/api/video/artifacts/video_1",
           },
           {
@@ -86,6 +92,10 @@ describe("OutputPreviewStrip", () => {
     );
 
     expect(screen.getByRole("region", { name: "已生成成片" })).toBeInTheDocument();
+    expect(screen.getByAltText("操作视角缩略图")).toHaveAttribute(
+      "src",
+      "/api/video/slice-thumbnail?segmentId=segment_render_1",
+    );
     expect(screen.getAllByText("已生成")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "预览最终成片 操作视角" }));
     expect(onSelect).toHaveBeenCalledWith("output_1");

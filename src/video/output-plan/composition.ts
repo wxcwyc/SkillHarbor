@@ -3,6 +3,7 @@ import type { OutputTimelineClip } from "./types";
 export type OutputCompositionSegment = {
   clipId: string;
   sourceAssetId: string;
+  materializedSegmentId?: string;
   sourceStartMs: number;
   sourceEndMs: number;
   outputStartMs: number;
@@ -16,6 +17,7 @@ export function buildCompositionSegments(clips: OutputTimelineClip[]) {
     const segment = {
       clipId: clip.id,
       sourceAssetId: clip.sourceAssetId,
+      materializedSegmentId: clip.materializedSegmentId,
       sourceStartMs: clip.startMs,
       sourceEndMs: clip.endMs,
       outputStartMs: outputCursorMs,
@@ -24,6 +26,10 @@ export function buildCompositionSegments(clips: OutputTimelineClip[]) {
     outputCursorMs = segment.outputEndMs;
     return segment;
   });
+}
+
+export function materializedLocalTime(sourceMs: number, sourceStartMs: number, sourceEndMs: number) {
+  return Math.max(0, Math.min(sourceEndMs - sourceStartMs, sourceMs - sourceStartMs));
 }
 
 export function compositionPositionToSource(segments: OutputCompositionSegment[], outputMs: number) {

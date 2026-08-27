@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import {
   buildCompositionSegments,
   compositionPositionToSource,
+  materializedLocalTime,
   sourcePositionToComposition,
 } from "../../src/video/output-plan/composition";
 import type { OutputTimelineClip } from "../../src/video/output-plan/types";
@@ -54,5 +55,17 @@ describe("output composition time mapping", () => {
     });
     expect(sourcePositionToComposition(segments, "clip_2", 32_000)).toBe(5_000);
     expect(compositionPositionToSource(segments, 8_000)?.sourceMs).toBe(35_000);
+  });
+
+  test("keeps materialized identity and maps source time into the local segment", () => {
+    const segments = buildCompositionSegments([{
+      ...clip("clip_online", 12_000, 18_000),
+      materializedSegmentId: "segment_online",
+    }]);
+
+    expect(segments[0]).toMatchObject({ materializedSegmentId: "segment_online" });
+    expect(materializedLocalTime(12_000, 10_000, 22_000)).toBe(2_000);
+    expect(materializedLocalTime(9_000, 10_000, 22_000)).toBe(0);
+    expect(materializedLocalTime(25_000, 10_000, 22_000)).toBe(12_000);
   });
 });

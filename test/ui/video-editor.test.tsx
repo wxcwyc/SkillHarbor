@@ -391,6 +391,118 @@ describe("VideoEditor", () => {
     expect(screen.getByLabelText("视频预览缓冲")).toBeInTheDocument();
   });
 
+  test("plays a materialized output preview with segment-local time and advances clips", async () => {
+    const fetchMock = vi.mocked(fetch);
+    const plan = outputPlanFixture("output_materialized_preview", "在线教程成片");
+    plan.timeline.narration = [];
+    plan.timeline.subtitles = [];
+    plan.timeline.clips = [
+      {
+        ...plan.timeline.clips[0]!,
+        id: "clip_materialized_1",
+        candidateId: "clip_materialized_1",
+        materializedSegmentId: "segment_materialized_1",
+        startMs: 12_000,
+        endMs: 14_000,
+      },
+      {
+        ...plan.timeline.clips[0]!,
+        id: "clip_materialized_2",
+        candidateId: "clip_materialized_2",
+        materializedSegmentId: "segment_materialized_2",
+        startMs: 20_000,
+        endMs: 24_000,
+      },
+    ];
+
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url === "/api/video/assets?assetId=video_asset_materialized_preview") {
+        return new Response(JSON.stringify({ asset: {
+          id: "video_asset_materialized_preview",
+          inputType: "url",
+          source: "youtube",
+          originalUrl: "https://www.youtube.com/watch?v=materialized",
+          platformMetadata: { playbackUrl: "https://www.youtube.com/embed/materialized", playbackKind: "iframe" },
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/clip-assets?assetId=video_asset_materialized_preview") return new Response(JSON.stringify({ clipAssets: [] }), { status: 200 });
+      if (url === "/api/video/plans?assetId=video_asset_materialized_preview") return new Response(JSON.stringify({ plans: [] }), { status: 200 });
+      if (url === "/api/video/campaigns?jobId=job_load_race") {
+        return new Response(JSON.stringify({ campaigns: [{
+          id: plan.campaignId,
+          status: "ready",
+          outputs: [{
+            id: plan.id,
+            angle: plan.angle,
+            hypothesis: plan.hypothesis,
+            targetPlatform: plan.targetPlatform,
+            durationTargetMs: 6_000,
+            timeline: plan.timeline.clips,
+            hook: plan.hook,
+            storyline: plan.storyline,
+            caption: plan.caption,
+            cta: plan.cta,
+            riskNotes: [],
+            diversityNotes: [],
+          }],
+        }] }), { status: 200 });
+      }
+      if (url === `/api/video/output-plans/${plan.id}`) return new Response(JSON.stringify({ outputPlan: plan }), { status: 200 });
+      if (url === `/api/video/output-plans/${plan.id}/versions`) return new Response(JSON.stringify({ versions: [] }), { status: 200 });
+      if (url === "/api/video/materialized-segments/segment_materialized_1/metadata") {
+        return new Response(JSON.stringify({ segment: {
+          id: "segment_materialized_1",
+          sourceAssetId: "video_asset_load_race",
+          sourceStartMs: 10_000,
+          sourceEndMs: 15_000,
+          durationMs: 5_000,
+          playbackUrl: "/api/video/materialized-segments/segment_materialized_1",
+          thumbnailUrl: "/api/video/slice-thumbnail?segmentId=segment_materialized_1",
+        } }), { status: 200 });
+      }
+      if (url === "/api/video/materialized-segments/segment_materialized_2/metadata") {
+        return new Response(JSON.stringify({ segment: {
+          id: "segment_materialized_2",
+          sourceAssetId: "video_asset_load_race",
+          sourceStartMs: 20_000,
+          sourceEndMs: 26_000,
+          durationMs: 6_000,
+          playbackUrl: "/api/video/materialized-segments/segment_materialized_2",
+          thumbnailUrl: "/api/video/slice-thumbnail?segmentId=segment_materialized_2",
+        } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+    });
+
+    render(<VideoEditor
+      videoId="video_asset_materialized_preview"
+      initialJobId="job_load_race"
+      workflowStage="edit"
+    />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "预览方案 在线教程成片" }));
+
+    const preview = await screen.findByLabelText("在线成片预览");
+    expect(preview).toHaveAttribute("src", "/api/video/materialized-segments/segment_materialized_1");
+    fireEvent.loadedMetadata(preview);
+    expect(preview).toHaveProperty("currentTime", 2);
+
+    Object.defineProperty(preview, "currentTime", { configurable: true, writable: true, value: 4 });
+    fireEvent.timeUpdate(preview);
+    const secondPreview = await screen.findByLabelText("在线成片预览");
+    expect(secondPreview).toHaveAttribute(
+      "src",
+      "/api/video/materialized-segments/segment_materialized_2",
+    );
+    fireEvent.loadedMetadata(secondPreview);
+    Object.defineProperty(secondPreview, "currentTime", { configurable: true, writable: true, value: 4 });
+    fireEvent.timeUpdate(secondPreview);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fireEvent.loadedMetadata(secondPreview);
+    expect(secondPreview).toHaveProperty("currentTime", 4);
+  });
+
   test("preserves the active analysis depth when rerunning analysis", async () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {

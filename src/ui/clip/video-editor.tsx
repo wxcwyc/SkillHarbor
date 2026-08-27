@@ -30,6 +30,7 @@ import type { OutputLanguage, OutputPlan, OutputPlanVersion, OutputTimelineV1 } 
 import {
   buildCompositionSegments,
   compositionPositionToSource,
+  materializedLocalTime,
   sourcePositionToComposition,
   type OutputCompositionSegment,
 } from "../../video/output-plan/composition";
@@ -116,6 +117,15 @@ type AssetPreviewState = {
   url: string;
   playbackKind: AssetPlaybackKind;
 };
+type MaterializedSegmentPreviewMetadata = {
+  id: string;
+  sourceAssetId: string;
+  sourceStartMs: number;
+  sourceEndMs: number;
+  durationMs: number;
+  playbackUrl: string;
+  thumbnailUrl: string;
+};
 type VideoAssetPayload = {
   id: string;
   inputType?: "url" | "upload";
@@ -166,6 +176,7 @@ type CampaignOutputPayload = {
   timeline: Array<{
     candidateId: string;
     sourceAssetId?: string;
+    materializedSegmentId?: string;
     startMs: number;
     endMs: number;
     title: string;
@@ -278,6 +289,7 @@ export function VideoEditor({
     awaitingSourceMs?: number;
   } | null>(null);
   const compositionCurrentMsRef = useRef(0);
+  const materializedSeekSourceMsRef = useRef(0);
   const compositionVoiceoverRefs = useRef(new Map<string, HTMLAudioElement>());
   const compositionSwitchingVideoRef = useRef(false);
   const renderArtifactsByPlanRef = useRef<Record<string, RenderArtifactValue[]>>({});
@@ -358,11 +370,52 @@ export function VideoEditor({
   const [compositionPlaying, setCompositionPlaying] = useState(false);
   const [activeVideoSlot, setActiveVideoSlot] = useState<0 | 1>(0);
   const [pendingOutputPreviewId, setPendingOutputPreviewId] = useState<string | null>(null);
+  const [materializedSegmentMetadata, setMaterializedSegmentMetadata] = useState<Record<string, MaterializedSegmentPreviewMetadata>>({});
+  const [materializedCompositionIndex, setMaterializedCompositionIndex] = useState<number | null>(null);
+  const [materializedSeekVersion, setMaterializedSeekVersion] = useState(0);
   const compositionSegments = useMemo(
     () => buildCompositionSegments(activeOutputPlan?.timeline.clips ?? []),
     [activeOutputPlan?.timeline.clips],
   );
   const compositionDurationMs = compositionSegments.at(-1)?.outputEndMs ?? 0;
+  const materializedCompositionSegment = materializedCompositionIndex === null
+    ? null
+    : compositionSegments[materializedCompositionIndex] ?? null;
+  const materializedCompositionMetadata = materializedCompositionSegment?.materializedSegmentId
+    ? materializedSegmentMetadata[materializedCompositionSegment.materializedSegmentId] ?? null
+    : null;
+
+  useEffect(() => {
+    const segmentIds = [...new Set(compositionSegments.flatMap((segment) => (
+      segment.materializedSegmentId ? [segment.materializedSegmentId] : []
+    )))];
+    if (!segmentIds.length) {
+      setMaterializedSegmentMetadata({});
+      return;
+    }
+
+    let cancelled = false;
+    void Promise.all(segmentIds.map(async (segmentId) => {
+      try {
+        const response = await fetch(`/api/video/materialized-segments/${encodeURIComponent(segmentId)}/metadata`);
+        if (!response.ok) return null;
+        const body = await response.json() as { segment?: MaterializedSegmentPreviewMetadata };
+        return body.segment?.id === segmentId ? body.segment : null;
+      } catch {
+        return null;
+      }
+    })).then((segments) => {
+      if (cancelled) return;
+      setMaterializedSegmentMetadata(Object.fromEntries(
+        segments.flatMap((segment) => segment ? [[segment.id, segment]] : []),
+      ));
+      if (segments.some((segment) => !segment)) {
+        setGenerateError("部分在线片段不可预览，请重新下载后重试。");
+      }
+    });
+
+    return () => { cancelled = true; };
+  }, [activeOutputPlan?.id, compositionSegments]);
 
   useEffect(() => {
     if (!selectedMaterializedPreview) return;
@@ -1010,6 +1063,8 @@ export function VideoEditor({
     setSubtitleMode("burn_in");
     setCompositionCurrentMs(0);
     setCompositionPlaying(false);
+    setMaterializedCompositionIndex(null);
+    setMaterializedSegmentMetadata({});
     compositionPlaybackRef.current = null;
   }, [stopVoiceoverPolling]);
 
@@ -1028,6 +1083,7 @@ export function VideoEditor({
     setNarrationText("");
     setCompositionCurrentMs(0);
     setCompositionPlaying(false);
+    setMaterializedCompositionIndex(null);
     compositionPlaybackRef.current = null;
     setOutputSaveState("idle");
     setRenderState("idle");
@@ -1445,12 +1501,35 @@ export function VideoEditor({
 
   const startCompositionPreview = useCallback((fromOutputMs = 0) => {
     if (!compositionSegments.length) return;
+    const usesMaterializedSegments = compositionSegments.every((segment) => segment.materializedSegmentId);
+    const mapped = compositionPositionToSource(compositionSegments, fromOutputMs);
+    if (!mapped) return;
+    if (usesMaterializedSegments) {
+      if (clipStopRef.current) {
+        clearInterval(clipStopRef.current);
+        clipStopRef.current = null;
+      }
+      compositionPlaybackRef.current = null;
+      playerRef.current?.pauseVideo();
+      videoRef.current?.pause();
+      standbyVideoRef.current?.pause();
+      activeVideoSlotRef.current = 0;
+      setActiveVideoSlot(0);
+      setMaterializedCompositionIndex(mapped.segmentIndex);
+      materializedSeekSourceMsRef.current = mapped.sourceMs;
+      setMaterializedSeekVersion((version) => version + 1);
+      compositionCurrentMsRef.current = mapped.outputMs;
+      setCompositionCurrentMs(mapped.outputMs);
+      setSelectedClipId(mapped.clipId);
+      setCompositionPlaying(true);
+      syncCompositionVoiceover(mapped.outputMs, true);
+      return;
+    }
+    setMaterializedCompositionIndex(null);
     if (new Set(compositionSegments.map((segment) => segment.sourceAssetId)).size > 1) {
       setGenerateError("当前方案包含多个源视频，虚拟连播暂不支持；仍可导出完整成片。");
       return;
     }
-    const mapped = compositionPositionToSource(compositionSegments, fromOutputMs);
-    if (!mapped) return;
     if (clipStopRef.current) clearInterval(clipStopRef.current);
     compositionPlaybackRef.current = {
       segments: compositionSegments,
@@ -1554,8 +1633,40 @@ export function VideoEditor({
     setCompositionCurrentMs(mapped.outputMs);
     setSelectedClipId(mapped.clipId);
     syncCompositionVoiceover(mapped.outputMs, false);
+    if (compositionSegments.every((segment) => segment.materializedSegmentId)) {
+      activeVideoSlotRef.current = 0;
+      setActiveVideoSlot(0);
+      setMaterializedCompositionIndex(mapped.segmentIndex);
+      materializedSeekSourceMsRef.current = mapped.sourceMs;
+      setMaterializedSeekVersion((version) => version + 1);
+      return;
+    }
+    setMaterializedCompositionIndex(null);
     seekSource(mapped.sourceMs);
   }, [compositionSegments, seekSource, stopCompositionPreview, syncCompositionVoiceover]);
+
+  useEffect(() => {
+    if (!materializedCompositionSegment || !materializedCompositionMetadata) return;
+    const video = videoRef.current;
+    if (!video) return;
+    const localStartSec = materializedLocalTime(
+      materializedSeekSourceMsRef.current,
+      materializedCompositionMetadata.sourceStartMs,
+      materializedCompositionMetadata.sourceEndMs,
+    ) / 1_000;
+    const preparePlayback = () => {
+      video.currentTime = localStartSec;
+      video.volume = Math.max(0, Math.min(1, outputPlanRef.current?.timeline.audio.originalVolume ?? 1));
+      video.muted = false;
+      if (compositionPlaying) void video.play().catch(() => {});
+    };
+    if (video.readyState >= 1) {
+      preparePlayback();
+      return;
+    }
+    video.addEventListener("loadedmetadata", preparePlayback, { once: true });
+    return () => video.removeEventListener("loadedmetadata", preparePlayback);
+  }, [materializedCompositionMetadata, materializedCompositionSegment, materializedSeekVersion]);
 
   const handleSelectClip = useCallback((clip: TimelineClip) => {
     compositionPlaybackRef.current = null;
@@ -2309,6 +2420,9 @@ export function VideoEditor({
         clipCount: output.timeline.length,
         sourceAssetId: firstClip?.sourceAssetId ?? videoId,
         thumbnailMs: firstClip?.startMs ?? 0,
+        thumbnailUrl: firstClip?.materializedSegmentId
+          ? `/api/video/slice-thumbnail?segmentId=${encodeURIComponent(firstClip.materializedSegmentId)}`
+          : undefined,
       };
     }),
     ...visibleExtraOutputs.map((output, index) => {
@@ -2324,6 +2438,9 @@ export function VideoEditor({
         clipCount: output.timeline.clips.filter((clip) => clip.enabled).length,
         sourceAssetId: firstClip?.sourceAssetId ?? videoId,
         thumbnailMs: firstClip?.startMs ?? 0,
+        thumbnailUrl: firstClip?.materializedSegmentId
+          ? `/api/video/slice-thumbnail?segmentId=${encodeURIComponent(firstClip.materializedSegmentId)}`
+          : undefined,
       };
     }),
   ];
@@ -2657,6 +2774,64 @@ export function VideoEditor({
                   <p>生成最终成片后，可在这里检查画面、字幕、配音和 BGM。</p>
                 </div>
               )
+            ) : materializedCompositionSegment && materializedCompositionMetadata ? (
+              <VideoPreview
+                src={materializedCompositionMetadata.playbackUrl}
+                label="在线成片预览"
+                title={activeOutputPlan?.timeline.clips.find((clip) => clip.id === materializedCompositionSegment.clipId)?.title ?? "已下载片段"}
+                hint={`成片 ${fmtMs(materializedCompositionSegment.outputStartMs)}-${fmtMs(materializedCompositionSegment.outputEndMs)}`}
+                videoRef={videoRef}
+                standbyVideoRef={standbyVideoRef}
+                activeVideoSlot={activeVideoSlot}
+                onTimeUpdate={(localMs) => {
+                  const sourceMs = Math.max(
+                    materializedCompositionSegment.sourceStartMs,
+                    Math.min(
+                      materializedCompositionSegment.sourceEndMs,
+                      materializedCompositionMetadata.sourceStartMs + localMs,
+                    ),
+                  );
+                  setCurrentMs(sourceMs);
+                  const outputMs = sourcePositionToComposition(
+                    compositionSegments,
+                    materializedCompositionSegment.clipId,
+                    sourceMs,
+                  ) ?? materializedCompositionSegment.outputStartMs;
+                  compositionCurrentMsRef.current = outputMs;
+                  setCompositionCurrentMs(outputMs);
+                  syncCompositionVoiceover(outputMs, compositionPlaying);
+
+                  const localEndMs = materializedLocalTime(
+                    materializedCompositionSegment.sourceEndMs,
+                    materializedCompositionMetadata.sourceStartMs,
+                    materializedCompositionMetadata.sourceEndMs,
+                  );
+                  if (localMs < localEndMs) return;
+                  const nextIndex = (materializedCompositionIndex ?? 0) + 1;
+                  const next = compositionSegments[nextIndex];
+                  if (!next) {
+                    compositionCurrentMsRef.current = materializedCompositionSegment.outputEndMs;
+                    setCompositionCurrentMs(materializedCompositionSegment.outputEndMs);
+                    stopCompositionPreview();
+                    return;
+                  }
+                  const nextMetadata = next.materializedSegmentId
+                    ? materializedSegmentMetadata[next.materializedSegmentId]
+                    : null;
+                  if (!nextMetadata) {
+                    setGenerateError("下一个在线片段不可预览，请重新下载后重试。");
+                    stopCompositionPreview();
+                    return;
+                  }
+                  materializedSeekSourceMsRef.current = next.sourceStartMs;
+                  setMaterializedCompositionIndex(nextIndex);
+                  setMaterializedSeekVersion((version) => version + 1);
+                  setSelectedClipId(next.clipId);
+                  compositionCurrentMsRef.current = next.outputStartMs;
+                  setCompositionCurrentMs(next.outputStartMs);
+                  syncCompositionVoiceover(next.outputStartMs, compositionPlaying);
+                }}
+              />
             ) : selectedMaterializedPreview ? (
               <VideoPreview
                 src={selectedMaterializedPreview.playbackUrl}
